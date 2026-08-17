@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from ce2t.models.constants import (
+    ANY_PURPOSE_OID,
+    CLIENT_AUTH_OID,
+    CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
+    PEND_ALL_REQUESTS,
+    PKINIT_CLIENT_AUTH_OID,
+    SMARTCARD_LOGON_OID,
+)
+from ce2t.models.security_descriptor import SecurityDescriptor
+
+AUTHENTICATION_OIDS = frozenset(
+    {CLIENT_AUTH_OID, PKINIT_CLIENT_AUTH_OID, SMARTCARD_LOGON_OID, ANY_PURPOSE_OID}
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateTemplate:
+    stable_id: str
+    name: str
+    display_name: str
+    distinguished_name: str
+    schema_version: int
+    eku_oids: tuple[str, ...]
+    application_policy_oids: tuple[str, ...]
+    name_flags: int
+    enrollment_flags: int
+    authorized_signatures_required: int
+    security_descriptor: SecurityDescriptor | None
+
+    def enrollee_supplies_subject(self) -> bool:
+        return bool(self.name_flags & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
+
+    def client_authentication_enabled(self) -> bool:
+        policies = frozenset(self.eku_oids) | frozenset(self.application_policy_oids)
+        return bool(policies & AUTHENTICATION_OIDS)
+
+    def requires_manager_approval(self) -> bool:
+        return bool(self.enrollment_flags & PEND_ALL_REQUESTS)
+
+    def requires_authorized_signatures(self) -> bool:
+        return self.authorized_signatures_required > 0

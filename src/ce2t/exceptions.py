@@ -1,0 +1,22 @@
+class CE2TError(Exception):
+    """Base error safe for presentation after redaction."""
+
+
+class ConfigurationError(CE2TError):
+    """Invalid operator-supplied configuration."""
+
+
+class TransportError(CE2TError):
+    """Directory connection or query failure."""
+
+
+class CollectionError(CE2TError):
+    """Required directory evidence could not be collected."""
+
+
+class SecurityDescriptorParseError(CollectionError):
+    """An untrusted security descriptor could not be normalized."""
+
+
+class WorkspaceError(CE2TError):
+    """Workspace persistence failure."""

@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import getpass
+import shlex
+from collections.abc import Callable
+
+from prompt_toolkit import PromptSession
+from prompt_toolkit.completion import WordCompleter
+from prompt_toolkit.history import InMemoryHistory
+
+from ce2t.application.runtime_context import RuntimeContext
+from ce2t.config.settings import Settings
+from ce2t.exceptions import CE2TError
+from ce2t.output.console import ConsoleRenderer
+from ce2t.shell.command_registry import CommandRegistry
+from ce2t.shell.commands import build_command_registry
+
+
+class InteractiveShell:
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        secret_reader: Callable[[str], str] = getpass.getpass,
+    ) -> None:
+        self.context = context
+        self.renderer = renderer
+        self.registry: CommandRegistry = build_command_registry(
+            context, renderer, secret_reader
+        )
+        self.session: PromptSession[str] = PromptSession(
+            history=InMemoryHistory(),
+            completer=WordCompleter(
+                [command.name for command in self.registry.all()], ignore_case=True
+            ),
+        )
+
+    @classmethod
+    def create_default(cls) -> InteractiveShell:
+        return cls(RuntimeContext(Settings()), ConsoleRenderer())
+
+    def prompt(self) -> str:
+        if self.context.current_module is None:
+            return "ce2t > "
+        return f"ce2t ({self.context.current_module.name}) > "
+
+    def dispatch(self, line: str) -> bool:
+        try:
+            tokens = shlex.split(line)
+        except ValueError as exc:
+            self.renderer.message(f"Input error: {exc}", "red")
+            return True
+        if not tokens:
+            return True
+        command = self.registry.get(tokens[0])
+        if command is None:
+            self.renderer.message(f"Unknown command: {tokens[0]}", "red")
+            return True
+        try:
+            return command.execute(tokens[1:])
+        except (CE2TError, RuntimeError) as exc:
+            self.renderer.message(f"Error: {exc}", "red")
+            return True
+
+    def run(self) -> None:
+        self.renderer.message("CE2T 0.1 — authorized AD CS assessment shell", "bold green")
+        try:
+            keep_running = True
+            while keep_running:
+                try:
+                    keep_running = self.dispatch(self.session.prompt(self.prompt()))
+                except KeyboardInterrupt:
+                    continue
+                except EOFError:
+                    break
+        finally:
+            self.context.close()

@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from ce2t.application.runtime_context import RuntimeContext
+from ce2t.exceptions import ConfigurationError
+from ce2t.output.console import ConsoleRenderer
+from ce2t.shell.command_registry import BaseCommand, CommandRegistry
+from ce2t.transport.auth import AuthMethod, CredentialMaterial
+
+
+class Command(BaseCommand):
+    def __init__(self, context: RuntimeContext, renderer: ConsoleRenderer) -> None:
+        self.context = context
+        self.renderer = renderer
+
+
+class UseCommand(Command):
+    name = "use"
+    description = "Select a module"
+
+    def execute(self, args: list[str]) -> bool:
+        if len(args) != 1:
+            raise ConfigurationError("Usage: use <module>")
+        module = self.context.select_module(args[0])
+        self.renderer.message(f"Module loaded: {module.name}")
+        return True
+
+
+class SetCommand(Command):
+    name = "set"
+    description = "Set a non-secret connection or module option"
+
+    def execute(self, args: list[str]) -> bool:
+        if len(args) < 2:
+            raise ConfigurationError("Usage: set KEY VALUE")
+        name, value = args[0], " ".join(args[1:])
+        self.context.set_option(name, value)
+        self.renderer.message(f"{name.upper()} => {value}")
+        return True
+
+
+class ConnectCommand(Command):
+    name = "connect"
+    description = "Create the shared authenticated LDAPS session"
+
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        secret_reader: Callable[[str], str],
+    ) -> None:
+        super().__init__(context, renderer)
+        self._secret_reader = secret_reader
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: connect")
+        username = self.context.connection_values["USERNAME"].strip()
+        if not username:
+            raise ConfigurationError("Missing connection setting: USERNAME")
+        method_text = self.context.connection_values["AUTH_METHOD"].casefold()
+        try:
+            method = AuthMethod(method_text)
+        except ValueError as exc:
+            raise ConfigurationError("AUTH_METHOD must be password or ntlm_hash") from exc
+        prompt = "Password: " if method is AuthMethod.PASSWORD else "LM:NT hash: "
+        secret = self._secret_reader(prompt)
+        if not secret:
+            raise ConfigurationError("A credential secret is required")
+        settings = self.context.connection_settings()
+        if not settings.verify_tls:
+            self.renderer.message(
+                "WARNING: TLS certificate verification is explicitly disabled", "bold red"
+            )
+        directory = self.context.session_manager.connect(
+            settings,
+            CredentialMaterial(username=username, secret=secret, method=method),
+        )
+        self.renderer.message(f"Connected using {directory.security_summary}", "green")
+        return True
+
+
+class RunCommand(Command):
+    name = "run"
+    description = "Run the selected module"
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: run")
+        module = self.context.current_module
+        if module is None:
+            raise ConfigurationError("No module selected")
+        if not self.context.session_manager.connected:
+            raise ConfigurationError("Not connected; run connect first")
+        missing = module.validate(self.context.module_values)
+        if missing:
+            raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
+        result = module.run(self.context.module_run_context())
+        self.context.latest_findings = list(result.findings)
+        self.renderer.message(
+            f"Collected {len(result.snapshot.certificate_authorities)} CA(s), "
+            f"{len(result.snapshot.certificate_templates)} template(s), "
+            f"{len(result.findings)} finding(s)."
+        )
+        for error in result.snapshot.collection_errors:
+            self.renderer.message(f"Collection warning: {error}", "yellow")
+        self.renderer.print_findings(result.findings)
+        return True
+
+
+class FindingsCommand(Command):
+    name = "findings"
+    description = "List active findings"
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: findings")
+        self.context.latest_findings = self.context.workspace.active_findings()
+        self.renderer.print_findings(self.context.latest_findings)
+        return True
+
+
+class ShowCommand(Command):
+    name = "show"
+    description = "Show modules, options, findings, or one finding"
+
+    def execute(self, args: list[str]) -> bool:
+        if not args:
+            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+        subject = args[0].casefold()
+        if subject == "modules" and len(args) == 1:
+            self.renderer.print_modules(self.context.module_registry.all())
+        elif subject == "options" and len(args) == 1:
+            self._show_options()
+        elif subject == "findings" and len(args) == 1:
+            self.context.latest_findings = self.context.workspace.active_findings()
+            self.renderer.print_findings(self.context.latest_findings)
+        elif subject == "finding" and len(args) == 2:
+            self._show_finding(args[1])
+        else:
+            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+        return True
+
+    def _show_options(self) -> None:
+        self.renderer.message("Connection options", "bold")
+        for key in (
+            "TARGET",
+            "SERVER_NAME",
+            "DOMAIN",
+            "USERNAME",
+            "AUTH_METHOD",
+            "TLS_VERIFY",
+            "CA_FILE",
+        ):
+            value = self.context.connection_values[key] or "-"
+            self.renderer.message(f"{key:<14} {value}")
+        if self.context.current_module is not None:
+            self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
+            for option in self.context.current_module.options:
+                value = self.context.module_values.get(option.name, option.default or "-")
+                if option.sensitive and value != "-":
+                    value = "<redacted>"
+                self.renderer.message(f"{option.name:<14} {value}")
+
+    def _show_finding(self, finding_id: str) -> None:
+        findings = self.context.workspace.active_findings()
+        exact = [finding for finding in findings if finding.id == finding_id]
+        if len(exact) != 1:
+            raise ConfigurationError(f"Active finding not found: {finding_id}")
+        self.renderer.print_finding(exact[0])
+
+
+class WorkspaceCommand(Command):
+    name = "workspace"
+    description = "Create/load or list SQLite workspaces"
+
+    def execute(self, args: list[str]) -> bool:
+        if args == ["list"]:
+            names = self.context.workspace_store.list_workspaces()
+            self.renderer.message(", ".join(names) if names else "No workspaces")
+            return True
+        if len(args) == 2 and args[0] in {"new", "load"}:
+            self.context.switch_workspace(args[1])
+            self.renderer.message(f"Workspace loaded: {args[1]}")
+            return True
+        raise ConfigurationError("Usage: workspace new|load <name> | workspace list")
+
+
+class BackCommand(Command):
+    name = "back"
+    description = "Return to the root prompt"
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: back")
+        self.context.current_module = None
+        self.context.module_values = {}
+        return True
+
+
+class HelpCommand(Command):
+    name = "help"
+    description = "List commands"
+
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        registry_provider: Callable[[], CommandRegistry],
+    ) -> None:
+        super().__init__(context, renderer)
+        self._registry_provider = registry_provider
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: help")
+        for command in self._registry_provider().all():
+            self.renderer.message(f"{command.name:<12} {command.description}")
+        return True
+
+
+class ExitCommand(Command):
+    name = "exit"
+    description = "Exit CE2T"
+
+    def execute(self, args: list[str]) -> bool:
+        if args:
+            raise ConfigurationError("Usage: exit")
+        return False
+
+
+def build_command_registry(
+    context: RuntimeContext,
+    renderer: ConsoleRenderer,
+    secret_reader: Callable[[str], str],
+) -> CommandRegistry:
+    registry = CommandRegistry()
+    registry.register(UseCommand(context, renderer))
+    registry.register(SetCommand(context, renderer))
+    registry.register(ConnectCommand(context, renderer, secret_reader))
+    registry.register(RunCommand(context, renderer))
+    registry.register(FindingsCommand(context, renderer))
+    registry.register(ShowCommand(context, renderer))
+    registry.register(WorkspaceCommand(context, renderer))
+    registry.register(BackCommand(context, renderer))
+    registry.register(ExitCommand(context, renderer))
+    registry.register(HelpCommand(context, renderer, lambda: registry))
+    return registry

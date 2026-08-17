@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import ssl
+import struct
+from collections.abc import Sequence
+from contextlib import suppress
+
+from ldap3 import BASE, NONE, NTLM, SIMPLE, SUBTREE, Connection, Server, Tls
+from ldap3.core.exceptions import LDAPException
+from ldap3.protocol.microsoft import security_descriptor_control
+
+from ce2t.exceptions import TransportError
+from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
+from ce2t.transport.interfaces import RawDirectoryEntry
+
+
+class Ldap3DirectoryTransport:
+    """Read-only LDAP adapter with explicit TLS verification policy."""
+
+    def __init__(self, settings: ConnectionSettings, credentials: CredentialMaterial) -> None:
+        self._settings = settings
+        self._credentials = credentials
+        self._connection: Connection | None = None
+
+    @property
+    def connected(self) -> bool:
+        return bool(self._connection and self._connection.bound)
+
+    @property
+    def security_summary(self) -> str:
+        verification = "verified" if self._settings.verify_tls else "UNVERIFIED"
+        return f"LDAPS ({verification} TLS)"
+
+    def connect(self) -> None:
+        self._settings.validate()
+        validation = ssl.CERT_REQUIRED if self._settings.verify_tls else ssl.CERT_NONE
+        tls = Tls(
+            validate=validation,
+            version=ssl.PROTOCOL_TLS_CLIENT,
+            ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
+            valid_names=[self._settings.server_name],
+            sni=self._settings.server_name,
+        )
+        server = Server(
+            self._settings.target,
+            port=636,
+            use_ssl=True,
+            tls=tls,
+            connect_timeout=self._settings.connect_timeout,
+            # Enumeration uses a fixed attribute allowlist and normalizes raw
+            # values itself. Avoid ldap3 rejecting valid AD attributes when a
+            # DC returns an incomplete or version-specific schema.
+            get_info=NONE,
+        )
+        authentication = SIMPLE
+        bind_user = self._credentials.username
+        if self._credentials.method is AuthMethod.NTLM_HASH:
+            authentication = NTLM
+            account = self._credentials.username.split("@", 1)[0]
+            netbios_domain = self._settings.domain.split(".", 1)[0].upper()
+            bind_user = f"{netbios_domain}\\{account}"
+        connection = Connection(
+            server,
+            user=bind_user,
+            password=self._credentials.secret,
+            authentication=authentication,
+            auto_referrals=False,
+            check_names=False,
+            read_only=True,
+            raise_exceptions=True,
+            # ldap3 2.9.1 passes this value to struct.pack() on POSIX. A float
+            # raises struct.error on Python 3.13 even though socket timeouts
+            # otherwise accept floats.
+            receive_timeout=max(1, int(self._settings.connect_timeout)),
+        )
+        try:
+            connection.open()
+            if not connection.bind():
+                _safe_unbind(connection)
+                raise TransportError("LDAP bind was rejected")
+        except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
+            _safe_unbind(connection)
+            raise TransportError(
+                f"LDAPS connection failed ({exc.__class__.__name__}); credentials were not logged"
+            ) from exc
+        finally:
+            connection.password = None
+        self._connection = connection
+
+    def close(self) -> None:
+        if self._connection is not None:
+            self._connection.unbind()
+            self._connection = None
+
+    def search(
+        self,
+        base: str,
+        ldap_filter: str,
+        attributes: Sequence[str],
+        *,
+        scope: str = "SUBTREE",
+        security_descriptor_flags: int | None = None,
+    ) -> list[RawDirectoryEntry]:
+        connection = self._require_connection()
+        if scope == "BASE":
+            search_scope = BASE
+        elif scope == "SUBTREE":
+            search_scope = SUBTREE
+        else:
+            raise TransportError(f"Unsupported LDAP search scope: {scope}")
+        controls = None
+        if security_descriptor_flags is not None:
+            controls = security_descriptor_control(
+                criticality=True, sdflags=security_descriptor_flags
+            )
+        try:
+            if search_scope == BASE:
+                # Active Directory can reject the paged-results control on
+                # RootDSE and other base-object searches.
+                connection.search(
+                    search_base=base,
+                    search_filter=ldap_filter,
+                    search_scope=search_scope,
+                    attributes=list(attributes),
+                    controls=controls,
+                )
+                results = connection.response
+            else:
+                results = connection.extend.standard.paged_search(
+                    search_base=base,
+                    search_filter=ldap_filter,
+                    search_scope=search_scope,
+                    attributes=list(attributes),
+                    controls=controls,
+                    paged_size=self._settings.page_size,
+                    paged_criticality=True,
+                    generator=True,
+                )
+            entries: list[RawDirectoryEntry] = []
+            for result in results:
+                if result.get("type") != "searchResEntry":
+                    continue
+                entries.append(
+                    RawDirectoryEntry(
+                        dn=str(result["dn"]),
+                        attributes=dict(result.get("attributes", {})),
+                        raw_attributes=dict(result.get("raw_attributes", {})),
+                    )
+                )
+            return entries
+        except (LDAPException, OSError) as exc:
+            raise TransportError(
+                f"LDAP search failed ({exc.__class__.__name__}) for an allowlisted base"
+            ) from exc
+
+    def _require_connection(self) -> Connection:
+        if self._connection is None or not self._connection.bound:
+            raise TransportError("No authenticated LDAP session")
+        return self._connection
+
+    def __enter__(self) -> Ldap3DirectoryTransport:
+        self.connect()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+
+
+def _safe_unbind(connection: Connection) -> None:
+    with suppress(LDAPException, OSError):
+        connection.unbind()

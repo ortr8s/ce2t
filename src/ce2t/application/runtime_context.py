@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from ce2t.application.module_registry import ModuleRegistry
+from ce2t.application.session_manager import SessionManager
+from ce2t.config.settings import Settings
+from ce2t.exceptions import ConfigurationError
+from ce2t.models import Finding
+from ce2t.modules.base import BaseModule, ModuleRunContext
+from ce2t.transport.auth import ConnectionSettings
+from ce2t.workspace.store import WorkspaceStore
+
+SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", "CCACHE"})
+
+
+class RuntimeContext:
+    def __init__(
+        self,
+        settings: Settings,
+        session_manager: SessionManager | None = None,
+        module_registry: ModuleRegistry | None = None,
+        workspace_name: str = "default",
+    ) -> None:
+        self.settings = settings
+        self.session_manager = session_manager or SessionManager()
+        self.module_registry = module_registry or ModuleRegistry()
+        self.workspace_store = WorkspaceStore(settings.workspace_root)
+        self.workspace = self.workspace_store.open(workspace_name)
+        self.workspace_name = workspace_name
+        self.current_module: BaseModule | None = None
+        self.module_values: dict[str, str] = {}
+        self.connection_values: dict[str, str] = {
+            "TARGET": "",
+            "SERVER_NAME": "",
+            "DOMAIN": "",
+            "USERNAME": "",
+            "TLS_VERIFY": "true",
+            "CA_FILE": "",
+            "AUTH_METHOD": "password",
+        }
+        self.latest_findings: list[Finding] = self.workspace.active_findings()
+
+    def set_option(self, name: str, value: str) -> None:
+        key = name.upper()
+        if key in SENSITIVE_OPTION_NAMES:
+            raise ConfigurationError(
+                f"{key} cannot be set or stored; use the hidden prompt during connect"
+            )
+        if key in self.connection_values:
+            self.connection_values[key] = value
+            return
+        if self.current_module is None:
+            raise ConfigurationError(f"Unknown connection option: {key}")
+        known = {option.name for option in self.current_module.options}
+        if key not in known:
+            raise ConfigurationError(f"Unknown module option: {key}")
+        self.module_values[key] = value
+
+    def connection_settings(self) -> ConnectionSettings:
+        verify_text = self.connection_values["TLS_VERIFY"].casefold()
+        if verify_text not in {"true", "false"}:
+            raise ConfigurationError("TLS_VERIFY must be true or false")
+        ca_value = self.connection_values["CA_FILE"].strip()
+        return ConnectionSettings(
+            target=self.connection_values["TARGET"].strip(),
+            server_name=self.connection_values["SERVER_NAME"].strip(),
+            domain=self.connection_values["DOMAIN"].strip(),
+            verify_tls=verify_text == "true",
+            ca_file=Path(ca_value) if ca_value else None,
+            connect_timeout=self.settings.ldap_timeout_seconds,
+            page_size=self.settings.ldap_page_size,
+        )
+
+    def select_module(self, name: str) -> BaseModule:
+        module = self.module_registry.get(name)
+        if module is None:
+            raise ConfigurationError(f"Unknown module: {name}")
+        self.current_module = module
+        self.module_values = {}
+        return module
+
+    def switch_workspace(self, name: str) -> None:
+        replacement = self.workspace_store.open(name)
+        self.workspace.close()
+        self.workspace = replacement
+        self.workspace_name = name
+        self.latest_findings = replacement.active_findings()
+
+    def module_run_context(self) -> ModuleRunContext:
+        return ModuleRunContext(
+            directory=self.session_manager.directory,
+            domain=self.connection_values["DOMAIN"],
+            username=self.connection_values["USERNAME"],
+            workspace=self.workspace,
+        )
+
+    def close(self) -> None:
+        self.session_manager.disconnect()
+        self.workspace.close()
