@@ -35,6 +35,7 @@ class RuntimeContext:
             "SERVER_NAME": "",
             "DOMAIN": "",
             "USERNAME": "",
+            "USE_LDAPS": "true",
             "TLS_VERIFY": "true",
             "CA_FILE": "",
             "AUTH_METHOD": "password",
@@ -58,15 +59,15 @@ class RuntimeContext:
         self.module_values[key] = value
 
     def connection_settings(self) -> ConnectionSettings:
-        verify_text = self.connection_values["TLS_VERIFY"].casefold()
-        if verify_text not in {"true", "false"}:
-            raise ConfigurationError("TLS_VERIFY must be true or false")
+        use_ldaps = _boolean_option("USE_LDAPS", self.connection_values["USE_LDAPS"])
+        verify_tls = _boolean_option("TLS_VERIFY", self.connection_values["TLS_VERIFY"])
         ca_value = self.connection_values["CA_FILE"].strip()
         return ConnectionSettings(
             target=self.connection_values["TARGET"].strip(),
             server_name=self.connection_values["SERVER_NAME"].strip(),
             domain=self.connection_values["DOMAIN"].strip(),
-            verify_tls=verify_text == "true",
+            use_ldaps=use_ldaps,
+            verify_tls=verify_tls,
             ca_file=Path(ca_value) if ca_value else None,
             connect_timeout=self.settings.ldap_timeout_seconds,
             page_size=self.settings.ldap_page_size,
@@ -98,3 +99,10 @@ class RuntimeContext:
     def close(self) -> None:
         self.session_manager.disconnect()
         self.workspace.close()
+
+
+def _boolean_option(name: str, value: str) -> bool:
+    normalized = value.casefold()
+    if normalized not in {"true", "false"}:
+        raise ConfigurationError(f"{name} must be true or false")
+    return normalized == "true"

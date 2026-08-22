@@ -18,5 +18,9 @@ class SecurityDescriptorParseError(CollectionError):
     """An untrusted security descriptor could not be normalized."""
 
 
+class AnalysisError(CE2TError):
+    """Normalized evidence could not be analyzed consistently."""
+
+
 class WorkspaceError(CE2TError):
     """Workspace persistence failure."""

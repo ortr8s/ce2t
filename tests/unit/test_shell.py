@@ -18,6 +18,18 @@ class DisconnectedSession:
         pass
 
 
+class PlaintextSession(DisconnectedSession):
+    def connect(self, settings, credentials):
+        self.connected = True
+        self.settings = settings
+        credentials.clear()
+        return type(
+            "FakeDirectory",
+            (),
+            {"connected": True, "security_summary": "LDAP (UNENCRYPTED)"},
+        )()
+
+
 def _shell(tmp_path: Path):
     output = StringIO()
     context = RuntimeContext(
@@ -54,5 +66,33 @@ def test_run_requires_explicit_connection(tmp_path: Path) -> None:
         shell.dispatch("use scan/all")
         shell.dispatch("run")
         assert "Not connected; run connect first" in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_explicit_plaintext_ldap_prints_credential_exposure_warning(
+    tmp_path: Path,
+) -> None:
+    session = PlaintextSession()
+    output = StringIO()
+    context = RuntimeContext(
+        Settings(workspace_root=tmp_path), session_manager=session
+    )
+    renderer = ConsoleRenderer(
+        Console(file=output, force_terminal=False, color_system=None)
+    )
+    shell = InteractiveShell(
+        context, renderer, secret_reader=lambda _: "temporary-secret"
+    )
+    try:
+        shell.dispatch("set TARGET 192.0.2.10")
+        shell.dispatch("set DOMAIN example.test")
+        shell.dispatch("set USERNAME operator")
+        shell.dispatch("set USE_LDAPS false")
+        shell.dispatch("connect")
+        rendered = output.getvalue()
+        assert "LDAP is unencrypted" in rendered
+        assert "credentials and directory data may be exposed" in rendered
+        assert not session.settings.use_ldaps
     finally:
         context.close()

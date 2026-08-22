@@ -7,7 +7,8 @@ import pytest
 
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.exceptions import WorkspaceError
-from ce2t.workspace.store import WorkspaceStore
+from ce2t.models import EndpointAuthType, EndpointProtocol, EnrollmentEndpoint
+from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
 
 def test_sqlite_round_trip_and_permissions(tmp_path: Path, vulnerable_snapshot) -> None:
@@ -17,8 +18,115 @@ def test_sqlite_round_trip_and_permissions(tmp_path: Path, vulnerable_snapshot) 
         database.save_assessment(vulnerable_snapshot, findings, "scan/all")
         loaded = database.active_findings()
         assert loaded == findings
+        assert database.latest_snapshot() == vulnerable_snapshot
         assert os.stat(database.path).st_mode & 0o777 == 0o600
         assert os.stat(database.directory).st_mode & 0o777 == 0o700
+    finally:
+        database.close()
+
+
+def test_stage3_models_round_trip_through_workspace_v2(tmp_path: Path, vulnerable_snapshot) -> None:
+    authority = replace(
+        vulnerable_snapshot.certificate_authorities[0],
+        ca_certificate_dn="CN=TEST-CA,DC=example,DC=test",
+        enrollment_server_values=("120https://ca01.example.test/CES_Kerberos/service.svc/CES",),
+        security_descriptor=vulnerable_snapshot.certificate_templates[0].security_descriptor,
+    )
+    template = replace(
+        vulnerable_snapshot.certificate_templates[0],
+        private_key_flags=0x10,
+        minimum_key_size=2048,
+        template_oid="1.3.6.1.4.1.311.21.8.1",
+        ra_application_policy_oids=("1.2.3",),
+        issuance_policy_oids=("1.2.4",),
+        superseded_template_names=("Legacy",),
+    )
+    endpoint = EnrollmentEndpoint(
+        stable_id="endpoint-id",
+        ca_id=authority.stable_id,
+        protocol=EndpointProtocol.HTTPS,
+        url="https://ca01.example.test/CES_Kerberos/service.svc/CES",
+        source="msPKI-Enrollment-Servers",
+        priority=1,
+        authentication=EndpointAuthType.KERBEROS,
+        reachable=None,
+        ntlm_enabled=None,
+        extended_protection=None,
+    )
+    domain = replace(
+        vulnerable_snapshot.domain,
+        forest_name="example.test",
+        root_domain_naming_context="DC=example,DC=test",
+        adcs_present=True,
+    )
+    snapshot = replace(
+        vulnerable_snapshot,
+        domain=domain,
+        certificate_authorities=(authority,),
+        certificate_templates=(template,),
+        enrollment_endpoints=(endpoint,),
+    )
+    database = WorkspaceStore(tmp_path).open("lab")
+    try:
+        database.save_assessment(snapshot, [], "scan/all")
+        assert database.latest_snapshot() == snapshot
+    finally:
+        database.close()
+
+
+def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
+    workspace = tmp_path / "lab"
+    workspace.mkdir()
+    path = workspace / "workspace.sqlite3"
+    connection = sqlite3.connect(path)
+    try:
+        connection.executescript(SCHEMA_V1)
+        connection.execute("INSERT INTO schema_migrations(version) VALUES (1)")
+        connection.execute("INSERT INTO workspace(singleton, name) VALUES (1, 'lab')")
+        connection.execute(
+            """
+            INSERT INTO scan_runs VALUES (
+                'legacy-scan', '2026-08-17T00:00:00+00:00', 'example.test',
+                'DC01.example.test', 'S-1-5-21-1-2-3-1105',
+                'operator@example.test', 1, '[]'
+            )
+            """
+        )
+        connection.execute(
+            """
+            INSERT INTO principals VALUES (
+                'legacy-scan', 'S-1-5-21-1-2-3-1105', 'operator@example.test',
+                'CN=Operator,DC=example,DC=test', 'user',
+                '["S-1-5-21-1-2-3-1105"]', 0
+            )
+            """
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = WorkspaceStore(tmp_path).open("lab")
+    try:
+        migrated = sqlite3.connect(database.path)
+        try:
+            versions = migrated.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            ).fetchall()
+            endpoint_table = migrated.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'enrollment_endpoints'"
+            ).fetchone()
+            assert versions == [(1,), (2,)]
+            assert endpoint_table == ("enrollment_endpoints",)
+            assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        finally:
+            migrated.close()
+        snapshot = database.latest_snapshot()
+        assert snapshot is not None
+        assert snapshot.scan_id == "legacy-scan"
+        assert snapshot.domain.dns_name == "example.test"
+        assert snapshot.current_principal.name == "operator@example.test"
+        assert snapshot.enrollment_endpoints == ()
     finally:
         database.close()
 

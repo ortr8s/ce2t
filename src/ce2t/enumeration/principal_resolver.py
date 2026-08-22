@@ -1,0 +1,245 @@
+from __future__ import annotations
+
+from uuid import UUID
+
+from ldap3.utils.conv import escape_bytes, escape_filter_chars
+
+from ce2t.enumeration.normalization import sid_from_bytes, sid_value, stable_id, string_value
+from ce2t.exceptions import CollectionError
+from ce2t.models import DomainInfo, Principal, PrincipalType
+from ce2t.models.constants import (
+    AUTHENTICATED_USERS_SID,
+    BUILTIN_ADMINISTRATORS_SID,
+    BUILTIN_USERS_SID,
+    EVERYONE_SID,
+    PRIVILEGED_DOMAIN_RIDS,
+)
+from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
+
+WELL_KNOWN_PRINCIPALS = {
+    EVERYONE_SID: "Everyone",
+    AUTHENTICATED_USERS_SID: "Authenticated Users",
+    BUILTIN_USERS_SID: "BUILTIN\\Users",
+    BUILTIN_ADMINISTRATORS_SID: "BUILTIN\\Administrators",
+}
+
+
+class PrincipalResolver:
+    """Resolves directory principals with SID/DN caches and token expansion."""
+
+    def __init__(self, directory: DirectoryTransport, domain: DomainInfo) -> None:
+        self._directory = directory
+        self._domain = domain
+        self.sid_cache: dict[str, Principal] = {}
+        self.dn_cache: dict[str, Principal] = {}
+        self.guid_cache: dict[str, Principal] = {}
+        self.collection_errors: list[str] = []
+
+    def resolve_current(self, username: str) -> tuple[Principal, tuple[str, ...]]:
+        escaped = escape_filter_chars(username)
+        ldap_filter = (
+            f"(&(objectClass=user)(userPrincipalName={escaped}))"
+            if "@" in username
+            else f"(&(objectClass=user)(|(sAMAccountName={escaped})(userPrincipalName={escaped})))"
+        )
+        entry = self._single(
+            self._directory.search(
+                self._domain.default_naming_context,
+                ldap_filter,
+                self._principal_attributes(),
+            ),
+            "authenticated principal",
+        )
+        return self._principal_from_entry(entry, include_token_groups=True)
+
+    def resolve_sid(self, sid: str) -> Principal | None:
+        normalized = sid.upper()
+        cached = self.sid_cache.get(normalized)
+        if cached is not None:
+            return cached
+        if normalized in WELL_KNOWN_PRINCIPALS:
+            principal = Principal(
+                sid=normalized,
+                name=WELL_KNOWN_PRINCIPALS[normalized],
+                distinguished_name="",
+                principal_type=PrincipalType.BUILTIN,
+                token_sids=frozenset({normalized}),
+                privileged=normalized == BUILTIN_ADMINISTRATORS_SID,
+            )
+            self._cache(principal)
+            return principal
+        entries = self._directory.search(
+            self._domain.default_naming_context,
+            f"(objectSid={escape_filter_chars(normalized)})",
+            self._principal_attributes(),
+        )
+        if not entries:
+            return None
+        if len(entries) != 1:
+            raise CollectionError(f"Expected one principal for SID, received {len(entries)}")
+        principal, errors = self._principal_from_entry(entries[0], include_token_groups=True)
+        self.collection_errors.extend(errors)
+        return principal
+
+    def resolve_dn(self, distinguished_name: str) -> Principal | None:
+        cached = self.dn_cache.get(distinguished_name.casefold())
+        if cached is not None:
+            return cached
+        entries = self._directory.search(
+            distinguished_name,
+            "(objectClass=*)",
+            self._principal_attributes(),
+            scope="BASE",
+        )
+        if not entries:
+            return None
+        entry = self._single(entries, "principal for DN")
+        principal, errors = self._principal_from_entry(entry, include_token_groups=True)
+        self.collection_errors.extend(errors)
+        return principal
+
+    def resolve_guid(self, object_guid: str) -> Principal | None:
+        try:
+            normalized = str(UUID(object_guid))
+        except ValueError as exc:
+            raise CollectionError("Principal object GUID is invalid") from exc
+        cached = self.guid_cache.get(normalized)
+        if cached is not None:
+            return cached
+        binary_filter = escape_bytes(UUID(normalized).bytes_le)
+        entries = self._directory.search(
+            self._domain.default_naming_context,
+            f"(objectGUID={binary_filter})",
+            self._principal_attributes(),
+        )
+        if not entries:
+            return None
+        entry = self._single(entries, "principal for GUID")
+        principal, errors = self._principal_from_entry(entry, include_token_groups=True)
+        self.collection_errors.extend(errors)
+        return principal
+
+    def resolve_many(self, sids: set[str]) -> tuple[tuple[Principal, ...], tuple[str, ...]]:
+        principals: list[Principal] = []
+        errors: list[str] = []
+        for sid in sorted(sids):
+            try:
+                principal = self.resolve_sid(sid)
+            except CollectionError:
+                errors.append(f"Principal SID could not be resolved: {sid}")
+                continue
+            if principal is None:
+                continue
+            principals.append(principal)
+        return tuple(principals), tuple(errors)
+
+    def expand_group_membership(self, principal: Principal) -> tuple[Principal, ...]:
+        groups: list[Principal] = []
+        for sid in sorted(principal.group_sids):
+            resolved = self.resolve_sid(sid)
+            if resolved is not None:
+                groups.append(resolved)
+        return tuple(groups)
+
+    def is_low_privileged(self, principal: Principal) -> bool:
+        return principal.low_privileged
+
+    def is_high_privileged(self, principal: Principal) -> bool:
+        return principal.privileged
+
+    def is_builtin_dangerous_group(self, principal: Principal) -> bool:
+        return principal.sid.upper() in {
+            EVERYONE_SID,
+            AUTHENTICATED_USERS_SID,
+            BUILTIN_USERS_SID,
+            f"{self._domain.domain_sid}-513",
+        }
+
+    def _principal_from_entry(
+        self, entry: RawDirectoryEntry, *, include_token_groups: bool
+    ) -> tuple[Principal, tuple[str, ...]]:
+        sid = sid_value(entry)
+        if not sid:
+            raise CollectionError("Principal SID could not be normalized")
+        errors: list[str] = []
+        token_sids = {sid, EVERYONE_SID, AUTHENTICATED_USERS_SID}
+        if include_token_groups:
+            token_entry = self._single(
+                self._directory.search(
+                    entry.dn,
+                    "(objectClass=*)",
+                    ["tokenGroups"],
+                    scope="BASE",
+                ),
+                "principal token",
+            )
+            for value in token_entry.raw_values("tokenGroups"):
+                try:
+                    token_sids.add(sid_from_bytes(value))
+                except ValueError:
+                    errors.append("A tokenGroups SID could not be normalized")
+        principal_type = _principal_type(entry)
+        sam_name = string_value(entry.value("sAMAccountName"))
+        upn = string_value(entry.value("userPrincipalName"))
+        privileged_sids = {BUILTIN_ADMINISTRATORS_SID} | {
+            f"{self._domain.domain_sid}-{rid}" for rid in PRIVILEGED_DOMAIN_RIDS
+        }
+        guid_errors: list[str] = []
+        principal = Principal(
+            sid=sid,
+            name=upn or sam_name or string_value(entry.value("cn")) or sid,
+            distinguished_name=entry.dn,
+            principal_type=principal_type,
+            token_sids=frozenset(token_sids),
+            privileged=bool(token_sids & privileged_sids),
+            sam_account_name=sam_name,
+            user_principal_name=upn,
+            object_guid=stable_id(entry, guid_errors),
+        )
+        if guid_errors:
+            errors.extend(guid_errors)
+        self._cache(principal)
+        return principal, tuple(errors)
+
+    def _cache(self, principal: Principal) -> None:
+        self.sid_cache[principal.sid.upper()] = principal
+        if principal.distinguished_name:
+            self.dn_cache[principal.distinguished_name.casefold()] = principal
+        if principal.object_guid:
+            self.guid_cache[principal.object_guid] = principal
+
+    @staticmethod
+    def _principal_attributes() -> list[str]:
+        return [
+            "cn",
+            "objectSid",
+            "objectGUID",
+            "objectClass",
+            "sAMAccountName",
+            "userPrincipalName",
+            "distinguishedName",
+        ]
+
+    @staticmethod
+    def _single(entries: list[RawDirectoryEntry], label: str) -> RawDirectoryEntry:
+        if len(entries) != 1:
+            raise CollectionError(f"Expected one {label} entry, received {len(entries)}")
+        return entries[0]
+
+
+def _principal_type(entry: RawDirectoryEntry) -> PrincipalType:
+    classes = {value.casefold() for value in _class_values(entry.value("objectClass"))}
+    if "computer" in classes:
+        return PrincipalType.COMPUTER
+    if "group" in classes:
+        return PrincipalType.GROUP
+    if "user" in classes:
+        return PrincipalType.USER
+    return PrincipalType.UNKNOWN
+
+
+def _class_values(value: object) -> tuple[str, ...]:
+    if isinstance(value, (list, tuple)):
+        return tuple(string_value(item) for item in value)
+    text = string_value(value)
+    return (text,) if text else ()

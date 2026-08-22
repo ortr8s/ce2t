@@ -39,6 +39,7 @@ class FakeDirectory:
                     attributes={
                         "defaultNamingContext": "DC=example,DC=test",
                         "configurationNamingContext": "CN=Configuration,DC=example,DC=test",
+                        "rootDomainNamingContext": "DC=example,DC=test",
                         "dnsHostName": "DC01.example.test",
                     },
                     raw_attributes={},
@@ -66,9 +67,11 @@ class FakeDirectory:
                     dn="CN=Operator,CN=Users,DC=example,DC=test",
                     attributes={
                         "objectSid": "S-1-5-21-111-222-333-1105",
+                        "objectClass": ["top", "person", "user"],
+                        "sAMAccountName": "operator",
                         "userPrincipalName": "operator@example.test",
                     },
-                    raw_attributes={},
+                    raw_attributes={"objectGUID": [bytes(range(32, 48))]},
                 )
             ]
         if "CN=Enrollment Services" in base:
@@ -82,8 +85,14 @@ class FakeDirectory:
                         "cn": "EXAMPLE",
                         "dNSHostName": "CA01.example.test",
                         "certificateTemplates": ["ESC1"],
+                        "msPKI-Enrollment-Servers": [
+                            "120https://ca01.example.test/TEST-CA_CES_Kerberos/service.svc/CES"
+                        ],
                     },
-                    raw_attributes={"objectGUID": [bytes(range(16))]},
+                    raw_attributes={
+                        "objectGUID": [bytes(range(16))],
+                        "nTSecurityDescriptor": [b"fixture"],
+                    },
                 )
             ]
         if "CN=Certificate Templates" in base:
@@ -125,24 +134,38 @@ def test_collector_maps_raw_entries_and_publication(monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(
-        "ce2t.enumeration.data_collector.parse_security_descriptor", lambda _: descriptor
+        "ce2t.enumeration.certificate_services.parse_security_descriptor",
+        lambda _: descriptor,
     )
 
-    snapshot = DataCollector(
-        directory, "example.test", "operator@example.test"
-    ).collect_all()
+    snapshot = DataCollector(directory, "example.test", "operator@example.test").collect_all()
 
     assert snapshot.domain.source_dc == "DC01.example.test"
     assert snapshot.current_principal.name == "operator@example.test"
     assert len(snapshot.certificate_authorities) == 1
     assert len(snapshot.certificate_templates) == 1
     assert len(snapshot.publications) == 1
+    assert len(snapshot.enrollment_endpoints) == 1
+    assert snapshot.domain.adcs_present
+    assert snapshot.domain.forest_name == "example.test"
+    assert {principal.sid for principal in snapshot.principals} >= {
+        snapshot.current_principal.sid,
+        "S-1-5-11",
+    }
     assert snapshot.complete
+    assert (
+        snapshot.certificate_templates[0].security_descriptor.dacl[0].principal_name
+        == "Authenticated Users"
+    )
     assert any(flags == 0x05 for _, _, flags in directory.calls)
 
 
-def test_missing_security_descriptor_marks_snapshot_incomplete() -> None:
+def test_missing_security_descriptor_marks_snapshot_incomplete(monkeypatch) -> None:
     directory = FakeDirectory()
+    monkeypatch.setattr(
+        "ce2t.enumeration.certificate_services.parse_security_descriptor",
+        lambda _: SecurityDescriptor(owner_sid=None, dacl=()),
+    )
     original_search = directory.search
 
     def without_descriptor(*args, **kwargs):
@@ -159,8 +182,8 @@ def test_missing_security_descriptor_marks_snapshot_incomplete() -> None:
         return entries
 
     directory.search = without_descriptor  # type: ignore[method-assign]
-    snapshot = DataCollector(
-        directory, "example.test", "operator@example.test"
-    ).collect_all()
+    snapshot = DataCollector(directory, "example.test", "operator@example.test").collect_all()
     assert not snapshot.complete
-    assert "Security descriptor missing" in snapshot.collection_errors[0]
+    assert any(
+        "Security descriptor missing for ESC1" in error for error in snapshot.collection_errors
+    )

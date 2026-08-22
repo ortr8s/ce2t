@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from ce2t.enumeration.normalization import (
+    integer_value,
+    safe_name,
+    stable_id,
+    string_value,
+    string_values,
+)
+from ce2t.enumeration.security_descriptor import parse_security_descriptor
+from ce2t.exceptions import SecurityDescriptorParseError
+from ce2t.models import CertificateAuthority, CertificateTemplate, SecurityDescriptor
+from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
+
+
+class CertificateAuthorityEnumerator:
+    def __init__(self, directory: DirectoryTransport) -> None:
+        self._directory = directory
+
+    def collect(
+        self, configuration_naming_context: str
+    ) -> tuple[tuple[CertificateAuthority, ...], tuple[str, ...]]:
+        base = (
+            "CN=Enrollment Services,CN=Public Key Services,CN=Services,"
+            f"{configuration_naming_context}"
+        )
+        entries = self._directory.search(
+            base,
+            "(objectClass=pKIEnrollmentService)",
+            [
+                "cn",
+                "dNSHostName",
+                "certificateTemplates",
+                "objectGUID",
+                "cACertificateDN",
+                "msPKI-Enrollment-Servers",
+                "nTSecurityDescriptor",
+            ],
+            security_descriptor_flags=0x05,
+        )
+        errors: list[str] = []
+        authorities: list[CertificateAuthority] = []
+        for entry in entries:
+            descriptor = _descriptor(entry, errors)
+            authorities.append(
+                CertificateAuthority(
+                    stable_id=stable_id(entry, errors),
+                    name=string_value(entry.value("cn")),
+                    dns_host_name=string_value(entry.value("dNSHostName")),
+                    distinguished_name=entry.dn,
+                    published_template_names=string_values(entry.value("certificateTemplates")),
+                    ca_certificate_dn=string_value(entry.value("cACertificateDN")),
+                    enrollment_server_values=string_values(entry.value("msPKI-Enrollment-Servers")),
+                    security_descriptor=descriptor,
+                )
+            )
+        return (
+            tuple(sorted(authorities, key=lambda item: (item.name.casefold(), item.stable_id))),
+            tuple(errors),
+        )
+
+
+class CertificateTemplateEnumerator:
+    def __init__(self, directory: DirectoryTransport) -> None:
+        self._directory = directory
+
+    def collect(
+        self, configuration_naming_context: str
+    ) -> tuple[tuple[CertificateTemplate, ...], tuple[str, ...]]:
+        base = (
+            "CN=Certificate Templates,CN=Public Key Services,CN=Services,"
+            f"{configuration_naming_context}"
+        )
+        entries = self._directory.search(
+            base,
+            "(objectClass=pKICertificateTemplate)",
+            [
+                "cn",
+                "displayName",
+                "objectGUID",
+                "msPKI-Template-Schema-Version",
+                "pKIExtendedKeyUsage",
+                "msPKI-Certificate-Application-Policy",
+                "msPKI-Certificate-Name-Flag",
+                "msPKI-Enrollment-Flag",
+                "msPKI-RA-Signature",
+                "msPKI-Private-Key-Flag",
+                "msPKI-Minimal-Key-Size",
+                "msPKI-Cert-Template-OID",
+                "msPKI-RA-Application-Policies",
+                "msPKI-Certificate-Policy",
+                "msPKI-Supersede-Templates",
+                "nTSecurityDescriptor",
+            ],
+            security_descriptor_flags=0x05,
+        )
+        errors: list[str] = []
+        templates: list[CertificateTemplate] = []
+        for entry in entries:
+            descriptor = _descriptor(entry, errors)
+            templates.append(
+                CertificateTemplate(
+                    stable_id=stable_id(entry, errors),
+                    name=string_value(entry.value("cn")),
+                    display_name=string_value(entry.value("displayName"))
+                    or string_value(entry.value("cn")),
+                    distinguished_name=entry.dn,
+                    schema_version=integer_value(
+                        entry.value("msPKI-Template-Schema-Version"),
+                        "msPKI-Template-Schema-Version",
+                        errors,
+                    ),
+                    eku_oids=string_values(entry.value("pKIExtendedKeyUsage")),
+                    application_policy_oids=string_values(
+                        entry.value("msPKI-Certificate-Application-Policy")
+                    ),
+                    name_flags=integer_value(
+                        entry.value("msPKI-Certificate-Name-Flag"),
+                        "msPKI-Certificate-Name-Flag",
+                        errors,
+                    ),
+                    enrollment_flags=integer_value(
+                        entry.value("msPKI-Enrollment-Flag"),
+                        "msPKI-Enrollment-Flag",
+                        errors,
+                    ),
+                    authorized_signatures_required=integer_value(
+                        entry.value("msPKI-RA-Signature"),
+                        "msPKI-RA-Signature",
+                        errors,
+                    ),
+                    security_descriptor=descriptor,
+                    private_key_flags=integer_value(
+                        entry.value("msPKI-Private-Key-Flag"),
+                        "msPKI-Private-Key-Flag",
+                        errors,
+                    ),
+                    minimum_key_size=integer_value(
+                        entry.value("msPKI-Minimal-Key-Size"),
+                        "msPKI-Minimal-Key-Size",
+                        errors,
+                    ),
+                    template_oid=string_value(entry.value("msPKI-Cert-Template-OID")),
+                    ra_application_policy_oids=string_values(
+                        entry.value("msPKI-RA-Application-Policies")
+                    ),
+                    issuance_policy_oids=string_values(entry.value("msPKI-Certificate-Policy")),
+                    superseded_template_names=string_values(
+                        entry.value("msPKI-Supersede-Templates")
+                    ),
+                )
+            )
+        return (
+            tuple(sorted(templates, key=lambda item: (item.name.casefold(), item.stable_id))),
+            tuple(errors),
+        )
+
+
+def _descriptor(entry: RawDirectoryEntry, errors: list[str]) -> SecurityDescriptor | None:
+    values = entry.raw_values("nTSecurityDescriptor")
+    if not values:
+        errors.append(f"Security descriptor missing for {safe_name(entry)}")
+        return None
+    try:
+        return parse_security_descriptor(values[0])
+    except SecurityDescriptorParseError as exc:
+        errors.append(
+            f"Security descriptor parse failed for {safe_name(entry)} ({exc.__class__.__name__})"
+        )
+        return None

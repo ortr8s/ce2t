@@ -4,13 +4,23 @@ from collections.abc import Iterable
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc1 import ESC1Check
+from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.exceptions import AnalysisError
 from ce2t.models import CollectionSnapshot, Finding
 
 
 class CheckRegistry:
     def __init__(self, checks: Iterable[BaseCheck] | None = None) -> None:
         selected = tuple(checks) if checks is not None else (ESC1Check(),)
-        self._checks = {check.esc_id.upper(): check for check in selected}
+        self._checks: dict[str, BaseCheck] = {}
+        for check in selected:
+            self.register(check)
+
+    def register(self, check: BaseCheck) -> None:
+        esc_id = check.esc_id.upper()
+        if esc_id in self._checks:
+            raise AnalysisError(f"Duplicate check registration: {esc_id}")
+        self._checks[esc_id] = check
 
     def run_all(self, snapshot: CollectionSnapshot) -> list[Finding]:
         findings: list[Finding] = []
@@ -19,7 +29,10 @@ class CheckRegistry:
         return findings
 
     def run_one(self, esc_id: str, snapshot: CollectionSnapshot) -> list[Finding]:
-        return self._checks[esc_id.upper()].evaluate(snapshot)
+        normalized = esc_id.upper()
+        if normalized not in self._checks:
+            raise AnalysisError(f"Unknown ESC check: {normalized}")
+        return self._checks[normalized].evaluate(snapshot)
 
     @property
     def esc_ids(self) -> tuple[str, ...]:
@@ -27,8 +40,18 @@ class CheckRegistry:
 
 
 class ESCAnalyzer:
-    def __init__(self, registry: CheckRegistry | None = None) -> None:
+    def __init__(
+        self,
+        registry: CheckRegistry | None = None,
+        exploitability: ExploitabilityEvaluator | None = None,
+    ) -> None:
         self._registry = registry or CheckRegistry()
+        self._exploitability = exploitability or ExploitabilityEvaluator()
 
     def analyze(self, snapshot: CollectionSnapshot) -> list[Finding]:
-        return self._registry.run_all(snapshot)
+        findings = self._registry.run_all(snapshot)
+        return self._exploitability.evaluate_all(findings, snapshot)
+
+    def run_check(self, esc_id: str, snapshot: CollectionSnapshot) -> list[Finding]:
+        findings = self._registry.run_one(esc_id, snapshot)
+        return self._exploitability.evaluate_all(findings, snapshot)

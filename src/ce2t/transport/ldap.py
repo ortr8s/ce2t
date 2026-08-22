@@ -28,23 +28,27 @@ class Ldap3DirectoryTransport:
 
     @property
     def security_summary(self) -> str:
+        if not self._settings.use_ldaps:
+            return "LDAP (UNENCRYPTED)"
         verification = "verified" if self._settings.verify_tls else "UNVERIFIED"
         return f"LDAPS ({verification} TLS)"
 
     def connect(self) -> None:
         self._settings.validate()
-        validation = ssl.CERT_REQUIRED if self._settings.verify_tls else ssl.CERT_NONE
-        tls = Tls(
-            validate=validation,
-            version=ssl.PROTOCOL_TLS_CLIENT,
-            ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
-            valid_names=[self._settings.server_name],
-            sni=self._settings.server_name,
-        )
+        tls = None
+        if self._settings.use_ldaps:
+            validation = ssl.CERT_REQUIRED if self._settings.verify_tls else ssl.CERT_NONE
+            tls = Tls(
+                validate=validation,
+                version=ssl.PROTOCOL_TLS_CLIENT,
+                ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
+                valid_names=[self._settings.server_name],
+                sni=self._settings.server_name,
+            )
         server = Server(
             self._settings.target,
-            port=636,
-            use_ssl=True,
+            port=636 if self._settings.use_ldaps else 389,
+            use_ssl=self._settings.use_ldaps,
             tls=tls,
             connect_timeout=self._settings.connect_timeout,
             # Enumeration uses a fixed attribute allowlist and normalizes raw
@@ -52,13 +56,7 @@ class Ldap3DirectoryTransport:
             # DC returns an incomplete or version-specific schema.
             get_info=NONE,
         )
-        authentication = SIMPLE
-        bind_user = self._credentials.username
-        if self._credentials.method is AuthMethod.NTLM_HASH:
-            authentication = NTLM
-            account = self._credentials.username.split("@", 1)[0]
-            netbios_domain = self._settings.domain.split(".", 1)[0].upper()
-            bind_user = f"{netbios_domain}\\{account}"
+        authentication, bind_user = _bind_identity(self._settings, self._credentials)
         connection = Connection(
             server,
             user=bind_user,
@@ -80,8 +78,10 @@ class Ldap3DirectoryTransport:
                 raise TransportError("LDAP bind was rejected")
         except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
             _safe_unbind(connection)
+            protocol = "LDAPS" if self._settings.use_ldaps else "LDAP"
             raise TransportError(
-                f"LDAPS connection failed ({exc.__class__.__name__}); credentials were not logged"
+                f"{protocol} connection failed ({exc.__class__.__name__}); "
+                "credentials were not logged"
             ) from exc
         finally:
             connection.password = None
@@ -169,3 +169,17 @@ class Ldap3DirectoryTransport:
 def _safe_unbind(connection: Connection) -> None:
     with suppress(LDAPException, OSError):
         connection.unbind()
+
+
+def _bind_identity(
+    settings: ConnectionSettings, credentials: CredentialMaterial
+) -> tuple[str, str]:
+    """Normalize a UPN or bare sAMAccountName for the selected ldap3 bind mode."""
+    username = credentials.username.strip()
+    if credentials.method is AuthMethod.PASSWORD:
+        bind_user = username if "@" in username else f"{username}@{settings.domain}"
+        return SIMPLE, bind_user
+
+    account = username.split("@", 1)[0]
+    netbios_domain = settings.domain.split(".", 1)[0].upper()
+    return NTLM, f"{netbios_domain}\\{account}"

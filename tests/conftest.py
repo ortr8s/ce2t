@@ -12,6 +12,7 @@ from ce2t.models import (
     CollectionSnapshot,
     DomainInfo,
     Principal,
+    PrincipalType,
     SecurityDescriptor,
     TemplatePublication,
 )
@@ -83,7 +84,7 @@ def snapshot_factory(
         sid=USER_SID,
         name="operator@example.test",
         distinguished_name="CN=Operator,CN=Users,DC=example,DC=test",
-        principal_type="user",
+        principal_type=PrincipalType.USER,
         token_sids=frozenset({USER_SID, DOMAIN_USERS_SID, "S-1-5-11", "S-1-1-0"}),
         privileged=False,
     )
@@ -106,6 +107,7 @@ def snapshot_factory(
         ),
         current_principal=principal,
         complete=complete,
+        principals=(principal,),
         collection_errors=() if complete else ("Security descriptor missing",),
     )
 

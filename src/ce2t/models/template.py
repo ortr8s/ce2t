@@ -6,6 +6,7 @@ from ce2t.models.constants import (
     ANY_PURPOSE_OID,
     CLIENT_AUTH_OID,
     CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
+    NO_SECURITY_EXTENSION,
     PEND_ALL_REQUESTS,
     PKINIT_CLIENT_AUTH_OID,
     SMARTCARD_LOGON_OID,
@@ -30,6 +31,12 @@ class CertificateTemplate:
     enrollment_flags: int
     authorized_signatures_required: int
     security_descriptor: SecurityDescriptor | None
+    private_key_flags: int = 0
+    minimum_key_size: int = 0
+    template_oid: str = ""
+    ra_application_policy_oids: tuple[str, ...] = ()
+    issuance_policy_oids: tuple[str, ...] = ()
+    superseded_template_names: tuple[str, ...] = ()
 
     def enrollee_supplies_subject(self) -> bool:
         return bool(self.name_flags & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
@@ -43,3 +50,13 @@ class CertificateTemplate:
 
     def requires_authorized_signatures(self) -> bool:
         return self.authorized_signatures_required > 0
+
+    def any_purpose_eku(self) -> bool:
+        policies = frozenset(self.eku_oids) | frozenset(self.application_policy_oids)
+        return ANY_PURPOSE_OID in policies
+
+    def has_no_eku(self) -> bool:
+        return not self.eku_oids and not self.application_policy_oids
+
+    def no_security_extension(self) -> bool:
+        return bool(self.enrollment_flags & NO_SECURITY_EXTENSION)

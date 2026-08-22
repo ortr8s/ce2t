@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import ssl
+from pathlib import Path
 
 import pytest
 
 from ce2t.exceptions import TransportError
-from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
+from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
 from ce2t.transport.ldap import Ldap3DirectoryTransport
 
 
@@ -95,6 +96,54 @@ def test_verified_tls_is_default_and_password_is_discarded(monkeypatch) -> None:
     assert transport._connection.password is None
 
 
+@pytest.mark.parametrize(
+    ("method", "username", "expected_authentication", "expected_bind_user"),
+    [
+        ("password", "operator", "SIMPLE", "operator@example.test"),
+        (
+            "password",
+            "operator@example.test",
+            "SIMPLE",
+            "operator@example.test",
+        ),
+        ("ntlm_hash", "operator", "NTLM", "EXAMPLE\\operator"),
+        (
+            "ntlm_hash",
+            "operator@example.test",
+            "NTLM",
+            "EXAMPLE\\operator",
+        ),
+    ],
+)
+def test_bind_accepts_samaccountname_and_upn_for_every_auth_method(
+    monkeypatch,
+    method,
+    username,
+    expected_authentication,
+    expected_bind_user,
+) -> None:
+    monkeypatch.setattr("ce2t.transport.ldap.Tls", FakeTls)
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", FakeConnection)
+    transport = Ldap3DirectoryTransport(
+        ConnectionSettings(
+            target="192.0.2.10",
+            server_name="dc.example.test",
+            domain="example.test",
+        ),
+        CredentialMaterial(
+            username=username,
+            secret="temporary-secret",
+            method=AuthMethod(method),
+        ),
+    )
+
+    transport.connect()
+
+    assert FakeConnection.last_kwargs["authentication"] == expected_authentication
+    assert FakeConnection.last_kwargs["user"] == expected_bind_user
+
+
 def test_connection_error_does_not_contain_secret(monkeypatch) -> None:
     class FailingConnection(FakeConnection):
         fail_open = True
@@ -111,6 +160,28 @@ def test_connection_error_does_not_contain_secret(monkeypatch) -> None:
     with pytest.raises(TransportError) as raised:
         transport.connect()
     assert "temporary-secret" not in str(raised.value)
+
+
+def test_explicit_plaintext_ldap_uses_port_389(monkeypatch) -> None:
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", FakeConnection)
+    transport = Ldap3DirectoryTransport(
+        ConnectionSettings(
+            target="192.0.2.10",
+            server_name="",
+            domain="example.test",
+            use_ldaps=False,
+            ca_file=Path("/path/ignored/without/ldaps"),
+        ),
+        CredentialMaterial(username="operator", secret="temporary-secret"),
+    )
+
+    transport.connect()
+
+    assert FakeServer.last_kwargs["port"] == 389
+    assert FakeServer.last_kwargs["use_ssl"] is False
+    assert FakeServer.last_kwargs["tls"] is None
+    assert transport.security_summary == "LDAP (UNENCRYPTED)"
 
 
 def test_base_search_does_not_send_paged_results_control() -> None:

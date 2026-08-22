@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ce2t.models.security_descriptor import SecurityDescriptor
+
 
 @dataclass(frozen=True, slots=True)
 class CertificateAuthority:
@@ -10,6 +12,9 @@ class CertificateAuthority:
     dns_host_name: str
     distinguished_name: str
     published_template_names: tuple[str, ...]
+    ca_certificate_dn: str = ""
+    enrollment_server_values: tuple[str, ...] = ()
+    security_descriptor: SecurityDescriptor | None = None
 
 
 @dataclass(frozen=True, slots=True)

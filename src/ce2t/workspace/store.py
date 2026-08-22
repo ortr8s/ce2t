@@ -4,14 +4,32 @@ import json
 import os
 import re
 import sqlite3
+from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from ce2t.exceptions import WorkspaceError
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    AccessControlEntry,
+    CertificateAuthority,
+    CertificateTemplate,
+    CollectionSnapshot,
+    DomainInfo,
+    EndpointAuthType,
+    EndpointProtocol,
+    EnrollmentEndpoint,
+    Evidence,
+    ExploitabilityStatus,
+    Finding,
+    Principal,
+    PrincipalType,
+    SecurityDescriptor,
+    TemplatePublication,
+)
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
-SCHEMA = """
+SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY,
     applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -114,6 +132,71 @@ CREATE TABLE IF NOT EXISTS module_runs (
 );
 """
 
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS domain_context (
+    scan_id TEXT PRIMARY KEY REFERENCES scan_runs(id) ON DELETE CASCADE,
+    forest_name TEXT NOT NULL,
+    root_domain_naming_context TEXT NOT NULL,
+    default_naming_context TEXT NOT NULL,
+    configuration_naming_context TEXT NOT NULL,
+    domain_sid TEXT NOT NULL,
+    adcs_present INTEGER NOT NULL,
+    strong_certificate_binding_enforcement INTEGER,
+    certificate_mapping_methods INTEGER
+);
+CREATE TABLE IF NOT EXISTS principal_details (
+    scan_id TEXT NOT NULL,
+    sid TEXT NOT NULL,
+    sam_account_name TEXT NOT NULL,
+    user_principal_name TEXT NOT NULL,
+    object_guid TEXT NOT NULL,
+    PRIMARY KEY (scan_id, sid),
+    FOREIGN KEY (scan_id, sid) REFERENCES principals(scan_id, sid) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS certificate_authority_details (
+    scan_id TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    published_template_names_json TEXT NOT NULL,
+    ca_certificate_dn TEXT NOT NULL,
+    enrollment_server_values_json TEXT NOT NULL,
+    security_descriptor_json TEXT,
+    PRIMARY KEY (scan_id, stable_id),
+    FOREIGN KEY (scan_id, stable_id)
+        REFERENCES certificate_authorities(scan_id, stable_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS certificate_template_details (
+    scan_id TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    private_key_flags INTEGER NOT NULL,
+    minimum_key_size INTEGER NOT NULL,
+    template_oid TEXT NOT NULL,
+    ra_application_policy_oids_json TEXT NOT NULL,
+    issuance_policy_oids_json TEXT NOT NULL,
+    superseded_template_names_json TEXT NOT NULL,
+    PRIMARY KEY (scan_id, stable_id),
+    FOREIGN KEY (scan_id, stable_id)
+        REFERENCES certificate_templates(scan_id, stable_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS enrollment_endpoints (
+    scan_id TEXT NOT NULL REFERENCES scan_runs(id) ON DELETE CASCADE,
+    stable_id TEXT NOT NULL,
+    ca_id TEXT NOT NULL,
+    protocol TEXT NOT NULL,
+    url TEXT NOT NULL,
+    source TEXT NOT NULL,
+    priority INTEGER,
+    authentication TEXT NOT NULL,
+    renewal_only INTEGER NOT NULL,
+    reachable INTEGER,
+    ntlm_enabled INTEGER,
+    extended_protection INTEGER,
+    rpc_packet_privacy_required INTEGER,
+    PRIMARY KEY (scan_id, stable_id),
+    FOREIGN KEY (scan_id, ca_id)
+        REFERENCES certificate_authorities(scan_id, stable_id) ON DELETE CASCADE
+);
+"""
+
 
 class WorkspaceDatabase:
     def __init__(self, root: Path, name: str) -> None:
@@ -145,9 +228,13 @@ class WorkspaceDatabase:
     def _migrate(self) -> None:
         try:
             with self._connection:
-                self._connection.executescript(SCHEMA)
+                self._connection.executescript(SCHEMA_V1)
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (1)"
+                )
+                self._connection.executescript(SCHEMA_V2)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)"
                 )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
@@ -165,88 +252,13 @@ class WorkspaceDatabase:
                     self._connection.execute(
                         "UPDATE findings SET lifecycle = 'superseded' WHERE lifecycle = 'active'"
                     )
-                self._connection.execute(
-                    """
-                    INSERT INTO scan_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        snapshot.scan_id,
-                        snapshot.captured_at.isoformat(),
-                        snapshot.domain.dns_name,
-                        snapshot.domain.source_dc,
-                        snapshot.current_principal.sid,
-                        snapshot.current_principal.name,
-                        int(snapshot.complete),
-                        json.dumps(snapshot.collection_errors),
-                    ),
-                )
-                principal = snapshot.current_principal
-                self._connection.execute(
-                    "INSERT INTO principals VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        snapshot.scan_id,
-                        principal.sid,
-                        principal.name,
-                        principal.distinguished_name,
-                        principal.principal_type,
-                        json.dumps(sorted(principal.token_sids)),
-                        int(principal.privileged),
-                    ),
-                )
-                for ca in snapshot.certificate_authorities:
-                    self._connection.execute(
-                        "INSERT INTO certificate_authorities VALUES (?, ?, ?, ?, ?)",
-                        (
-                            snapshot.scan_id,
-                            ca.stable_id,
-                            ca.name,
-                            ca.dns_host_name,
-                            ca.distinguished_name,
-                        ),
-                    )
-                for template in snapshot.certificate_templates:
-                    descriptor_json = None
-                    if template.security_descriptor is not None:
-                        descriptor_json = json.dumps(
-                            {
-                                "owner_sid": template.security_descriptor.owner_sid,
-                                "dacl": [
-                                    {
-                                        "principal_sid": ace.principal_sid,
-                                        "access_mask": ace.access_mask,
-                                        "allow": ace.allow,
-                                        "object_type": ace.object_type,
-                                        "inherited": ace.inherited,
-                                    }
-                                    for ace in template.security_descriptor.dacl
-                                ],
-                            }
-                        )
-                    self._connection.execute(
-                        """
-                        INSERT INTO certificate_templates
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            snapshot.scan_id,
-                            template.stable_id,
-                            template.name,
-                            template.display_name,
-                            template.distinguished_name,
-                            template.schema_version,
-                            json.dumps(template.eku_oids),
-                            json.dumps(template.application_policy_oids),
-                            template.name_flags,
-                            template.enrollment_flags,
-                            template.authorized_signatures_required,
-                            descriptor_json,
-                        ),
-                    )
-                for publication in snapshot.publications:
-                    self._connection.execute(
-                        "INSERT INTO template_publications VALUES (?, ?, ?)",
-                        (snapshot.scan_id, publication.ca_id, publication.template_id),
-                    )
+                self._insert_scan(snapshot)
+                self._insert_domain(snapshot)
+                self._insert_principals(snapshot)
+                self._insert_authorities(snapshot)
+                self._insert_templates(snapshot)
+                self._insert_publications(snapshot)
+                self._insert_endpoints(snapshot)
                 for finding in findings:
                     self._connection.execute(
                         """
@@ -265,6 +277,170 @@ class WorkspaceDatabase:
                 )
         except sqlite3.Error as exc:
             raise WorkspaceError("Could not atomically persist assessment") from exc
+
+    def _insert_scan(self, snapshot: CollectionSnapshot) -> None:
+        self._connection.execute(
+            """
+            INSERT INTO scan_runs(
+                id, captured_at, domain_name, source_dc, current_principal_sid,
+                current_principal_name, complete, collection_errors_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                snapshot.scan_id,
+                snapshot.captured_at.isoformat(),
+                snapshot.domain.dns_name,
+                snapshot.domain.source_dc,
+                snapshot.current_principal.sid,
+                snapshot.current_principal.name,
+                int(snapshot.complete),
+                json.dumps(snapshot.collection_errors),
+            ),
+        )
+
+    def _insert_domain(self, snapshot: CollectionSnapshot) -> None:
+        domain = snapshot.domain
+        self._connection.execute(
+            """
+            INSERT INTO domain_context VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                snapshot.scan_id,
+                domain.forest_name,
+                domain.root_domain_naming_context,
+                domain.default_naming_context,
+                domain.configuration_naming_context,
+                domain.domain_sid,
+                int(domain.adcs_present),
+                domain.strong_certificate_binding_enforcement,
+                domain.certificate_mapping_methods,
+            ),
+        )
+
+    def _insert_principals(self, snapshot: CollectionSnapshot) -> None:
+        principals = {principal.sid.upper(): principal for principal in snapshot.principals}
+        principals[snapshot.current_principal.sid.upper()] = snapshot.current_principal
+        for principal in principals.values():
+            principal_type = (
+                principal.principal_type.value
+                if isinstance(principal.principal_type, PrincipalType)
+                else str(principal.principal_type)
+            )
+            self._connection.execute(
+                """
+                INSERT INTO principals VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.scan_id,
+                    principal.sid,
+                    principal.name,
+                    principal.distinguished_name,
+                    principal_type,
+                    json.dumps(sorted(principal.token_sids)),
+                    int(principal.privileged),
+                ),
+            )
+            self._connection.execute(
+                "INSERT INTO principal_details VALUES (?, ?, ?, ?, ?)",
+                (
+                    snapshot.scan_id,
+                    principal.sid,
+                    principal.sam_account_name,
+                    principal.user_principal_name,
+                    principal.object_guid,
+                ),
+            )
+
+    def _insert_authorities(self, snapshot: CollectionSnapshot) -> None:
+        for authority in snapshot.certificate_authorities:
+            self._connection.execute(
+                "INSERT INTO certificate_authorities VALUES (?, ?, ?, ?, ?)",
+                (
+                    snapshot.scan_id,
+                    authority.stable_id,
+                    authority.name,
+                    authority.dns_host_name,
+                    authority.distinguished_name,
+                ),
+            )
+            self._connection.execute(
+                "INSERT INTO certificate_authority_details VALUES (?, ?, ?, ?, ?, ?)",
+                (
+                    snapshot.scan_id,
+                    authority.stable_id,
+                    json.dumps(authority.published_template_names),
+                    authority.ca_certificate_dn,
+                    json.dumps(authority.enrollment_server_values),
+                    _descriptor_json(authority.security_descriptor),
+                ),
+            )
+
+    def _insert_templates(self, snapshot: CollectionSnapshot) -> None:
+        for template in snapshot.certificate_templates:
+            self._connection.execute(
+                """
+                INSERT INTO certificate_templates
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.scan_id,
+                    template.stable_id,
+                    template.name,
+                    template.display_name,
+                    template.distinguished_name,
+                    template.schema_version,
+                    json.dumps(template.eku_oids),
+                    json.dumps(template.application_policy_oids),
+                    template.name_flags,
+                    template.enrollment_flags,
+                    template.authorized_signatures_required,
+                    _descriptor_json(template.security_descriptor),
+                ),
+            )
+            self._connection.execute(
+                "INSERT INTO certificate_template_details VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    snapshot.scan_id,
+                    template.stable_id,
+                    template.private_key_flags,
+                    template.minimum_key_size,
+                    template.template_oid,
+                    json.dumps(template.ra_application_policy_oids),
+                    json.dumps(template.issuance_policy_oids),
+                    json.dumps(template.superseded_template_names),
+                ),
+            )
+
+    def _insert_publications(self, snapshot: CollectionSnapshot) -> None:
+        for publication in snapshot.publications:
+            self._connection.execute(
+                "INSERT INTO template_publications VALUES (?, ?, ?)",
+                (snapshot.scan_id, publication.ca_id, publication.template_id),
+            )
+
+    def _insert_endpoints(self, snapshot: CollectionSnapshot) -> None:
+        for endpoint in snapshot.enrollment_endpoints:
+            self._connection.execute(
+                """
+                INSERT INTO enrollment_endpoints
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.scan_id,
+                    endpoint.stable_id,
+                    endpoint.ca_id,
+                    endpoint.protocol.value,
+                    endpoint.url,
+                    endpoint.source,
+                    endpoint.priority,
+                    endpoint.authentication.value,
+                    int(endpoint.renewal_only),
+                    _optional_bool(endpoint.reachable),
+                    _optional_bool(endpoint.ntlm_enabled),
+                    _optional_bool(endpoint.extended_protection),
+                    _optional_bool(endpoint.rpc_packet_privacy_required),
+                ),
+            )
 
     def _insert_finding(self, finding: Finding) -> None:
         self._connection.execute(
@@ -346,6 +522,203 @@ class WorkspaceDatabase:
             )
         return findings
 
+    def latest_snapshot(self) -> CollectionSnapshot | None:
+        scan = self._connection.execute(
+            """
+            SELECT id, captured_at, domain_name, source_dc, current_principal_sid,
+                   complete, collection_errors_json
+            FROM scan_runs ORDER BY captured_at DESC, rowid DESC LIMIT 1
+            """
+        ).fetchone()
+        if scan is None:
+            return None
+        scan_id = str(scan[0])
+        domain = self._load_domain(scan)
+        principals = self._load_principals(scan_id)
+        principal_by_sid = {item.sid.upper(): item for item in principals}
+        current = principal_by_sid.get(str(scan[4]).upper())
+        if current is None:
+            raise WorkspaceError("Current principal is missing from the latest snapshot")
+        authorities = self._load_authorities(scan_id)
+        templates = self._load_templates(scan_id)
+        publications = tuple(
+            TemplatePublication(ca_id=row[0], template_id=row[1])
+            for row in self._connection.execute(
+                """
+                SELECT ca_id, template_id FROM template_publications
+                WHERE scan_id = ? ORDER BY ca_id, template_id
+                """,
+                (scan_id,),
+            )
+        )
+        endpoints = self._load_endpoints(scan_id)
+        return CollectionSnapshot(
+            scan_id=scan_id,
+            captured_at=datetime.fromisoformat(scan[1]),
+            domain=domain,
+            certificate_authorities=authorities,
+            certificate_templates=templates,
+            publications=publications,
+            current_principal=current,
+            complete=bool(scan[5]),
+            principals=principals,
+            enrollment_endpoints=endpoints,
+            collection_errors=tuple(json.loads(scan[6])),
+        )
+
+    def _load_domain(self, scan: tuple[Any, ...]) -> DomainInfo:
+        detail = self._connection.execute(
+            "SELECT * FROM domain_context WHERE scan_id = ?", (scan[0],)
+        ).fetchone()
+        if detail is None:
+            return DomainInfo(
+                dns_name=scan[2],
+                default_naming_context="",
+                configuration_naming_context="",
+                domain_sid="",
+                source_dc=scan[3],
+            )
+        return DomainInfo(
+            dns_name=scan[2],
+            source_dc=scan[3],
+            forest_name=detail[1],
+            root_domain_naming_context=detail[2],
+            default_naming_context=detail[3],
+            configuration_naming_context=detail[4],
+            domain_sid=detail[5],
+            adcs_present=bool(detail[6]),
+            strong_certificate_binding_enforcement=detail[7],
+            certificate_mapping_methods=detail[8],
+        )
+
+    def _load_principals(self, scan_id: str) -> tuple[Principal, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT p.sid, p.name, p.distinguished_name, p.principal_type,
+                   p.token_sids_json, p.privileged,
+                   COALESCE(d.sam_account_name, ''), COALESCE(d.user_principal_name, ''),
+                   COALESCE(d.object_guid, '')
+            FROM principals p
+            LEFT JOIN principal_details d ON d.scan_id = p.scan_id AND d.sid = p.sid
+            WHERE p.scan_id = ? ORDER BY p.sid
+            """,
+            (scan_id,),
+        ).fetchall()
+        return tuple(
+            Principal(
+                sid=row[0],
+                name=row[1],
+                distinguished_name=row[2],
+                principal_type=PrincipalType(row[3]),
+                token_sids=frozenset(json.loads(row[4])),
+                privileged=bool(row[5]),
+                sam_account_name=row[6],
+                user_principal_name=row[7],
+                object_guid=row[8],
+            )
+            for row in rows
+        )
+
+    def _load_authorities(self, scan_id: str) -> tuple[CertificateAuthority, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT a.stable_id, a.name, a.dns_host_name, a.distinguished_name,
+                   COALESCE(d.published_template_names_json, '[]'),
+                   COALESCE(d.ca_certificate_dn, ''),
+                   COALESCE(d.enrollment_server_values_json, '[]'),
+                   d.security_descriptor_json
+            FROM certificate_authorities a
+            LEFT JOIN certificate_authority_details d
+              ON d.scan_id = a.scan_id AND d.stable_id = a.stable_id
+            WHERE a.scan_id = ? ORDER BY lower(a.name), a.stable_id
+            """,
+            (scan_id,),
+        ).fetchall()
+        return tuple(
+            CertificateAuthority(
+                stable_id=row[0],
+                name=row[1],
+                dns_host_name=row[2],
+                distinguished_name=row[3],
+                published_template_names=tuple(json.loads(row[4])),
+                ca_certificate_dn=row[5],
+                enrollment_server_values=tuple(json.loads(row[6])),
+                security_descriptor=_descriptor_from_json(row[7]),
+            )
+            for row in rows
+        )
+
+    def _load_templates(self, scan_id: str) -> tuple[CertificateTemplate, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT t.stable_id, t.name, t.display_name, t.distinguished_name,
+                   t.schema_version, t.eku_oids_json, t.application_policy_oids_json,
+                   t.name_flags, t.enrollment_flags, t.authorized_signatures_required,
+                   t.security_descriptor_json,
+                   COALESCE(d.private_key_flags, 0), COALESCE(d.minimum_key_size, 0),
+                   COALESCE(d.template_oid, ''),
+                   COALESCE(d.ra_application_policy_oids_json, '[]'),
+                   COALESCE(d.issuance_policy_oids_json, '[]'),
+                   COALESCE(d.superseded_template_names_json, '[]')
+            FROM certificate_templates t
+            LEFT JOIN certificate_template_details d
+              ON d.scan_id = t.scan_id AND d.stable_id = t.stable_id
+            WHERE t.scan_id = ? ORDER BY lower(t.name), t.stable_id
+            """,
+            (scan_id,),
+        ).fetchall()
+        return tuple(
+            CertificateTemplate(
+                stable_id=row[0],
+                name=row[1],
+                display_name=row[2],
+                distinguished_name=row[3],
+                schema_version=row[4],
+                eku_oids=tuple(json.loads(row[5])),
+                application_policy_oids=tuple(json.loads(row[6])),
+                name_flags=row[7],
+                enrollment_flags=row[8],
+                authorized_signatures_required=row[9],
+                security_descriptor=_descriptor_from_json(row[10]),
+                private_key_flags=row[11],
+                minimum_key_size=row[12],
+                template_oid=row[13],
+                ra_application_policy_oids=tuple(json.loads(row[14])),
+                issuance_policy_oids=tuple(json.loads(row[15])),
+                superseded_template_names=tuple(json.loads(row[16])),
+            )
+            for row in rows
+        )
+
+    def _load_endpoints(self, scan_id: str) -> tuple[EnrollmentEndpoint, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT stable_id, ca_id, protocol, url, source, priority, authentication,
+                   renewal_only, reachable, ntlm_enabled, extended_protection,
+                   rpc_packet_privacy_required
+            FROM enrollment_endpoints
+            WHERE scan_id = ? ORDER BY lower(url), stable_id
+            """,
+            (scan_id,),
+        ).fetchall()
+        return tuple(
+            EnrollmentEndpoint(
+                stable_id=row[0],
+                ca_id=row[1],
+                protocol=EndpointProtocol(row[2]),
+                url=row[3],
+                source=row[4],
+                priority=row[5],
+                authentication=EndpointAuthType(row[6]),
+                renewal_only=bool(row[7]),
+                reachable=_bool_or_none(row[8]),
+                ntlm_enabled=_bool_or_none(row[9]),
+                extended_protection=_bool_or_none(row[10]),
+                rpc_packet_privacy_required=_bool_or_none(row[11]),
+            )
+            for row in rows
+        )
+
     def close(self) -> None:
         self._connection.close()
 
@@ -364,8 +737,45 @@ class WorkspaceStore:
             sorted(
                 path.name
                 for path in self.root.iterdir()
-                if path.is_dir()
-                and not path.is_symlink()
-                and WORKSPACE_NAME.fullmatch(path.name)
+                if path.is_dir() and not path.is_symlink() and WORKSPACE_NAME.fullmatch(path.name)
             )
         )
+
+
+def _descriptor_json(descriptor: SecurityDescriptor | None) -> str | None:
+    if descriptor is None:
+        return None
+    return json.dumps(
+        {
+            "owner_sid": descriptor.owner_sid,
+            "dacl": [
+                {
+                    "principal_sid": ace.principal_sid,
+                    "access_mask": ace.access_mask,
+                    "allow": ace.allow,
+                    "object_type": ace.object_type,
+                    "inherited": ace.inherited,
+                    "principal_name": ace.principal_name,
+                }
+                for ace in descriptor.dacl
+            ],
+        }
+    )
+
+
+def _descriptor_from_json(value: str | None) -> SecurityDescriptor | None:
+    if value is None:
+        return None
+    data = json.loads(value)
+    return SecurityDescriptor(
+        owner_sid=data.get("owner_sid"),
+        dacl=tuple(AccessControlEntry(**ace) for ace in data.get("dacl", [])),
+    )
+
+
+def _optional_bool(value: bool | None) -> int | None:
+    return None if value is None else int(value)
+
+
+def _bool_or_none(value: int | None) -> bool | None:
+    return None if value is None else bool(value)

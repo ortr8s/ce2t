@@ -42,7 +42,7 @@ class SetCommand(Command):
 
 class ConnectCommand(Command):
     name = "connect"
-    description = "Create the shared authenticated LDAPS session"
+    description = "Create the shared authenticated LDAP/LDAPS session"
 
     def __init__(
         self,
@@ -69,7 +69,12 @@ class ConnectCommand(Command):
         if not secret:
             raise ConfigurationError("A credential secret is required")
         settings = self.context.connection_settings()
-        if not settings.verify_tls:
+        if not settings.use_ldaps:
+            self.renderer.message(
+                "WARNING: LDAP is unencrypted; credentials and directory data may be exposed",
+                "bold red",
+            )
+        elif not settings.verify_tls:
             self.renderer.message(
                 "WARNING: TLS certificate verification is explicitly disabled", "bold red"
             )
@@ -150,6 +155,7 @@ class ShowCommand(Command):
             "DOMAIN",
             "USERNAME",
             "AUTH_METHOD",
+            "USE_LDAPS",
             "TLS_VERIFY",
             "CA_FILE",
         ):

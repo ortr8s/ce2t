@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ce2t.models.ca import CertificateAuthority, TemplatePublication
+from ce2t.models.endpoint import EnrollmentEndpoint
 from ce2t.models.principal import Principal
 from ce2t.models.template import CertificateTemplate
 
@@ -15,6 +16,11 @@ class DomainInfo:
     configuration_naming_context: str
     domain_sid: str
     source_dc: str
+    forest_name: str = ""
+    root_domain_naming_context: str = ""
+    adcs_present: bool = False
+    strong_certificate_binding_enforcement: int | None = None
+    certificate_mapping_methods: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,4 +33,6 @@ class CollectionSnapshot:
     publications: tuple[TemplatePublication, ...]
     current_principal: Principal
     complete: bool
+    principals: tuple[Principal, ...] = ()
+    enrollment_endpoints: tuple[EnrollmentEndpoint, ...] = ()
     collection_errors: tuple[str, ...] = ()

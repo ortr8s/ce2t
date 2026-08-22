@@ -1,0 +1,125 @@
+from ce2t.enumeration.principal_resolver import PrincipalResolver
+from ce2t.models import DomainInfo, PrincipalType
+from ce2t.transport.interfaces import RawDirectoryEntry
+
+DOMAIN_SID = "S-1-5-21-111-222-333"
+DOMAIN_USERS_SID = f"{DOMAIN_SID}-513"
+DOMAIN_ADMINS_SID = f"{DOMAIN_SID}-512"
+USER_DN = "CN=Operator,CN=Users,DC=example,DC=test"
+
+
+def _sid_bytes(*subauthorities: int) -> bytes:
+    return (
+        bytes((1, len(subauthorities)))
+        + (5).to_bytes(6, "big")
+        + b"".join(value.to_bytes(4, "little") for value in subauthorities)
+    )
+
+
+class PrincipalDirectory:
+    connected = True
+    security_summary = "fixture"
+
+    def __init__(self, token_group_sid: str = DOMAIN_USERS_SID) -> None:
+        self.token_group_sid = token_group_sid
+        self.sid_searches = 0
+
+    def connect(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def search(
+        self,
+        base,
+        ldap_filter,
+        attributes,
+        *,
+        scope="SUBTREE",
+        security_descriptor_flags=None,
+    ):
+        if base == USER_DN:
+            rid = int(self.token_group_sid.rsplit("-", 1)[1])
+            return [
+                RawDirectoryEntry(
+                    USER_DN,
+                    {},
+                    {"tokenGroups": [_sid_bytes(21, 111, 222, 333, rid)]},
+                )
+            ]
+        if base.startswith("CN=Group-"):
+            return [RawDirectoryEntry(base, {}, {"tokenGroups": []})]
+        if "userPrincipalName=" in ldap_filter:
+            return [
+                RawDirectoryEntry(
+                    USER_DN,
+                    {
+                        "objectSid": f"{DOMAIN_SID}-1105",
+                        "objectClass": ["top", "person", "user"],
+                        "sAMAccountName": "operator",
+                        "userPrincipalName": "operator@example.test",
+                    },
+                    {"objectGUID": [bytes(range(16))]},
+                )
+            ]
+        if ldap_filter.startswith("(objectSid="):
+            self.sid_searches += 1
+            sid = ldap_filter.removeprefix("(objectSid=").removesuffix(")")
+            return [
+                RawDirectoryEntry(
+                    f"CN=Group-{sid.rsplit('-', 1)[1]},CN=Users,DC=example,DC=test",
+                    {
+                        "objectSid": sid,
+                        "objectClass": ["top", "group"],
+                        "sAMAccountName": f"group-{sid.rsplit('-', 1)[1]}",
+                    },
+                    {"objectGUID": [bytes(range(16, 32))]},
+                )
+            ]
+        raise AssertionError(f"Unexpected search: {base} {ldap_filter}")
+
+
+def _domain() -> DomainInfo:
+    return DomainInfo(
+        dns_name="example.test",
+        default_naming_context="DC=example,DC=test",
+        configuration_naming_context="CN=Configuration,DC=example,DC=test",
+        domain_sid=DOMAIN_SID,
+        source_dc="DC01.example.test",
+    )
+
+
+def test_current_principal_token_is_expanded_and_resolutions_are_cached() -> None:
+    directory = PrincipalDirectory()
+    resolver = PrincipalResolver(directory, _domain())
+
+    principal, errors = resolver.resolve_current("operator@example.test")
+    first = resolver.resolve_sid(DOMAIN_USERS_SID)
+    second = resolver.resolve_sid(DOMAIN_USERS_SID.lower())
+    by_guid = resolver.resolve_guid(principal.object_guid)
+    groups = resolver.expand_group_membership(principal)
+
+    assert errors == ()
+    assert principal.principal_type is PrincipalType.USER
+    assert DOMAIN_USERS_SID in principal.group_sids
+    assert principal.low_privileged
+    assert not principal.privileged
+    assert first is second
+    assert by_guid is principal
+    assert first is not None and first.principal_type is PrincipalType.GROUP
+    assert {group.sid for group in groups} >= {
+        DOMAIN_USERS_SID,
+        "S-1-1-0",
+        "S-1-5-11",
+    }
+    assert directory.sid_searches == 1
+
+
+def test_privileged_group_in_token_marks_current_principal_privileged() -> None:
+    resolver = PrincipalResolver(PrincipalDirectory(DOMAIN_ADMINS_SID), _domain())
+
+    principal, _ = resolver.resolve_current("operator@example.test")
+
+    assert principal.privileged
+    assert not principal.low_privileged

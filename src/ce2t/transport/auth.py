@@ -34,20 +34,18 @@ class ConnectionSettings:
     page_size: int = 500
 
     def validate(self) -> None:
+        required = [
+            ("TARGET", self.target),
+            ("DOMAIN", self.domain),
+        ]
+        if self.use_ldaps:
+            required.append(("SERVER_NAME", self.server_name))
         missing = [
             name
-            for name, value in (
-                ("TARGET", self.target),
-                ("SERVER_NAME", self.server_name),
-                ("DOMAIN", self.domain),
-            )
+            for name, value in required
             if not value.strip()
         ]
         if missing:
             raise ConfigurationError(f"Missing connection settings: {', '.join(missing)}")
-        if not self.use_ldaps:
-            raise ConfigurationError(
-                "Stage 2 requires LDAPS; plaintext LDAP without signing/sealing is disabled"
-            )
-        if self.ca_file is not None and not self.ca_file.is_file():
+        if self.use_ldaps and self.ca_file is not None and not self.ca_file.is_file():
             raise ConfigurationError("Configured CA_FILE does not exist or is not a file")

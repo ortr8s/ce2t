@@ -28,3 +28,26 @@ def test_connection_requires_explicit_verified_ldaps_settings(tmp_path: Path) ->
         assert settings.verify_tls
     finally:
         context.close()
+
+
+def test_use_ldaps_can_be_explicitly_disabled(tmp_path: Path) -> None:
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    try:
+        context.set_option("TARGET", "192.0.2.10")
+        context.set_option("DOMAIN", "example.test")
+        context.set_option("USE_LDAPS", "false")
+        settings = context.connection_settings()
+        settings.validate()
+        assert not settings.use_ldaps
+    finally:
+        context.close()
+
+
+def test_use_ldaps_rejects_non_boolean_values(tmp_path: Path) -> None:
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    try:
+        context.set_option("USE_LDAPS", "sometimes")
+        with pytest.raises(ConfigurationError, match="USE_LDAPS must be true or false"):
+            context.connection_settings()
+    finally:
+        context.close()

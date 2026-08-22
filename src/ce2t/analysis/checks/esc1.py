@@ -29,8 +29,9 @@ class ESC1Check(BaseCheck):
             BUILTIN_USERS_SID,
             domain_users_sid,
         }
-        if not snapshot.current_principal.privileged:
-            broadly_enrollable.update(snapshot.current_principal.token_sids)
+        broadly_enrollable.update(
+            principal.sid for principal in snapshot.principals if principal.low_privileged
+        )
 
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
@@ -49,25 +50,12 @@ class ESC1Check(BaseCheck):
             if not all(conditions):
                 continue
 
-            current_can_enroll = descriptor.can_enroll(snapshot.current_principal.token_sids)
-            exploitability = (
-                ExploitabilityStatus.EXPLOITABLE
-                if current_can_enroll
-                else ExploitabilityStatus.NOT_EXPLOITABLE
-            )
-            reason = (
-                f"{snapshot.current_principal.name} has an effective enrollment path"
-                if current_can_enroll
-                else f"{snapshot.current_principal.name} has no effective enrollment path"
-            )
             publication_names = sorted(
                 ca_names[ca_id]
                 for ca_id in ca_ids_by_template.get(template.stable_id, [])
                 if ca_id in ca_names
             )
-            fingerprint = hashlib.sha256(
-                f"ESC1|{template.stable_id}".encode()
-            ).hexdigest()
+            fingerprint = hashlib.sha256(f"ESC1|{template.stable_id}".encode()).hexdigest()
             finding_id = f"{snapshot.scan_id}-{fingerprint[:12]}"
             evidence = (
                 Evidence(
@@ -124,8 +112,8 @@ class ESC1Check(BaseCheck):
                     title="ESC1: Enrollee-supplied subject on authentication template",
                     severity="critical",
                     confidence="high",
-                    exploitability=exploitability,
-                    exploitability_reason=reason,
+                    exploitability=ExploitabilityStatus.UNKNOWN,
+                    exploitability_reason="Current-actor evaluation has not run",
                     affected_object=template.display_name,
                     affected_reference=template.distinguished_name,
                     description=(

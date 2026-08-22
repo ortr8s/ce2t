@@ -4,12 +4,15 @@ import pytest
 from conftest import snapshot_factory
 
 from ce2t.analysis.checks.esc1 import ESC1Check
+from ce2t.analysis.esc_analyzer import ESCAnalyzer
 from ce2t.models import ExploitabilityStatus
 from ce2t.models.constants import BUILTIN_USERS_SID, PEND_ALL_REQUESTS
 
 
 def test_vulnerable_fixture_produces_one_evidence_rich_finding(vulnerable_snapshot) -> None:
-    findings = ESC1Check().evaluate(vulnerable_snapshot)
+    raw_findings = ESC1Check().evaluate(vulnerable_snapshot)
+    assert raw_findings[0].exploitability is ExploitabilityStatus.UNKNOWN
+    findings = ESCAnalyzer().analyze(vulnerable_snapshot)
 
     assert len(findings) == 1
     finding = findings[0]
@@ -42,7 +45,7 @@ def test_secure_or_incomplete_fixture_does_not_confirm_esc1(snapshot) -> None:
 
 def test_environment_exposure_is_distinct_from_current_actor() -> None:
     snapshot = snapshot_factory(enrollment_sid=BUILTIN_USERS_SID)
-    findings = ESC1Check().evaluate(snapshot)
+    findings = ESCAnalyzer().analyze(snapshot)
     assert len(findings) == 1
     assert findings[0].exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
 
