@@ -3,12 +3,11 @@ from __future__ import annotations
 import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
-from ce2t.models.constants import (
-    AUTHENTICATED_USERS_SID,
-    BUILTIN_USERS_SID,
-    EVERYONE_SID,
+from ce2t.analysis.checks.template_exposure import (
+    low_privileged_enrollment_sids,
+    published_ca_names,
 )
+from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
 
 
 class ESC1Check(BaseCheck):
@@ -16,30 +15,13 @@ class ESC1Check(BaseCheck):
     name = "Enrollee-supplied subject with authentication capability"
 
     def evaluate(self, snapshot: CollectionSnapshot) -> list[Finding]:
-        published_ids = {publication.template_id for publication in snapshot.publications}
-        ca_names = {ca.stable_id: ca.name for ca in snapshot.certificate_authorities}
-        ca_ids_by_template: dict[str, list[str]] = {}
-        for publication in snapshot.publications:
-            ca_ids_by_template.setdefault(publication.template_id, []).append(publication.ca_id)
-
-        domain_users_sid = f"{snapshot.domain.domain_sid}-513"
-        broadly_enrollable = {
-            EVERYONE_SID,
-            AUTHENTICATED_USERS_SID,
-            BUILTIN_USERS_SID,
-            domain_users_sid,
-        }
-        broadly_enrollable.update(
-            principal.sid for principal in snapshot.principals if principal.low_privileged
-        )
-
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
             descriptor = template.security_descriptor
-            if template.stable_id not in published_ids or descriptor is None:
+            publication_names = published_ca_names(snapshot, template.stable_id)
+            if not publication_names or descriptor is None:
                 continue
-            allowed_sids = descriptor.allowed_enrollment_sids()
-            exposed_sids = sorted(allowed_sids & {sid.upper() for sid in broadly_enrollable})
+            exposed_sids = low_privileged_enrollment_sids(snapshot, descriptor)
             conditions = (
                 template.enrollee_supplies_subject(),
                 template.client_authentication_enabled(),
@@ -50,11 +32,6 @@ class ESC1Check(BaseCheck):
             if not all(conditions):
                 continue
 
-            publication_names = sorted(
-                ca_names[ca_id]
-                for ca_id in ca_ids_by_template.get(template.stable_id, [])
-                if ca_id in ca_names
-            )
             fingerprint = hashlib.sha256(f"ESC1|{template.stable_id}".encode()).hexdigest()
             finding_id = f"{snapshot.scan_id}-{fingerprint[:12]}"
             evidence = (

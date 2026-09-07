@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import hashlib
+
+from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.template_exposure import (
+    low_privileged_enrollment_sids,
+    published_ca_names,
+)
+from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+
+
+class ESC2Check(BaseCheck):
+    esc_id = "ESC2"
+    name = "Broad-purpose certificate template"
+
+    def evaluate(self, snapshot: CollectionSnapshot) -> list[Finding]:
+        findings: list[Finding] = []
+        for template in snapshot.certificate_templates:
+            descriptor = template.security_descriptor
+            publication_names = published_ca_names(snapshot, template.stable_id)
+            if descriptor is None or not publication_names:
+                continue
+
+            exposed_sids = low_privileged_enrollment_sids(snapshot, descriptor)
+            unrestricted_purpose = template.any_purpose_eku() or template.has_no_eku()
+            conditions = (
+                unrestricted_purpose,
+                not template.requires_manager_approval(),
+                not template.requires_authorized_signatures(),
+                bool(exposed_sids),
+            )
+            if not all(conditions):
+                continue
+
+            policies = sorted(set(template.eku_oids) | set(template.application_policy_oids))
+            policy_evidence = ", ".join(policies) if policies else "<none>"
+            policy_explanation = (
+                "The Any Purpose policy permits unrestricted certificate use."
+                if template.any_purpose_eku()
+                else "No EKU or application policy constrains the issued certificate's purpose."
+            )
+            fingerprint = hashlib.sha256(f"ESC2|{template.stable_id}".encode()).hexdigest()
+            finding_id = f"{snapshot.scan_id}-{fingerprint[:12]}"
+            findings.append(
+                Finding(
+                    id=finding_id,
+                    fingerprint=fingerprint,
+                    scan_id=snapshot.scan_id,
+                    esc_id=self.esc_id,
+                    title="ESC2: Broad-purpose certificate template",
+                    severity="high",
+                    confidence="high",
+                    exploitability=ExploitabilityStatus.UNKNOWN,
+                    exploitability_reason="Current-actor evaluation has not run",
+                    affected_object=template.display_name,
+                    affected_reference=template.distinguished_name,
+                    description=(
+                        "A low-privileged enrollee can request a certificate whose purpose is "
+                        "unrestricted by a specific extended key usage."
+                    ),
+                    remediation=(
+                        "Define only the EKUs required for the template's intended use, remove "
+                        "broad enrollment rights, and require appropriate issuance controls."
+                    ),
+                    evidence=(
+                        Evidence(
+                            source_dn=template.distinguished_name,
+                            attribute_name=(
+                                "pKIExtendedKeyUsage / "
+                                "msPKI-Certificate-Application-Policy"
+                            ),
+                            observed_value=policy_evidence,
+                            expected_secure_value="Purpose-specific EKUs only",
+                            explanation=policy_explanation,
+                        ),
+                        Evidence(
+                            source_dn=template.distinguished_name,
+                            attribute_name="msPKI-Enrollment-Flag",
+                            observed_value=f"0x{template.enrollment_flags:08x}",
+                            expected_secure_value="Manager approval required",
+                            explanation=(
+                                "Requests do not require certificate-manager approval."
+                            ),
+                        ),
+                        Evidence(
+                            source_dn=template.distinguished_name,
+                            attribute_name="msPKI-RA-Signature",
+                            observed_value=str(template.authorized_signatures_required),
+                            expected_secure_value="At least one authorized signature",
+                            explanation=(
+                                "No authorized enrollment-agent signature is required."
+                            ),
+                        ),
+                        Evidence(
+                            source_dn=template.distinguished_name,
+                            attribute_name="nTSecurityDescriptor",
+                            observed_value=", ".join(exposed_sids),
+                            expected_secure_value="Enrollment limited to trusted principals",
+                            explanation="A low-privileged principal or group can enroll.",
+                        ),
+                        Evidence(
+                            source_dn=template.distinguished_name,
+                            attribute_name="certificateTemplates",
+                            observed_value=", ".join(publication_names),
+                            expected_secure_value="Template not published while unsafe",
+                            explanation="At least one enterprise CA publishes the template.",
+                        ),
+                    ),
+                    prerequisites=(
+                        "Template remains published on an enterprise CA",
+                        "The requester can enroll and the CA accepts the request",
+                        "On-behalf-of escalation requires a compatible target template",
+                    ),
+                    exploit_module="exploit/esc2",
+                )
+            )
+        return findings

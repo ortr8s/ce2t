@@ -6,7 +6,7 @@ from ce2t.modules.base import BaseModule, ModuleRunContext
 
 class ScanAllModule(BaseModule):
     name = "scan/all"
-    description = "Enumerate AD CS and run all implemented ESC checks (currently ESC1)."
+    description = "Enumerate AD CS and run all implemented ESC checks."
 
     def __init__(self, service: ScanService | None = None) -> None:
         self._service = service or ScanService()

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc1 import ESC1Check
+from ce2t.analysis.checks.esc2 import ESC2Check
 from ce2t.analysis.exploitability import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
 from ce2t.models import CollectionSnapshot, Finding
@@ -11,7 +12,7 @@ from ce2t.models import CollectionSnapshot, Finding
 
 class CheckRegistry:
     def __init__(self, checks: Iterable[BaseCheck] | None = None) -> None:
-        selected = tuple(checks) if checks is not None else (ESC1Check(),)
+        selected = tuple(checks) if checks is not None else (ESC1Check(), ESC2Check())
         self._checks: dict[str, BaseCheck] = {}
         for check in selected:
             self.register(check)
