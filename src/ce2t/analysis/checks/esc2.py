@@ -33,7 +33,7 @@ class ESC2Check(BaseCheck):
             if not all(conditions):
                 continue
 
-            policies = sorted(set(template.eku_oids) | set(template.application_policy_oids))
+            policies = template.effective_application_policy_oids()
             policy_evidence = ", ".join(policies) if policies else "<none>"
             policy_explanation = (
                 "The Any Purpose policy permits unrestricted certificate use."

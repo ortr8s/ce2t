@@ -129,4 +129,14 @@ def test_fingerprint_is_stable_across_scan_revisions() -> None:
 
 
 def test_default_registry_includes_esc2() -> None:
-    assert CheckRegistry().esc_ids == ("ESC1", "ESC2")
+    assert CheckRegistry().esc_ids == ("ESC1", "ESC2", "ESC3")
+
+
+def test_application_policy_precedence_prevents_legacy_any_purpose_false_positive() -> None:
+    snapshot = _esc2_snapshot()
+    template = replace(
+        snapshot.certificate_templates[0],
+        application_policy_oids=(CLIENT_AUTH_OID,),
+    )
+
+    assert ESC2Check().evaluate(replace(snapshot, certificate_templates=(template,))) == []

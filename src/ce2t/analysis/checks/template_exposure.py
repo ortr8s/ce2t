@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ce2t.models import CollectionSnapshot, SecurityDescriptor
+from ce2t.models import CertificateTemplate, CollectionSnapshot, Principal, SecurityDescriptor
 from ce2t.models.constants import (
     AUTHENTICATED_USERS_SID,
     BUILTIN_USERS_SID,
@@ -37,5 +37,30 @@ def published_ca_names(
             for publication in snapshot.publications
             if publication.template_id == template_id
             and publication.ca_id in authority_names
+        )
+    )
+
+
+def published_ca_ids(snapshot: CollectionSnapshot, template_id: str) -> frozenset[str]:
+    return frozenset(
+        publication.ca_id
+        for publication in snapshot.publications
+        if publication.template_id == template_id
+    )
+
+
+def shared_low_privileged_enrollers(
+    snapshot: CollectionSnapshot, *templates: CertificateTemplate
+) -> tuple[Principal, ...]:
+    descriptors = tuple(template.security_descriptor for template in templates)
+    if not descriptors or any(descriptor is None for descriptor in descriptors):
+        return ()
+    return tuple(
+        principal
+        for principal in snapshot.principals
+        if principal.low_privileged
+        and all(
+            descriptor is not None and descriptor.can_enroll(principal.token_sids)
+            for descriptor in descriptors
         )
     )

@@ -6,7 +6,7 @@ from conftest import snapshot_factory
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
 from ce2t.models import ExploitabilityStatus
-from ce2t.models.constants import BUILTIN_USERS_SID, PEND_ALL_REQUESTS
+from ce2t.models.constants import BUILTIN_USERS_SID, CLIENT_AUTH_OID, PEND_ALL_REQUESTS
 
 
 def test_vulnerable_fixture_produces_one_evidence_rich_finding(vulnerable_snapshot) -> None:
@@ -56,3 +56,13 @@ def test_fingerprint_is_stable_across_scan_revisions(vulnerable_snapshot) -> Non
     second_finding = ESC1Check().evaluate(second)[0]
     assert first_finding.fingerprint == second_finding.fingerprint
     assert first_finding.id != second_finding.id
+
+
+def test_application_policy_precedence_prevents_legacy_client_auth_false_positive() -> None:
+    snapshot = snapshot_factory(eku_oids=(CLIENT_AUTH_OID,))
+    template = replace(
+        snapshot.certificate_templates[0],
+        application_policy_oids=("1.3.6.1.5.5.7.3.1",),
+    )
+
+    assert ESC1Check().evaluate(replace(snapshot, certificate_templates=(template,))) == []

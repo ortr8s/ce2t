@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ce2t.enumeration.normalization import (
     integer_value,
+    ra_application_policy_oids,
     safe_name,
     stable_id,
     string_value,
@@ -98,6 +99,16 @@ class CertificateTemplateEnumerator:
         templates: list[CertificateTemplate] = []
         for entry in entries:
             descriptor = _descriptor(entry, errors)
+            schema_version = integer_value(
+                entry.value("msPKI-Template-Schema-Version"),
+                "msPKI-Template-Schema-Version",
+                errors,
+            )
+            private_key_flags = integer_value(
+                entry.value("msPKI-Private-Key-Flag"),
+                "msPKI-Private-Key-Flag",
+                errors,
+            )
             templates.append(
                 CertificateTemplate(
                     stable_id=stable_id(entry, errors),
@@ -105,11 +116,7 @@ class CertificateTemplateEnumerator:
                     display_name=string_value(entry.value("displayName"))
                     or string_value(entry.value("cn")),
                     distinguished_name=entry.dn,
-                    schema_version=integer_value(
-                        entry.value("msPKI-Template-Schema-Version"),
-                        "msPKI-Template-Schema-Version",
-                        errors,
-                    ),
+                    schema_version=schema_version,
                     eku_oids=string_values(entry.value("pKIExtendedKeyUsage")),
                     application_policy_oids=string_values(
                         entry.value("msPKI-Certificate-Application-Policy")
@@ -130,19 +137,18 @@ class CertificateTemplateEnumerator:
                         errors,
                     ),
                     security_descriptor=descriptor,
-                    private_key_flags=integer_value(
-                        entry.value("msPKI-Private-Key-Flag"),
-                        "msPKI-Private-Key-Flag",
-                        errors,
-                    ),
+                    private_key_flags=private_key_flags,
                     minimum_key_size=integer_value(
                         entry.value("msPKI-Minimal-Key-Size"),
                         "msPKI-Minimal-Key-Size",
                         errors,
                     ),
                     template_oid=string_value(entry.value("msPKI-Cert-Template-OID")),
-                    ra_application_policy_oids=string_values(
-                        entry.value("msPKI-RA-Application-Policies")
+                    ra_application_policy_oids=ra_application_policy_oids(
+                        entry.value("msPKI-RA-Application-Policies"),
+                        schema_version,
+                        private_key_flags,
+                        errors,
                     ),
                     issuance_policy_oids=string_values(entry.value("msPKI-Certificate-Policy")),
                     superseded_template_names=string_values(

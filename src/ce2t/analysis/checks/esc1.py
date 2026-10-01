@@ -45,9 +45,7 @@ class ESC1Check(BaseCheck):
                 Evidence(
                     source_dn=template.distinguished_name,
                     attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
-                    observed_value=", ".join(
-                        sorted(set(template.eku_oids) | set(template.application_policy_oids))
-                    ),
+                    observed_value=", ".join(template.effective_application_policy_oids()),
                     expected_secure_value="No authentication-capable policy for this use case",
                     explanation="The issued certificate is usable for authentication.",
                 ),

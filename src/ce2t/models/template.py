@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from ce2t.models.constants import (
     ANY_PURPOSE_OID,
+    CERTIFICATE_REQUEST_AGENT_OID,
     CLIENT_AUTH_OID,
     CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
     NO_SECURITY_EXTENSION,
@@ -41,9 +42,13 @@ class CertificateTemplate:
     def enrollee_supplies_subject(self) -> bool:
         return bool(self.name_flags & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
 
+    def effective_application_policy_oids(self) -> tuple[str, ...]:
+        """Return issued-certificate policies using AD CS precedence rules."""
+        policies = self.application_policy_oids or self.eku_oids
+        return tuple(dict.fromkeys(policies))
+
     def client_authentication_enabled(self) -> bool:
-        policies = frozenset(self.eku_oids) | frozenset(self.application_policy_oids)
-        return bool(policies & AUTHENTICATION_OIDS)
+        return bool(frozenset(self.effective_application_policy_oids()) & AUTHENTICATION_OIDS)
 
     def requires_manager_approval(self) -> bool:
         return bool(self.enrollment_flags & PEND_ALL_REQUESTS)
@@ -52,11 +57,13 @@ class CertificateTemplate:
         return self.authorized_signatures_required > 0
 
     def any_purpose_eku(self) -> bool:
-        policies = frozenset(self.eku_oids) | frozenset(self.application_policy_oids)
-        return ANY_PURPOSE_OID in policies
+        return ANY_PURPOSE_OID in self.effective_application_policy_oids()
 
     def has_no_eku(self) -> bool:
-        return not self.eku_oids and not self.application_policy_oids
+        return not self.effective_application_policy_oids()
+
+    def certificate_request_agent_enabled(self) -> bool:
+        return CERTIFICATE_REQUEST_AGENT_OID in self.effective_application_policy_oids()
 
     def no_security_extension(self) -> bool:
         return bool(self.enrollment_flags & NO_SECURITY_EXTENSION)
