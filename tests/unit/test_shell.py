@@ -70,6 +70,40 @@ def test_run_requires_explicit_connection(tmp_path: Path) -> None:
         context.close()
 
 
+def test_removed_verify_and_ca_audit_option_are_unavailable(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("help")
+        shell.dispatch("show options")
+        assert "verify" not in output.getvalue()
+        assert "CA_AUDIT_USERNAME" not in output.getvalue()
+        assert shell.registry.get("verify") is None
+        shell.dispatch("verify esc3 target@example.test")
+        assert "Unknown command: verify" in output.getvalue()
+        shell.dispatch("set CA_AUDIT_USERNAME other@example.test")
+        assert "Unknown connection option: CA_AUDIT_USERNAME" in output.getvalue()
+        assert "CA_AUDIT_USERNAME" not in context.connection_values
+        shell.dispatch("use scan/all")
+        shell.dispatch("set CA_AUDIT_USERNAME other@example.test")
+        assert "Unknown module option: CA_AUDIT_USERNAME" in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_assessment_rejects_changed_actor_before_prompt(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    context.session_manager.connected = True
+    context.session_manager.identity = ("example.test", "original")
+    context.connection_values.update(DOMAIN="example.test", USERNAME="different")
+    try:
+        shell.dispatch("use scan/all")
+        shell.dispatch("run")
+        assert "identity changed; reconnect" in output.getvalue()
+        assert "temporary-secret" not in output.getvalue()
+    finally:
+        context.close()
+
+
 def test_explicit_plaintext_ldap_prints_credential_exposure_warning(
     tmp_path: Path,
 ) -> None:

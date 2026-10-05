@@ -1,0 +1,218 @@
+import struct
+import subprocess
+
+import pytest
+from conftest import DOMAIN_USERS_SID, USER_SID
+from impacket.ldap.ldaptypes import LDAP_SID
+
+from ce2t.enumeration.ca_policy import (
+    agent_access,
+    agent_template_access,
+    ca_enrollment_access,
+    parse_policy_acl,
+    unpack_agent_rights,
+)
+from ce2t.models.ca import CertificateAuthority
+from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.transport.auth import CredentialMaterial
+from ce2t.transport.ca_policy import CAPolicyReader, policy_from_dict, policy_to_dict
+
+
+def sid_bytes(sid):
+    value = LDAP_SID()
+    value.fromCanonical(sid)
+    return value.getData()
+
+
+def ace(sid=DOMAIN_USERS_SID, *, allow=True, mask=0x200, flags=0, subjects=None, template=""):
+    kind = 0 if allow else 1
+    body = struct.pack("<I", mask) + sid_bytes(sid)
+    if subjects is not None:
+        kind += 9
+        body = struct.pack("<I", 0x10000) + sid_bytes(sid)
+        body += struct.pack("<I", len(subjects)) + b"".join(sid_bytes(s) for s in subjects)
+        body += (template + "\0").encode("utf-16-le")
+    padding = (-(4 + len(body))) % 4
+    body += b"\0" * padding
+    return struct.pack("<BBH", kind, flags, 4 + len(body)) + body
+
+
+def descriptor(*aces, null=False):
+    header = struct.pack("<BBH4I", 1, 0, 0x8004, 0, 0, 0, 0 if null else 20)
+    if null:
+        return header
+    data = b"".join(aces)
+    return header + struct.pack("<BBHHH", 2, 0, 8 + len(data), len(aces), 0) + data
+
+
+TOKEN = frozenset({USER_SID, DOMAIN_USERS_SID, "S-1-5-11", "S-1-1-0"})
+
+
+@pytest.mark.parametrize(
+    ("sd", "expected"),
+    [
+        (descriptor(ace()), True),
+        (descriptor(ace(allow=False), ace()), False),
+        (descriptor(ace(), ace(allow=False)), True),
+        (descriptor(ace(flags=8)), False),
+        (descriptor(), False),
+        (descriptor(null=True), True),
+        (descriptor(ace(mask=0x100)), False),
+        (descriptor(ace(mask=0x10000000)), None),
+        (descriptor(ace("S-1-5-32-555")), None),
+    ],
+)
+def test_ca_service_acl(sd, expected):
+    assert ca_enrollment_access(sd, TOKEN) is expected
+
+
+@pytest.mark.parametrize(
+    ("agent", "subjects", "template", "expected"),
+    [
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "User", True),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "uSeR", True),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "", True),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "OtherTemplate", False),
+        ("S-1-5-21-111-222-333-1101", [DOMAIN_USERS_SID], "User", False),
+        (DOMAIN_USERS_SID, ["S-1-5-21-111-222-333-1101"], "User", False),
+        ("S-1-5-21-9-9-9-1101", [DOMAIN_USERS_SID], "User", None),
+        (DOMAIN_USERS_SID, ["S-1-5-21-9-9-9-1101"], "User", None),
+        (DOMAIN_USERS_SID, [], "User", None),
+    ],
+)
+def test_restrictions_match_all_three_dimensions(agent, subjects, template, expected):
+    sd = descriptor(ace(agent, subjects=subjects, template=template))
+    assert agent_access(sd, TOKEN, TOKEN, "User") is expected
+
+
+def test_restriction_deny_empty_and_null_are_distinct():
+    deny = ace(subjects=[DOMAIN_USERS_SID], allow=False, template="User")
+    allow = ace(subjects=[DOMAIN_USERS_SID], template="User")
+    assert agent_access(descriptor(deny, allow), TOKEN, TOKEN, "User") is False
+    assert agent_access(descriptor(), TOKEN, TOKEN, "User") is False
+    assert agent_access(descriptor(null=True), TOKEN, TOKEN, "User") is True
+
+
+@pytest.mark.parametrize(
+    ("rules", "expected"),
+    [
+        ([ace(subjects=["S-1-1-0"])], True),
+        ([ace(subjects=["S-1-5-11"])], True),
+        ([ace(subjects=["S-1-1-0"], allow=False)], False),
+        ([ace(subjects=[DOMAIN_USERS_SID])], None),
+        ([ace(subjects=["S-1-1-0"], template="Other")], False),
+        ([ace(subjects=["S-1-1-0"], flags=8)], False),
+        ([ace(subjects=[DOMAIN_USERS_SID], allow=False), ace(subjects=["S-1-1-0"])], None),
+        ([ace(subjects=["S-1-1-0"]), ace(subjects=[DOMAIN_USERS_SID], allow=False)], True),
+        ([ace(subjects=["S-1-1-0"], allow=False), ace(subjects=[DOMAIN_USERS_SID])], False),
+        ([ace("S-1-5-32-555", subjects=["S-1-1-0"])], None),
+        ([ace(subjects=[])], None),
+    ],
+)
+def test_target_independent_scope_preserves_order_and_uncertainty(rules, expected):
+    assert agent_template_access(descriptor(*rules), TOKEN, "User") is expected
+
+
+@pytest.mark.parametrize("officers", [False, True])
+@pytest.mark.parametrize("enabled", [False, True])
+def test_csra_officer_and_agent_envelope(officers, enabled):
+    agent_sd = descriptor(ace(subjects=[DOMAIN_USERS_SID], template="User"))
+    data = descriptor() if officers else b""
+    data += struct.pack("<I", int(enabled)) + (agent_sd if enabled else b"")
+    assert unpack_agent_rights(data, officers) == (enabled, agent_sd if enabled else None)
+
+
+@pytest.mark.parametrize("data", [b"", b"\0", b"\1\0\0\0", b"\0\0\0\0x"])
+def test_malformed_agent_envelope_is_not_unrestricted(data):
+    with pytest.raises(ValueError):
+        unpack_agent_rights(data, False)
+
+
+def test_truncations_and_unsupported_aces_rejected():
+    sd = descriptor(ace(subjects=[DOMAIN_USERS_SID], template="User"))
+    for end in range(len(sd)):
+        with pytest.raises(ValueError):
+            parse_policy_acl(sd[:end], agents=True)
+    invalid = bytearray(sd)
+    invalid[28] = 0x0B
+    with pytest.raises(ValueError):
+        parse_policy_acl(bytes(invalid), agents=True)
+    with pytest.raises(ValueError):
+        parse_policy_acl(sd)
+
+
+def test_serialized_policy_preserves_unknown_and_false():
+    for enabled in (None, False, True):
+        policy = CAServicePolicy(
+            security=descriptor(ace()),
+            restrictions_enabled=enabled,
+            agent_restrictions=descriptor(),
+            errors=("unreadable field",),
+            reader_identity="auditor@example.test",
+        )
+        assert policy_from_dict(policy_to_dict(policy)) == policy
+
+
+def test_rpc_worker_timeout_and_secret_channel(monkeypatch):
+    credential = CredentialMaterial("operator", "private-test-value")
+    ca = CertificateAuthority("ca", "CA", "ca.example.test", "", ())
+
+    def timeout(argv, **kwargs):
+        assert credential.secret not in " ".join(argv)
+        assert credential.secret in kwargs["input"]
+        assert kwargs["timeout"] == 30
+        assert "shell" not in kwargs
+        raise subprocess.TimeoutExpired(argv, 30)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    policy = CAPolicyReader().collect(ca, "example.test", credential)
+    assert policy.restrictions_enabled is None
+    assert policy.security is None
+    assert policy.errors == ("CA policy RPC timed out",)
+
+
+def test_rpc_failure_does_not_echo_stderr(monkeypatch):
+    def fail(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "sensitive authentication details")
+
+    monkeypatch.setattr(subprocess, "run", fail)
+    ca = CertificateAuthority("ca", "CA", "ca.example.test", "", ())
+    result = CAPolicyReader().collect(ca, "example.test", CredentialMaterial("u", "p"))
+    assert "sensitive" not in str(result)
+    assert result.restrictions_enabled is None
+
+
+@pytest.mark.parametrize("username", ["operator", "different-upn@example.test"])
+@pytest.mark.parametrize("method", ["password", "ntlm_hash"])
+def test_rpc_auth_preserves_sam_and_full_upn(monkeypatch, username, method):
+    from ce2t.transport import ca_rpc
+
+    captured = {}
+
+    def connect(address, **kwargs):
+        captured.update(kwargs)
+        raise RuntimeError("must not expose this secret-bearing exception")
+
+    monkeypatch.setattr(ca_rpc, "DCOMConnection", connect)
+    secret = "test-password" if method == "password" else "a" * 32 + ":" + "b" * 32
+    policy = ca_rpc.collect(
+        {
+            "address": "ca.example.test",
+            "ca_name": "CA",
+            "domain": "example.test",
+            "username": username,
+            "secret": secret,
+            "method": method,
+        }
+    )
+    assert captured["username"] == username
+    assert captured["domain"] == ("" if "@" in username else "example.test")
+    if method == "password":
+        assert captured["password"] == secret
+        assert captured["nthash"] == ""
+    else:
+        assert captured["password"] == ""
+        assert captured["lmhash"] == "a" * 32
+        assert captured["nthash"] == "b" * 32
+    assert secret not in str(policy)
+    assert "secret-bearing" not in str(policy)

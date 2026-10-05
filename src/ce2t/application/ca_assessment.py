@@ -1,0 +1,87 @@
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import replace
+
+from ce2t.enumeration.normalization import string_value
+from ce2t.enumeration.principal_resolver import PrincipalResolver
+from ce2t.exceptions import ConfigurationError
+from ce2t.models import CollectionSnapshot
+from ce2t.transport.auth import CredentialMaterial
+from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.interfaces import DirectoryTransport
+
+
+class CAAssessmentCollector:
+    def __init__(self, reader: CAPolicyReader | None = None) -> None:
+        self.reader = reader or CAPolicyReader()
+
+    def enrich(
+        self,
+        snapshot: CollectionSnapshot,
+        directory: DirectoryTransport,
+        domain: str,
+        credentials: CredentialMaterial,
+        *,
+        target_user: str = "",
+        ca_server: str = "",
+        ca_address: str = "",
+        progress: Callable[[str], None] = lambda _: None,
+    ) -> CollectionSnapshot:
+        if bool(ca_server) != bool(ca_address):
+            raise ConfigurationError("Set both CA_SERVER_NAME and CA_TARGET, or neither")
+        if ca_server and not any(
+            ca.dns_host_name.casefold() == ca_server.casefold()
+            for ca in snapshot.certificate_authorities
+        ):
+            raise ConfigurationError("CA_SERVER_NAME does not match a collected CA")
+        if target_user:
+            snapshot = self._resolve_target(snapshot, directory, target_user)
+        authorities = []
+        for ca in snapshot.certificate_authorities:
+            progress(f"Reading CA policy: {ca.name} ({ca.dns_host_name}); read-only RPC")
+            address = ca_address if ca.dns_host_name.casefold() == ca_server.casefold() else ""
+            authorities.append(
+                replace(
+                    ca,
+                    service_policy=self.reader.collect(
+                        ca,
+                        domain,
+                        credentials,
+                        address=address,
+                    ),
+                )
+            )
+        snapshot = replace(snapshot, certificate_authorities=tuple(authorities))
+        return snapshot
+
+    @staticmethod
+    def _resolve_target(
+        snapshot: CollectionSnapshot,
+        directory: DirectoryTransport,
+        username: str,
+    ) -> CollectionSnapshot:
+        resolver = PrincipalResolver(directory, snapshot.domain)
+        target, target_errors = resolver.resolve_current(username)
+        errors = list(target_errors)
+        attributes = ("mail", "dNSHostName", "userPrincipalName", "cn")
+        entries = directory.search(
+            target.distinguished_name, "(objectClass=*)", attributes, scope="BASE"
+        )
+        if len(entries) != 1:
+            raise ConfigurationError("Target account attributes could not be read")
+        # Empty tokenGroups can mean access denied/omitted, not an empty group token.
+        for principal in (snapshot.current_principal, target):
+            token = directory.search(
+                principal.distinguished_name, "(objectClass=*)", ["tokenGroups"], scope="BASE"
+            )
+            if len(token) != 1 or not token[0].raw_values("tokenGroups"):
+                errors.append(f"Complete tokenGroups unavailable for {principal.name}")
+        return replace(
+            snapshot,
+            esc3_target=target,
+            esc3_target_attributes=tuple(
+                (name, string_value(entries[0].value(name))) for name in attributes
+            ),
+            esc3_verification_errors=tuple(errors),
+        )

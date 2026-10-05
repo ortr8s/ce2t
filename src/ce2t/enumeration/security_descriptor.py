@@ -25,10 +25,10 @@ def parse_security_descriptor(data: bytes) -> SecurityDescriptor:
 def _parse_security_descriptor(data: bytes) -> SecurityDescriptor:
     parsed = SR_SECURITY_DESCRIPTOR(data=data)
     owner = parsed["OwnerSid"]
-    owner_sid = owner.formatCanonical() if owner is not None else None
+    owner_sid = owner.formatCanonical() if owner else None
     dacl = parsed["Dacl"]
-    if dacl is None:
-        return SecurityDescriptor(owner_sid=owner_sid, dacl=())
+    if not dacl:
+        return SecurityDescriptor(owner_sid=owner_sid, dacl=(), null_dacl=True)
 
     entries: list[AccessControlEntry] = []
     allowed_types = {ACCESS_ALLOWED_ACE.ACE_TYPE, ACCESS_ALLOWED_OBJECT_ACE.ACE_TYPE}
@@ -37,7 +37,7 @@ def _parse_security_descriptor(data: bytes) -> SecurityDescriptor:
     for ace in dacl["Data"]:
         ace_type = int(ace["AceType"])
         if ace_type not in allowed_types | denied_types:
-            continue
+            raise SecurityDescriptorParseError(f"Unsupported DACL ACE type: {ace_type}")
         body = ace["Ace"]
         object_type: str | None = None
         if ace_type in object_types and body.hasFlag(
@@ -51,6 +51,7 @@ def _parse_security_descriptor(data: bytes) -> SecurityDescriptor:
                 allow=ace_type in allowed_types,
                 object_type=object_type,
                 inherited=bool(int(ace["AceFlags"]) & 0x10),
+                inherit_only=bool(int(ace["AceFlags"]) & 0x08),
             )
         )
     return SecurityDescriptor(owner_sid=owner_sid, dacl=tuple(entries))

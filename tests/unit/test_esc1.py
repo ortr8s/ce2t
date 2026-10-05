@@ -66,3 +66,21 @@ def test_application_policy_precedence_prevents_legacy_client_auth_false_positiv
     )
 
     assert ESC1Check().evaluate(replace(snapshot, certificate_templates=(template,))) == []
+
+
+def test_inherit_only_enrollment_does_not_create_false_positive(vulnerable_snapshot):
+    template = vulnerable_snapshot.certificate_templates[0]
+    descriptor = template.security_descriptor
+    descriptor = replace(
+        descriptor, dacl=tuple(replace(ace, inherit_only=True) for ace in descriptor.dacl)
+    )
+    snapshot = replace(
+        vulnerable_snapshot,
+        certificate_templates=(
+            replace(
+                template,
+                security_descriptor=descriptor,
+            ),
+        ),
+    )
+    assert ESC1Check().evaluate(snapshot) == []

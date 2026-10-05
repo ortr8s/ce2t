@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -26,8 +27,26 @@ from ce2t.models import (
     SecurityDescriptor,
     TemplatePublication,
 )
+from ce2t.transport.ca_policy import policy_from_dict, policy_to_dict
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS ca_service_policies (
+    scan_id TEXT NOT NULL,
+    ca_id TEXT NOT NULL,
+    policy_json TEXT NOT NULL,
+    PRIMARY KEY (scan_id, ca_id),
+    FOREIGN KEY (scan_id, ca_id)
+        REFERENCES certificate_authorities(scan_id, stable_id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS esc3_verification (
+    scan_id TEXT PRIMARY KEY REFERENCES scan_runs(id) ON DELETE CASCADE,
+    target_json TEXT,
+    attributes_json TEXT NOT NULL,
+    errors_json TEXT NOT NULL
+);
+"""
 
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -236,6 +255,10 @@ class WorkspaceDatabase:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (2)"
                 )
+                self._connection.executescript(SCHEMA_V3)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (3)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -259,6 +282,7 @@ class WorkspaceDatabase:
                 self._insert_templates(snapshot)
                 self._insert_publications(snapshot)
                 self._insert_endpoints(snapshot)
+                self._insert_verification(snapshot)
                 for finding in findings:
                     self._connection.execute(
                         """
@@ -374,6 +398,30 @@ class WorkspaceDatabase:
                     _descriptor_json(authority.security_descriptor),
                 ),
             )
+            if authority.service_policy is not None:
+                self._connection.execute(
+                    "INSERT INTO ca_service_policies VALUES (?, ?, ?)",
+                    (
+                        snapshot.scan_id,
+                        authority.stable_id,
+                        json.dumps(policy_to_dict(authority.service_policy)),
+                    ),
+                )
+
+    def _insert_verification(self, snapshot: CollectionSnapshot) -> None:
+        target = None
+        if snapshot.esc3_target is not None:
+            target = asdict(snapshot.esc3_target)
+            target["token_sids"] = sorted(snapshot.esc3_target.token_sids)
+        self._connection.execute(
+            "INSERT INTO esc3_verification VALUES (?, ?, ?, ?)",
+            (
+                snapshot.scan_id,
+                json.dumps(target),
+                json.dumps(snapshot.esc3_target_attributes),
+                json.dumps(snapshot.esc3_verification_errors),
+            ),
+        )
 
     def _insert_templates(self, snapshot: CollectionSnapshot) -> None:
         for template in snapshot.certificate_templates:
@@ -552,6 +600,27 @@ class WorkspaceDatabase:
             )
         )
         endpoints = self._load_endpoints(scan_id)
+        verification = self._connection.execute(
+            "SELECT target_json, attributes_json, errors_json FROM esc3_verification "
+            "WHERE scan_id = ?",
+            (scan_id,),
+        ).fetchone()
+        target = None
+        attributes: tuple[tuple[str, str], ...] = ()
+        verification_errors: tuple[str, ...] = ()
+        if verification:
+            payload = json.loads(verification[0])
+            if payload:
+                payload["token_sids"] = frozenset(payload["token_sids"])
+                payload["principal_type"] = PrincipalType(payload["principal_type"])
+                target = Principal(**payload)
+            attributes = tuple((str(k), str(v)) for k, v in json.loads(verification[1]))
+            verification_errors = tuple(json.loads(verification[2]))
+        errors = list(json.loads(scan[6]))
+        descriptors = [item.security_descriptor for item in authorities]
+        descriptors.extend(item.security_descriptor for item in templates)
+        if any(sd is not None and not sd.access_evidence_complete for sd in descriptors):
+            errors.append("Legacy ACL evidence lacks inheritance metadata; recollect the snapshot")
         return CollectionSnapshot(
             scan_id=scan_id,
             captured_at=datetime.fromisoformat(scan[1]),
@@ -560,10 +629,13 @@ class WorkspaceDatabase:
             certificate_templates=templates,
             publications=publications,
             current_principal=current,
-            complete=bool(scan[5]),
+            complete=bool(scan[5]) and not errors,
             principals=principals,
             enrollment_endpoints=endpoints,
-            collection_errors=tuple(json.loads(scan[6])),
+            collection_errors=tuple(errors),
+            esc3_target=target,
+            esc3_target_attributes=attributes,
+            esc3_verification_errors=verification_errors,
         )
 
     def _load_domain(self, scan: tuple[Any, ...]) -> DomainInfo:
@@ -626,10 +698,12 @@ class WorkspaceDatabase:
                    COALESCE(d.published_template_names_json, '[]'),
                    COALESCE(d.ca_certificate_dn, ''),
                    COALESCE(d.enrollment_server_values_json, '[]'),
-                   d.security_descriptor_json
+                   d.security_descriptor_json, p.policy_json
             FROM certificate_authorities a
             LEFT JOIN certificate_authority_details d
               ON d.scan_id = a.scan_id AND d.stable_id = a.stable_id
+            LEFT JOIN ca_service_policies p
+              ON p.scan_id = a.scan_id AND p.ca_id = a.stable_id
             WHERE a.scan_id = ? ORDER BY lower(a.name), a.stable_id
             """,
             (scan_id,),
@@ -644,6 +718,7 @@ class WorkspaceDatabase:
                 ca_certificate_dn=row[5],
                 enrollment_server_values=tuple(json.loads(row[6])),
                 security_descriptor=_descriptor_from_json(row[7]),
+                service_policy=policy_from_dict(json.loads(row[8])) if row[8] else None,
             )
             for row in rows
         )
@@ -748,6 +823,8 @@ def _descriptor_json(descriptor: SecurityDescriptor | None) -> str | None:
     return json.dumps(
         {
             "owner_sid": descriptor.owner_sid,
+            "null_dacl": descriptor.null_dacl,
+            "access_evidence_complete": descriptor.access_evidence_complete,
             "dacl": [
                 {
                     "principal_sid": ace.principal_sid,
@@ -756,6 +833,7 @@ def _descriptor_json(descriptor: SecurityDescriptor | None) -> str | None:
                     "object_type": ace.object_type,
                     "inherited": ace.inherited,
                     "principal_name": ace.principal_name,
+                    "inherit_only": ace.inherit_only,
                 }
                 for ace in descriptor.dacl
             ],
@@ -770,6 +848,8 @@ def _descriptor_from_json(value: str | None) -> SecurityDescriptor | None:
     return SecurityDescriptor(
         owner_sid=data.get("owner_sid"),
         dacl=tuple(AccessControlEntry(**ace) for ace in data.get("dacl", [])),
+        null_dacl=data.get("null_dacl", False),
+        access_evidence_complete=data.get("access_evidence_complete", False),
     )
 
 

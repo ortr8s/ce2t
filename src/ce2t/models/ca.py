@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.security_descriptor import SecurityDescriptor
 
 
@@ -15,6 +16,7 @@ class CertificateAuthority:
     ca_certificate_dn: str = ""
     enrollment_server_values: tuple[str, ...] = ()
     security_descriptor: SecurityDescriptor | None = None
+    service_policy: CAServicePolicy | None = None
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,3 +1,5 @@
+import pytest
+
 from ce2t.application.session_manager import SessionManager
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 
@@ -18,9 +20,7 @@ class FakeDirectory:
 
 
 def test_session_manager_clears_caller_secret(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory
-    )
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
     credentials = CredentialMaterial(username="user@example.test", secret="temporary-secret")
     manager = SessionManager()
     manager.connect(
@@ -30,4 +30,55 @@ def test_session_manager_clears_caller_secret(monkeypatch) -> None:
         credentials,
     )
     assert credentials.secret == ""
+    assert manager.identity == ("example.test", "user@example.test")
+    copy = manager.credentials_copy()
+    assert copy.secret == "temporary-secret"
+    copy.clear()
+    retained = manager._credentials
+    assert retained.secret == "temporary-secret"
     manager.disconnect()
+    assert manager.identity is None
+    assert retained.secret == ""
+    with pytest.raises(RuntimeError, match="No authenticated session"):
+        manager.credentials_copy()
+
+
+def test_failed_reconnect_discards_old_and_new_credentials(monkeypatch) -> None:
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    manager = SessionManager()
+    settings = ConnectionSettings(target="dc", server_name="dc", domain="example.test")
+    manager.connect(settings, CredentialMaterial("old", "temporary-secret"))
+    retained = manager._credentials
+
+    def fail(self):
+        raise RuntimeError("bind failed")
+
+    monkeypatch.setattr(FakeDirectory, "connect", fail)
+    new = CredentialMaterial("new", "new-secret")
+    with pytest.raises(RuntimeError, match="bind failed"):
+        manager.connect(settings, new)
+    assert not manager.connected
+    assert manager.identity is None
+    assert retained.secret == new.secret == ""
+    with pytest.raises(RuntimeError, match="No authenticated session"):
+        manager.credentials_copy()
+
+
+def test_disconnect_clears_credentials_even_if_close_fails(monkeypatch) -> None:
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    manager = SessionManager()
+    manager.connect(
+        ConnectionSettings(target="dc", server_name="dc", domain="example.test"),
+        CredentialMaterial("actor", "temporary-secret"),
+    )
+    retained = manager._credentials
+
+    def fail(self):
+        raise RuntimeError("close failed")
+
+    monkeypatch.setattr(FakeDirectory, "close", fail)
+    with pytest.raises(RuntimeError, match="close failed"):
+        manager.disconnect()
+    assert retained.secret == ""
+    assert not manager.connected
+    assert manager.identity is None

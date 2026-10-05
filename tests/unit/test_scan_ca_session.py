@@ -1,0 +1,193 @@
+from dataclasses import replace
+from datetime import timedelta
+from io import StringIO
+
+import pytest
+from rich.console import Console
+from test_esc3_verification import verified_snapshot
+from test_session_manager import FakeDirectory
+
+from ce2t.application.ca_assessment import CAAssessmentCollector
+from ce2t.application.runtime_context import RuntimeContext
+from ce2t.application.scan_service import ScanService
+from ce2t.config.settings import Settings
+from ce2t.exceptions import ConfigurationError
+from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.output.console import ConsoleRenderer
+from ce2t.shell.interactive_shell import InteractiveShell
+from ce2t.transport.auth import CredentialMaterial
+from ce2t.transport.ca_policy import CAPolicyReader
+
+
+@pytest.mark.parametrize("selected_target", ["", "target@example.test"])
+def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path, selected_target):
+    snapshot = verified_snapshot()
+    if not selected_target:
+        snapshot = replace(snapshot, esc3_target=None)
+    snapshot = replace(
+        snapshot,
+        current_principal=replace(snapshot.current_principal, name="operator@example.test"),
+    )
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    monkeypatch.setattr(
+        "ce2t.application.scan_service.DataCollector.collect_all", lambda _: snapshot
+    )
+    targets = []
+
+    def resolve(self, collected, directory, target):
+        targets.append(target)
+        return collected
+
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", resolve)
+    reads = []
+
+    def collect(self, ca, domain, credentials, **kwargs):
+        assert credentials.secret == "temporary-secret"
+        reads.append((credentials, credentials.username, kwargs["address"]))
+        return replace(ca.service_policy, reader_identity=credentials.username)
+
+    monkeypatch.setattr(CAPolicyReader, "collect", collect)
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    output = StringIO()
+    prompts = []
+
+    def secret_reader(prompt):
+        prompts.append(prompt)
+        return "temporary-secret"
+
+    shell = InteractiveShell(
+        context, ConsoleRenderer(Console(file=output, width=180)), secret_reader=secret_reader
+    )
+    context.connection_values.update(
+        TARGET="192.0.2.10",
+        SERVER_NAME="dc.example.test",
+        DOMAIN="example.test",
+        USERNAME="operator@example.test",
+        ESC3_TARGET=selected_target,
+    )
+    try:
+        shell.dispatch("connect")
+        shell.dispatch("use scan/all")
+        shell.dispatch("run")
+        shell.dispatch("run")
+        assert len(prompts) == 1
+        assert targets == (["target@example.test"] * 2 if selected_target else [])
+        assert len(reads) == 2
+        assert all(c.secret == "" for c, _, _ in reads)
+        assert all(name == "operator@example.test" for _, name, _ in reads)
+        assert all(address == "" for _, _, address in reads)
+        loaded = context.workspace.latest_snapshot()
+        assert loaded.current_principal == snapshot.current_principal
+        assert loaded.esc3_target == snapshot.esc3_target
+        assert loaded.certificate_authorities[0].service_policy.reader_identity == (
+            "operator@example.test"
+        )
+        esc3 = [f for f in context.latest_findings if f.esc_id == "ESC3"]
+        assert esc3[0].exploitability.value == "exploitable"
+        assert "temporary-secret" not in output.getvalue()
+        copy = context.session_manager.credentials_copy()
+        try:
+            assert "temporary-secret" not in repr(context.module_run_context(copy))
+        finally:
+            copy.clear()
+        assert context.session_manager._credentials.secret == "temporary-secret"
+        previous_credentials = context.session_manager._credentials
+        shell.dispatch("set USERNAME second@example.test")
+        shell.dispatch("run")
+        assert len(reads) == 2
+        assert len(prompts) == 1
+        assert "identity changed; reconnect" in output.getvalue()
+
+        snapshot = replace(
+            snapshot,
+            scan_id="second-account-scan",
+            captured_at=snapshot.captured_at + timedelta(seconds=1),
+            current_principal=replace(snapshot.current_principal, name="second@example.test"),
+        )
+        shell.dispatch("connect")
+        shell.dispatch("run")
+        assert previous_credentials.secret == ""
+        assert len(prompts) == 2
+        assert len(reads) == 3
+        assert reads[-1][1] == "second@example.test"
+        assert reads[-1][0].secret == ""
+        loaded = context.workspace.latest_snapshot()
+        assert loaded.current_principal.name == "second@example.test"
+        assert loaded.certificate_authorities[0].service_policy.reader_identity == (
+            "second@example.test"
+        )
+    finally:
+        context.close()
+    assert not any(b"temporary-secret" in p.read_bytes() for p in tmp_path.rglob("*.sqlite*"))
+
+
+@pytest.mark.parametrize("with_target", [False, True])
+@pytest.mark.parametrize("readable", [False, True])
+def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, with_target, readable):
+    snapshot = verified_snapshot()
+    if not with_target:
+        snapshot = replace(snapshot, esc3_target=None)
+    monkeypatch.setattr(
+        "ce2t.application.scan_service.DataCollector.collect_all", lambda _: snapshot
+    )
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
+    calls = []
+
+    class Reader:
+        def collect(self, ca, domain, credentials, **kwargs):
+            calls.append(kwargs["address"])
+            return (
+                ca.service_policy
+                if readable
+                else CAServicePolicy(errors=("CA policy access denied",))
+            )
+
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    credentials = CredentialMaterial(snapshot.current_principal.name, "ephemeral-password")
+    try:
+        result = ScanService(reader=Reader()).run(
+            None,
+            "example.test",
+            snapshot.current_principal.name,
+            context.workspace,
+            "scan/all",
+            credentials=credentials,
+            target_user="target" if with_target else "",
+            ca_server=snapshot.certificate_authorities[0].dns_host_name,
+            ca_address="192.0.2.50",
+        )
+        assert calls == ["192.0.2.50"]
+        assert credentials.secret == ""
+        assert result.findings[0].exploitability.value == ("exploitable" if readable else "unknown")
+        if not with_target:
+            assert "set ESC3_TARGET" not in result.findings[0].exploitability_reason
+        loaded = context.workspace.latest_snapshot()
+        assert loaded.certificate_authorities[0].service_policy.errors == (
+            () if readable else ("CA policy access denied",)
+        )
+    finally:
+        context.close()
+
+
+def test_scan_clears_credential_copy_on_collection_failure(monkeypatch):
+    def fail(self):
+        raise RuntimeError("LDAP unavailable")
+
+    monkeypatch.setattr("ce2t.application.scan_service.DataCollector.collect_all", fail)
+    credentials = CredentialMaterial("actor", "ephemeral-password")
+    with pytest.raises(RuntimeError, match="LDAP unavailable"):
+        ScanService().run(None, "example.test", "actor", None, "scan/all", credentials=credentials)
+    assert credentials.secret == ""
+
+
+def test_scan_rejects_separate_ca_credentials_before_collection(monkeypatch):
+    def unexpected_collection(self):
+        pytest.fail("Mixed-account scan must fail before any collection")
+
+    monkeypatch.setattr(
+        "ce2t.application.scan_service.DataCollector.collect_all", unexpected_collection
+    )
+    credentials = CredentialMaterial("separate-reader", "ephemeral-password")
+    with pytest.raises(ConfigurationError, match="must match the connected assessment account"):
+        ScanService().run(None, "example.test", "actor", None, "scan/all", credentials=credentials)
+    assert credentials.secret == ""

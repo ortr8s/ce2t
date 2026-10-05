@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
+from impacket.ldap import ldaptypes
+
+from ce2t.application.scan_service import ScanService
 from ce2t.enumeration.data_collector import DataCollector
 from ce2t.models import AccessControlEntry, SecurityDescriptor
 from ce2t.models.constants import (
     ADS_RIGHT_DS_CONTROL_ACCESS,
     CERTIFICATE_ENROLLMENT_EXTENDED_RIGHT,
+    WRITE_DACL,
 )
 from ce2t.transport.interfaces import RawDirectoryEntry
+from ce2t.workspace.store import WorkspaceStore
 
 
 class FakeDirectory:
@@ -187,3 +194,62 @@ def test_missing_security_descriptor_marks_snapshot_incomplete(monkeypatch) -> N
     assert any(
         "Security descriptor missing for ESC1" in error for error in snapshot.collection_errors
     )
+
+
+def test_esc4_raw_directory_to_analysis_to_workspace(tmp_path):
+    descriptor = ldaptypes.SR_SECURITY_DESCRIPTOR()
+    descriptor["Revision"] = b"\x01"
+    descriptor["Sbz1"] = b"\x00"
+    descriptor["Control"] = 0x8004
+    descriptor["OwnerSid"] = ldaptypes.LDAP_SID()
+    descriptor["OwnerSid"].fromCanonical("S-1-5-32-544")
+    descriptor["GroupSid"] = b""
+    descriptor["Sacl"] = b""
+    acl = ldaptypes.ACL()
+    acl["AclRevision"] = 2
+    acl["Sbz1"] = acl["Sbz2"] = 0
+    aces = []
+    for allow, flags in ((False, 0x08), (True, 0)):
+        ace = ldaptypes.ACE()
+        body = ldaptypes.ACCESS_ALLOWED_ACE() if allow else ldaptypes.ACCESS_DENIED_ACE()
+        ace["AceType"] = body.ACE_TYPE
+        ace["AceFlags"] = flags
+        body["Mask"] = ldaptypes.ACCESS_MASK()
+        body["Mask"]["Mask"] = WRITE_DACL | ADS_RIGHT_DS_CONTROL_ACCESS
+        body["Sid"] = ldaptypes.LDAP_SID()
+        body["Sid"].fromCanonical("S-1-5-11")
+        ace["Ace"] = body
+        aces.append(ace)
+    acl.aces = aces
+    descriptor["Dacl"] = acl
+    wire_bytes = descriptor.getData()
+    directory = FakeDirectory()
+    original_search = directory.search
+
+    def search(*args, **kwargs):
+        return [
+            replace(
+                entry,
+                raw_attributes={
+                    **entry.raw_attributes,
+                    "nTSecurityDescriptor": [wire_bytes],
+                },
+            )
+            if "nTSecurityDescriptor" in entry.raw_attributes
+            else entry
+            for entry in original_search(*args, **kwargs)
+        ]
+
+    directory.search = search
+    database = WorkspaceStore(tmp_path).open("esc4")
+    try:
+        result = ScanService().run(
+            directory, "example.test", "operator@example.test", database, "scan/all"
+        )
+        assert result.snapshot.complete
+        assert [finding.esc_id for finding in result.findings] == ["ESC1", "ESC4"]
+        assert "WriteDacl" in result.findings[1].exploitability_reason
+        assert database.latest_snapshot() == result.snapshot
+        assert database.active_findings() == list(result.findings)
+    finally:
+        database.close()

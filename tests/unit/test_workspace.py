@@ -1,3 +1,4 @@
+import json
 import os
 import sqlite3
 from dataclasses import replace
@@ -6,8 +7,15 @@ from pathlib import Path
 import pytest
 
 from ce2t.analysis.checks.esc1 import ESC1Check
+from ce2t.analysis.esc_analyzer import ESCAnalyzer
 from ce2t.exceptions import WorkspaceError
-from ce2t.models import EndpointAuthType, EndpointProtocol, EnrollmentEndpoint
+from ce2t.models import (
+    AccessControlEntry,
+    EndpointAuthType,
+    EndpointProtocol,
+    EnrollmentEndpoint,
+)
+from ce2t.models.constants import AUTHENTICATED_USERS_SID, WRITE_DACL
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
 
@@ -116,7 +124,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'enrollment_endpoints'"
             ).fetchone()
-            assert versions == [(1,), (2,)]
+            assert versions == [(1,), (2,), (3,)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         finally:
@@ -192,5 +200,69 @@ def test_workspace_schema_has_no_integrity_or_foreign_key_errors(
             assert connection.execute("PRAGMA foreign_key_check").fetchall() == []
         finally:
             connection.close()
+    finally:
+        database.close()
+
+
+def test_esc4_and_acl_flags_survive_sqlite_round_trip(tmp_path, vulnerable_snapshot):
+    template = vulnerable_snapshot.certificate_templates[0]
+    sd = template.security_descriptor
+    sd = replace(
+        sd,
+        dacl=sd.dacl
+        + (
+            AccessControlEntry(AUTHENTICATED_USERS_SID, WRITE_DACL, False, inherit_only=True),
+            AccessControlEntry(AUTHENTICATED_USERS_SID, WRITE_DACL, True, inherited=True),
+        ),
+    )
+    snapshot = replace(
+        vulnerable_snapshot,
+        certificate_templates=(
+            replace(
+                template,
+                security_descriptor=sd,
+            ),
+        ),
+    )
+    findings = ESCAnalyzer().analyze(snapshot)
+    assert any(finding.esc_id == "ESC4" for finding in findings)
+    database = WorkspaceStore(tmp_path).open("esc4")
+    try:
+        database.save_assessment(snapshot, findings, "scan/all")
+        loaded = database.latest_snapshot()
+        assert loaded == snapshot
+        assert database.active_findings() == findings
+        assert ESCAnalyzer().analyze(loaded) == findings
+    finally:
+        database.close()
+
+
+def test_legacy_acl_flags_are_unknown_and_do_not_erase_stored_findings(
+    tmp_path,
+    vulnerable_snapshot,
+):
+    database = WorkspaceStore(tmp_path).open("legacy")
+    original = ESCAnalyzer().analyze(vulnerable_snapshot)
+    try:
+        database.save_assessment(vulnerable_snapshot, original, "scan/all")
+        with sqlite3.connect(database.path) as connection:
+            raw = json.loads(
+                connection.execute(
+                    "SELECT security_descriptor_json FROM certificate_templates"
+                ).fetchone()[0]
+            )
+            raw.pop("access_evidence_complete")
+            raw.pop("null_dacl")
+            for ace in raw["dacl"]:
+                ace.pop("inherit_only")
+            connection.execute(
+                "UPDATE certificate_templates SET security_descriptor_json=?", (json.dumps(raw),)
+            )
+        loaded = database.latest_snapshot()
+        assert not loaded.complete
+        assert "recollect" in loaded.collection_errors[0]
+        assert ESCAnalyzer().analyze(loaded) == []
+        database.save_assessment(replace(loaded, scan_id="second"), [], "scan/all")
+        assert database.active_findings() == original
     finally:
         database.close()

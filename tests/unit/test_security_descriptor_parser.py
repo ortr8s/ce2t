@@ -47,3 +47,32 @@ def test_impacket_descriptor_is_normalized_before_analysis() -> None:
 def test_malformed_descriptor_is_a_typed_collection_error() -> None:
     with pytest.raises(SecurityDescriptorParseError):
         parse_security_descriptor(b"not-a-security-descriptor")
+
+
+def test_inherit_only_enrollment_ace_does_not_apply_to_object():
+    raw = ldaptypes.SR_SECURITY_DESCRIPTOR(data=_descriptor_bytes())
+    raw["Dacl"]["Data"][0]["AceFlags"] = 0x18
+    descriptor = parse_security_descriptor(raw.getData())
+    assert descriptor.dacl[0].inherit_only
+    assert descriptor.dacl[0].inherited
+    assert not descriptor.can_enroll(frozenset({"S-1-5-11"}))
+
+
+def test_unsupported_callback_ace_does_not_silently_disappear():
+    raw = ldaptypes.SR_SECURITY_DESCRIPTOR(data=_descriptor_bytes())
+    raw["Dacl"]["Data"][0]["AceType"] = 0x0B
+    with pytest.raises(SecurityDescriptorParseError):
+        parse_security_descriptor(raw.getData())
+
+
+def test_null_dacl_and_empty_dacl_have_different_access():
+    raw = ldaptypes.SR_SECURITY_DESCRIPTOR(data=_descriptor_bytes())
+    raw["Dacl"] = b""
+    null = parse_security_descriptor(raw.getData())
+    assert null.null_dacl
+    assert null.can_enroll(frozenset({"S-1-5-11"}))
+    raw = ldaptypes.SR_SECURITY_DESCRIPTOR(data=_descriptor_bytes())
+    raw["Dacl"].aces = []
+    empty = parse_security_descriptor(raw.getData())
+    assert not empty.null_dacl
+    assert not empty.can_enroll(frozenset({"S-1-5-11"}))

@@ -36,3 +36,6 @@ class CollectionSnapshot:
     principals: tuple[Principal, ...] = ()
     enrollment_endpoints: tuple[EnrollmentEndpoint, ...] = ()
     collection_errors: tuple[str, ...] = ()
+    esc3_target: Principal | None = None
+    esc3_target_attributes: tuple[tuple[str, str], ...] = ()
+    esc3_verification_errors: tuple[str, ...] = ()

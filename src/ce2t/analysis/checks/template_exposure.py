@@ -1,6 +1,14 @@
 from __future__ import annotations
 
-from ce2t.models import CertificateTemplate, CollectionSnapshot, Principal, SecurityDescriptor
+from dataclasses import replace
+
+from ce2t.models import (
+    CertificateTemplate,
+    CollectionSnapshot,
+    Principal,
+    PrincipalType,
+    SecurityDescriptor,
+)
 from ce2t.models.constants import (
     AUTHENTICATED_USERS_SID,
     BUILTIN_USERS_SID,
@@ -11,32 +19,53 @@ from ce2t.models.constants import (
 def low_privileged_enrollment_sids(
     snapshot: CollectionSnapshot, descriptor: SecurityDescriptor
 ) -> tuple[str, ...]:
-    broad_sids = {
-        EVERYONE_SID,
-        AUTHENTICATED_USERS_SID,
-        BUILTIN_USERS_SID,
-        f"{snapshot.domain.domain_sid}-513",
-    }
-    broad_sids.update(
-        principal.sid for principal in snapshot.principals if principal.low_privileged
+    return tuple(
+        principal.sid
+        for principal in low_privileged_principals(snapshot)
+        if descriptor.can_enroll(principal.token_sids)
     )
-    normalized = {sid.upper() for sid in broad_sids}
-    return tuple(sorted(descriptor.allowed_enrollment_sids() & normalized))
 
 
-def published_ca_names(
-    snapshot: CollectionSnapshot, template_id: str
-) -> tuple[str, ...]:
+def low_privileged_principals(snapshot: CollectionSnapshot) -> tuple[Principal, ...]:
+    """Known principals plus representative authenticated members of broad groups."""
+    broad = {
+        EVERYONE_SID: "Everyone",
+        AUTHENTICATED_USERS_SID: "Authenticated Users",
+        BUILTIN_USERS_SID: "BUILTIN\\Users",
+    }
+    if snapshot.domain.domain_sid:
+        broad[f"{snapshot.domain.domain_sid}-513"] = "Domain Users"
+        broad[f"{snapshot.domain.domain_sid}-515"] = "Domain Computers"
+    principals = {
+        sid: Principal(
+            sid=sid,
+            name=name,
+            distinguished_name="",
+            principal_type=PrincipalType.GROUP,
+            token_sids=frozenset({sid, EVERYONE_SID, AUTHENTICATED_USERS_SID}),
+            privileged=False,
+        )
+        for sid, name in broad.items()
+    }
+    for principal in (*snapshot.principals, snapshot.current_principal):
+        if principal.sid.upper() in broad:
+            principal = replace(
+                principal,
+                token_sids=principal.token_sids | {EVERYONE_SID, AUTHENTICATED_USERS_SID},
+            )
+        principals[principal.sid.upper()] = principal
+    return tuple(principals[sid] for sid in sorted(principals) if principals[sid].low_privileged)
+
+
+def published_ca_names(snapshot: CollectionSnapshot, template_id: str) -> tuple[str, ...]:
     authority_names = {
-        authority.stable_id: authority.name
-        for authority in snapshot.certificate_authorities
+        authority.stable_id: authority.name for authority in snapshot.certificate_authorities
     }
     return tuple(
         sorted(
             authority_names[publication.ca_id]
             for publication in snapshot.publications
-            if publication.template_id == template_id
-            and publication.ca_id in authority_names
+            if publication.template_id == template_id and publication.ca_id in authority_names
         )
     )
 

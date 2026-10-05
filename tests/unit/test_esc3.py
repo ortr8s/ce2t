@@ -70,7 +70,7 @@ def test_complete_source_and_target_chain_produces_evidence_rich_finding() -> No
     assert finding.confidence == "medium"
     assert finding.exploitability.value == "unknown"
     assert "CA-level enrollment rights" in finding.exploitability_reason
-    assert len(finding.evidence) == 12
+    assert len(finding.evidence) == 13
     target_evidence = next(
         evidence
         for evidence in finding.evidence

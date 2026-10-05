@@ -101,15 +101,26 @@ class RunCommand(Command):
         missing = module.validate(self.context.module_values)
         if missing:
             raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
-        result = module.run(self.context.module_run_context())
+        self.context.validate_session_identity()
+        credentials = self.context.session_manager.credentials_copy()
+        try:
+            result = module.run(
+                self.context.module_run_context(credentials, self.renderer.message)
+            )
+        finally:
+            credentials.clear()
         self.context.latest_findings = list(result.findings)
         self.renderer.message(
             f"Collected {len(result.snapshot.certificate_authorities)} CA(s), "
             f"{len(result.snapshot.certificate_templates)} template(s), "
             f"{len(result.findings)} finding(s)."
         )
-        for error in result.snapshot.collection_errors:
+        for error in result.snapshot.collection_errors + result.snapshot.esc3_verification_errors:
             self.renderer.message(f"Collection warning: {error}", "yellow")
+        for ca in result.snapshot.certificate_authorities:
+            if ca.service_policy is not None:
+                for error in ca.service_policy.errors:
+                    self.renderer.message(f"CA policy warning ({ca.name}): {error}", "yellow")
         self.renderer.print_findings(result.findings)
         return True
 
@@ -158,6 +169,9 @@ class ShowCommand(Command):
             "USE_LDAPS",
             "TLS_VERIFY",
             "CA_FILE",
+            "CA_SERVER_NAME",
+            "CA_TARGET",
+            "ESC3_TARGET",
         ):
             value = self.context.connection_values[key] or "-"
             self.renderer.message(f"{key:<14} {value}")

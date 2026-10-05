@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from ce2t.application.module_registry import ModuleRegistry
@@ -8,7 +9,7 @@ from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import Finding
 from ce2t.modules.base import BaseModule, ModuleRunContext
-from ce2t.transport.auth import ConnectionSettings
+from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.workspace.store import WorkspaceStore
 
 SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", "CCACHE"})
@@ -39,6 +40,9 @@ class RuntimeContext:
             "TLS_VERIFY": "true",
             "CA_FILE": "",
             "AUTH_METHOD": "password",
+            "CA_SERVER_NAME": "",
+            "CA_TARGET": "",
+            "ESC3_TARGET": "",
         }
         self.latest_findings: list[Finding] = self.workspace.active_findings()
 
@@ -88,12 +92,30 @@ class RuntimeContext:
         self.workspace_name = name
         self.latest_findings = replacement.active_findings()
 
-    def module_run_context(self) -> ModuleRunContext:
+    def validate_session_identity(self) -> None:
+        identity = self.session_manager.identity
+        if identity is None or tuple(item.casefold().strip() for item in identity) != (
+            self.connection_values["DOMAIN"].casefold().strip(),
+            self.connection_values["USERNAME"].casefold().strip(),
+        ):
+            raise ConfigurationError("Assessment identity changed; reconnect before assessment")
+
+    def module_run_context(
+        self,
+        credentials: CredentialMaterial,
+        progress: Callable[[str], None] = lambda _: None,
+    ) -> ModuleRunContext:
+        self.validate_session_identity()
         return ModuleRunContext(
             directory=self.session_manager.directory,
             domain=self.connection_values["DOMAIN"],
             username=self.connection_values["USERNAME"],
             workspace=self.workspace,
+            credentials=credentials,
+            target_user=self.connection_values["ESC3_TARGET"].strip(),
+            ca_server=self.connection_values["CA_SERVER_NAME"].strip(),
+            ca_address=self.connection_values["CA_TARGET"].strip(),
+            progress=progress,
         )
 
     def close(self) -> None:

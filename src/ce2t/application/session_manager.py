@@ -1,15 +1,30 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.transport.interfaces import DirectoryTransport
 from ce2t.transport.ldap import Ldap3DirectoryTransport
 
 
 class SessionManager:
-    """Sole owner of the authenticated directory session."""
+    """Own the directory session and in-memory credentials for CA connections."""
 
     def __init__(self) -> None:
         self._directory: DirectoryTransport | None = None
+        self._identity: tuple[str, str] | None = None
+        self._credentials: CredentialMaterial | None = None
+
+    def credentials_copy(self) -> CredentialMaterial:
+        """Return a short-lived copy that the caller must clear after use."""
+        if not self.connected or self._credentials is None:
+            raise RuntimeError("No authenticated session credentials")
+        return replace(self._credentials)
+
+    @property
+    def identity(self) -> tuple[str, str] | None:
+        """Non-secret (domain, username) bound to the current directory session."""
+        return self._identity
 
     @property
     def connected(self) -> bool:
@@ -24,16 +39,22 @@ class SessionManager:
     def connect(
         self, settings: ConnectionSettings, credentials: CredentialMaterial
     ) -> DirectoryTransport:
-        self.disconnect()
-        directory = Ldap3DirectoryTransport(settings, credentials)
         try:
+            self.disconnect()
+            directory = Ldap3DirectoryTransport(settings, credentials)
             directory.connect()
             self._directory = directory
+            self._identity = (settings.domain, credentials.username)
+            self._credentials = replace(credentials)
             return directory
         finally:
             credentials.clear()
 
     def disconnect(self) -> None:
-        if self._directory is not None:
-            self._directory.close()
-            self._directory = None
+        self._identity = None
+        if self._credentials is not None:
+            self._credentials.clear()
+            self._credentials = None
+        directory, self._directory = self._directory, None
+        if directory is not None:
+            directory.close()

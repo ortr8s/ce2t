@@ -1,0 +1,205 @@
+from __future__ import annotations
+
+from dataclasses import replace
+
+from ce2t.analysis.checks.template_exposure import published_ca_ids
+from ce2t.enumeration.ca_policy import agent_access, agent_template_access, ca_enrollment_access
+from ce2t.models import CertificateTemplate, CollectionSnapshot, Evidence, Finding
+from ce2t.models.finding import ExploitabilityStatus as Status
+
+
+def verify_ca_paths(
+    finding: Finding,
+    snapshot: CollectionSnapshot,
+    source: CertificateTemplate,
+    target: CertificateTemplate,
+) -> Finding:
+    subject = snapshot.esc3_target
+    if snapshot.esc3_verification_errors or not snapshot.complete:
+        return replace(
+            finding,
+            exploitability=Status.UNKNOWN,
+            exploitability_reason=(
+                "Verification evidence incomplete: "
+                + "; ".join(
+                    snapshot.esc3_verification_errors
+                    or snapshot.collection_errors
+                    or ("directory collection incomplete",)
+                )
+            ),
+        )
+    if subject is not None and subject.sid.casefold() == snapshot.current_principal.sid.casefold():
+        return replace(
+            finding,
+            exploitability=Status.NOT_EXPLOITABLE,
+            exploitability_reason="The represented user is the current actor; "
+            "this selection does not test impersonation of another principal",
+        )
+    common = published_ca_ids(snapshot, source.stable_id) & published_ca_ids(
+        snapshot, target.stable_id
+    )
+    decisions: list[tuple[Status, str]] = []
+    evidence: list[Evidence] = []
+    for ca in snapshot.certificate_authorities:
+        if ca.stable_id not in common:
+            continue
+        policy = ca.service_policy
+        allowed: bool | None = None
+        reason = "CA policy not collected"
+        try:
+            enrollment = (
+                ca_enrollment_access(policy.security, snapshot.current_principal.token_sids)
+                if policy is not None and policy.security is not None
+                else None
+            )
+            restrictions = None
+            if policy is not None:
+                if policy.restrictions_enabled is False:
+                    restrictions = True
+                elif policy.restrictions_enabled and policy.agent_restrictions is not None:
+                    restrictions = (
+                        agent_access(
+                            policy.agent_restrictions,
+                            snapshot.current_principal.token_sids,
+                            subject.token_sids,
+                            target.name,
+                        )
+                        if subject is not None
+                        else agent_template_access(
+                            policy.agent_restrictions,
+                            snapshot.current_principal.token_sids,
+                            target.name,
+                        )
+                    )
+            if enrollment is False:
+                allowed, reason = False, "CA service ACL denies enrollment to the current actor"
+            elif restrictions is False:
+                allowed, reason = False, "CA enrollment-agent restrictions block this target path"
+            elif (
+                policy is not None
+                and policy.request_disposition is not None
+                and (policy.request_disposition & 0x100)
+            ):
+                allowed, reason = False, "CA policy requires pending/manual approval"
+            elif enrollment is None or restrictions is None:
+                reason = (
+                    "CA-level enrollment rights and enrollment-agent restrictions "
+                    "were not collected"
+                    if policy is None
+                    else "CA enrollment rights or enrollment-agent scope could not be established"
+                )
+                if subject is None and policy is not None and policy.restrictions_enabled:
+                    reason += "; subject-specific or unresolved enrollment-agent restrictions"
+            elif (
+                policy is None
+                or policy.request_disposition is None
+                or (policy.policy_module != "CertificateAuthority_MicrosoftDefault.Policy")
+            ):
+                reason = "CA issuance policy is unavailable or custom"
+            elif policy.request_disposition & 0xFF != 1:
+                reason = "CA request disposition is not confirmed automatic issuance"
+            elif target.authorized_signatures_required > 1:
+                reason = (
+                    "Target requires multiple authorized signatures; additional signers unverified"
+                )
+            elif target.schema_version > 1 and set(target.ra_application_policy_oids) - set(
+                source.effective_application_policy_oids()
+            ):
+                reason = "Additional target signature policies are not satisfied by this source"
+            else:
+                missing = (
+                    _missing_subject_attributes(target, dict(snapshot.esc3_target_attributes))
+                    if subject is not None
+                    else []
+                )
+                if missing:
+                    allowed, reason = (
+                        False,
+                        "Target user lacks required attributes: " + ", ".join(missing),
+                    )
+                else:
+                    allowed, reason = (
+                        True,
+                        (
+                            "CA enrollment permitted; "
+                            + (
+                                "enrollment-agent restrictions disabled"
+                                if policy.restrictions_enabled is False
+                                else "enrollment-agent restrictions permit this agent/template/user"
+                                if subject is not None
+                                else "enrollment-agent restrictions permit this agent/template "
+                                "for all authenticated subjects"
+                            )
+                        ),
+                    )
+        except (ValueError, UnicodeError):
+            reason = "Malformed or unsupported CA policy; cannot establish access"
+        if policy is not None and policy.errors and allowed is not False:
+            reason += "; " + "; ".join(policy.errors)
+        status = (
+            Status.UNKNOWN
+            if allowed is None
+            else (Status.EXPLOITABLE if allowed else Status.NOT_EXPLOITABLE)
+        )
+        decisions.append((status, f"{ca.name}: {reason}"))
+        evidence.append(
+            Evidence(
+                source_dn=ca.distinguished_name,
+                attribute_name="MS-CSRA ESC3 configuration verification",
+                observed_value=f"{status.value}; actor={snapshot.current_principal.sid}; "
+                f"subject={subject.sid if subject is not None else '<not selected>'}; "
+                f"template={target.name}",
+                expected_secure_value="CA service or enrollment-agent policy blocks the path",
+                explanation=reason,
+            )
+        )
+    statuses = {status for status, _ in decisions}
+    status = (
+        Status.EXPLOITABLE
+        if Status.EXPLOITABLE in statuses
+        else Status.UNKNOWN
+        if not statuses or Status.UNKNOWN in statuses
+        else Status.NOT_EXPLOITABLE
+    )
+    return replace(
+        finding,
+        exploitability=status,
+        confidence=(
+            "high" if status is not Status.UNKNOWN and subject is not None else finding.confidence
+        ),
+        exploitability_reason=(
+            (
+                f"Configuration assessment for {snapshot.current_principal.name} acting as "
+                f"{subject.name}: "
+                if subject is not None
+                else "ESC3 template/CA configuration assessment for "
+                f"{snapshot.current_principal.name}: "
+            )
+            + "; ".join(reason for _, reason in decisions)
+            + (
+                ". Scope: this actor, represented user, and shared-CA template path only; "
+                if subject is not None
+                else ". Scope: this actor and shared-CA template path; "
+                "individual represented-user attributes and eligibility were not assessed; "
+            )
+            + "certificate issuance and authentication were not attempted."
+        ),
+        evidence=finding.evidence + tuple(evidence),
+    )
+
+
+def _missing_subject_attributes(
+    template: CertificateTemplate, attributes: dict[str, str]
+) -> list[str]:
+    # MS-CRTD msPKI-Certificate-Name-Flag: directory-derived subject/SAN values.
+    requirements = (
+        (0x04000000 | 0x20000000, "mail"),
+        (0x08000000 | 0x10000000 | 0x00400000, "dNSHostName"),
+        (0x02000000, "userPrincipalName"),
+        (0x40000000, "cn"),
+    )
+    return [
+        name
+        for mask, name in requirements
+        if template.name_flags & mask and not attributes.get(name)
+    ]
