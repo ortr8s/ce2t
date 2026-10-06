@@ -13,7 +13,7 @@ from ce2t.enumeration.ca_policy import (
     unpack_agent_rights,
 )
 from ce2t.models.ca import CertificateAuthority
-from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
 from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.ca_policy import CAPolicyReader, policy_from_dict, policy_to_dict
 
@@ -149,6 +149,8 @@ def test_serialized_policy_preserves_unknown_and_false():
             agent_restrictions=descriptor(),
             errors=("unreadable field",),
             reader_identity="auditor@example.test",
+            rrp_connection_status=0xC0000034,
+            service_actions=("RemoteRegistry original state: stopped, startup_type=4",),
         )
         assert policy_from_dict(policy_to_dict(policy)) == policy
 
@@ -168,7 +170,20 @@ def test_rpc_worker_timeout_and_secret_channel(monkeypatch):
     policy = CAPolicyReader().collect(ca, "example.test", credential)
     assert policy.restrictions_enabled is None
     assert policy.security is None
-    assert policy.errors == ("CA policy RPC timed out",)
+    assert policy.errors == ("CA policy RPC timed out", "RRP: CA policy RPC timed out")
+
+
+def test_absence_observation_roundtrips_but_old_errors_are_not_reinterpreted():
+    policy = CAServicePolicy(
+        restrictions_enabled=False,
+        agent_restrictions_observation=AgentRestrictionObservation("RRP", "absent", 2),
+    )
+    assert policy_from_dict(policy_to_dict(policy)) == policy
+    legacy = policy_from_dict({
+        "errors": ["EnrollmentAgentRights unavailable (DCERPCSessionError, status 0x00000002)"]
+    })
+    assert legacy.restrictions_enabled is None
+    assert legacy.agent_restrictions_observation is None
 
 
 def test_rpc_failure_does_not_echo_stderr(monkeypatch):
@@ -185,7 +200,7 @@ def test_rpc_failure_does_not_echo_stderr(monkeypatch):
 @pytest.mark.parametrize("username", ["operator", "different-upn@example.test"])
 @pytest.mark.parametrize("method", ["password", "ntlm_hash"])
 def test_rpc_auth_preserves_sam_and_full_upn(monkeypatch, username, method):
-    from ce2t.transport import ca_rpc
+    from ce2t.transport import ca_csra
 
     captured = {}
 
@@ -193,9 +208,9 @@ def test_rpc_auth_preserves_sam_and_full_upn(monkeypatch, username, method):
         captured.update(kwargs)
         raise RuntimeError("must not expose this secret-bearing exception")
 
-    monkeypatch.setattr(ca_rpc, "DCOMConnection", connect)
+    monkeypatch.setattr(ca_csra, "DCOMConnection", connect)
     secret = "test-password" if method == "password" else "a" * 32 + ":" + "b" * 32
-    policy = ca_rpc.collect(
+    policy = ca_csra.collect(
         {
             "address": "ca.example.test",
             "ca_name": "CA",

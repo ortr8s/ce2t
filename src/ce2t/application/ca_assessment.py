@@ -39,17 +39,18 @@ class CAAssessmentCollector:
             snapshot = self._resolve_target(snapshot, directory, target_user)
         authorities = []
         for ca in snapshot.certificate_authorities:
-            progress(f"Reading CA policy: {ca.name} ({ca.dns_host_name}); read-only RPC")
+            progress(f"Reading CA policy: {ca.name} ({ca.dns_host_name}); RPC with RRP recovery")
             address = ca_address if ca.dns_host_name.casefold() == ca_server.casefold() else ""
+            policy = self.reader.collect(
+                ca, domain, credentials, address=address, progress=progress
+            )
+            recovered = [name for name, source in policy.field_sources if source == "RRP"]
+            if recovered:
+                progress(f"CA policy: {ca.name}; RRP fallback supplied {', '.join(recovered)}")
             authorities.append(
                 replace(
                     ca,
-                    service_policy=self.reader.collect(
-                        ca,
-                        domain,
-                        credentials,
-                        address=address,
-                    ),
+                    service_policy=policy,
                 )
             )
         snapshot = replace(snapshot, certificate_authorities=tuple(authorities))

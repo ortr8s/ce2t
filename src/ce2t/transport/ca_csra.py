@@ -1,10 +1,3 @@
-"""MS-CSRA 3.1.4.2: only GetCASecurity, GetOfficerRights, GetConfigEntry.
-
-Wire definitions follow Microsoft's published protocol, using Impacket's NDR.
-Run through CAPolicyReader: process isolation bounds Impacket's DCOM timeouts
-and discards all authentication/session state after a policy read.
-"""
-
 from __future__ import annotations
 
 import json
@@ -21,8 +14,8 @@ from impacket.dcerpc.v5.ndr import NDRSTRUCT
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
 
-from ce2t.enumeration.ca_policy import unpack_agent_rights
-from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.enumeration.ca_policy import parse_policy_acl, unpack_agent_rights
+from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
 from ce2t.transport.ca_policy import policy_to_dict
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
@@ -68,9 +61,18 @@ def _blob(value: Any) -> bytes:
     return data
 
 
+def _error_code(exc: Exception) -> int | None:
+    # Impacket DCE/RPC uses error_code; SMB SessionError uses error/getErrorCode.
+    for attribute in ("error_code", "error"):
+        code = getattr(exc, attribute, None)
+        if isinstance(code, int):
+            return code & 0xFFFFFFFF
+    return None
+
+
 def _error(operation: str, exc: Exception) -> str:
     # Never stringify protocol exceptions: they may carry authentication material.
-    code = getattr(exc, "error_code", None)
+    code = _error_code(exc)
     suffix = f", status 0x{code & 0xFFFFFFFF:08x}" if isinstance(code, int) else ""
     return f"{operation} unavailable ({type(exc).__name__}{suffix})"
 
@@ -111,7 +113,9 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             return interface.get_dce_rpc().request(call, interface.get_iPid())
 
         try:
-            policy = replace(policy, security=_blob(request(GetCASecurity())["pctbSD"]))
+            security = _blob(request(GetCASecurity())["pctbSD"])
+            parse_policy_acl(security)
+            policy = replace(policy, security=security)
         except Exception as exc:
             errors.append(_error("GetCASecurity", exc))
         try:
@@ -119,9 +123,22 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             enabled, descriptor = unpack_agent_rights(
                 _blob(reply["pctbSD"]), bool(reply["pfEnabled"])
             )
-            policy = replace(policy, restrictions_enabled=enabled, agent_restrictions=descriptor)
+            if descriptor is not None:
+                parse_policy_acl(descriptor, agents=True)
+            policy = replace(
+                policy, restrictions_enabled=enabled, agent_restrictions=descriptor,
+                agent_restrictions_observation=AgentRestrictionObservation(
+                    "MS-CSRA", "present" if enabled else "disabled"
+                ),
+            )
         except Exception as exc:
             errors.append(_error("GetOfficerRights", exc))
+            policy = replace(
+                policy, agent_restrictions_observation=AgentRestrictionObservation(
+                    "MS-CSRA", "invalid" if isinstance(exc, ValueError) else "unreadable",
+                    _error_code(exc),
+                ),
+            )
 
         def config(node: str, name: str) -> Any:
             call = GetConfigEntry()

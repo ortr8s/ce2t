@@ -44,6 +44,13 @@ def verify_ca_paths(
         if ca.stable_id not in common:
             continue
         policy = ca.service_policy
+        observation = policy.agent_restrictions_observation if policy is not None else None
+        unrestricted_reason = (
+            "enrollment-agent restrictions not configured; "
+            f"EnrollmentAgentRights value absent via {observation.source}"
+            if observation is not None and observation.outcome == "absent"
+            else "enrollment-agent restrictions disabled"
+        )
         allowed: bool | None = None
         reason = "CA policy not collected"
         try:
@@ -123,7 +130,7 @@ def verify_ca_paths(
                         (
                             "CA enrollment permitted; "
                             + (
-                                "enrollment-agent restrictions disabled"
+                                unrestricted_reason
                                 if policy.restrictions_enabled is False
                                 else "enrollment-agent restrictions permit this agent/template/user"
                                 if subject is not None
@@ -142,13 +149,34 @@ def verify_ca_paths(
             else (Status.EXPLOITABLE if allowed else Status.NOT_EXPLOITABLE)
         )
         decisions.append((status, f"{ca.name}: {reason}"))
+        if observation is not None:
+            observed_status = (
+                f"0x{observation.status:08x}" if observation.status is not None else "<none>"
+            )
+            evidence.append(
+                Evidence(
+                    source_dn=ca.distinguished_name,
+                    attribute_name="EnrollmentAgentRights",
+                    observed_value=f"{observation.outcome}; source={observation.source}; "
+                    f"status={observed_status}",
+                    expected_secure_value="Restrictions limit the agent/template/subject scope",
+                    explanation=(
+                        unrestricted_reason if observation.outcome == "absent"
+                        else f"Enrollment-agent policy observation: {observation.outcome}"
+                    ),
+                )
+            )
+        sources = (
+            ", ".join(f"{name}={transport}" for name, transport in policy.field_sources)
+            if policy is not None else ""
+        )
         evidence.append(
             Evidence(
                 source_dn=ca.distinguished_name,
-                attribute_name="MS-CSRA ESC3 configuration verification",
+                attribute_name="CA policy ESC3 configuration assessment",
                 observed_value=f"{status.value}; actor={snapshot.current_principal.sid}; "
                 f"subject={subject.sid if subject is not None else '<not selected>'}; "
-                f"template={target.name}",
+                f"template={target.name}; sources={sources or '<unspecified>'}",
                 expected_secure_value="CA service or enrollment-agent policy blocks the path",
                 explanation=reason,
             )

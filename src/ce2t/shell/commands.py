@@ -40,6 +40,18 @@ class SetCommand(Command):
         return True
 
 
+class UnsetCommand(Command):
+    name = "unset"
+    description = "Clear an option or restore its default: unset <option>"
+
+    def execute(self, args: list[str]) -> bool:
+        if len(args) != 1:
+            raise ConfigurationError("Usage: unset <option>")
+        self.context.unset_option(args[0])
+        self.renderer.message(f"{args[0].upper()} reset to default")
+        return True
+
+
 class ConnectCommand(Command):
     name = "connect"
     description = "Create the shared authenticated LDAP/LDAPS session"
@@ -71,12 +83,12 @@ class ConnectCommand(Command):
         settings = self.context.connection_settings()
         if not settings.use_ldaps:
             self.renderer.message(
-                "WARNING: LDAP is unencrypted; credentials and directory data may be exposed",
+                "[WARNING]: LDAP is unencrypted; credentials and directory data may be exposed",
                 "bold red",
             )
         elif not settings.verify_tls:
             self.renderer.message(
-                "WARNING: TLS certificate verification is explicitly disabled", "bold red"
+                "[WARNING]: TLS certificate verification is explicitly disabled", "bold red"
             )
         directory = self.context.session_manager.connect(
             settings,
@@ -116,11 +128,18 @@ class RunCommand(Command):
             f"{len(result.findings)} finding(s)."
         )
         for error in result.snapshot.collection_errors + result.snapshot.esc3_verification_errors:
-            self.renderer.message(f"Collection warning: {error}", "yellow")
+            self.renderer.message(
+                f"[WARNING]: An issue with data collection has occured : {error}", "yellow")
         for ca in result.snapshot.certificate_authorities:
             if ca.service_policy is not None:
                 for error in ca.service_policy.errors:
-                    self.renderer.message(f"CA policy warning ({ca.name}): {error}", "yellow")
+                    indent = " " * len("[WARNING]: ")
+                    self.renderer.message(
+                        "[WARNING]: An issue with reading CA policy settings has occurred.\n"
+                        f"{indent}Check the transport, service, and access details below.\n"
+                        f"{indent}Details: ({ca.name}): {error}",
+                        "yellow",
+                    )
         self.renderer.print_findings(result.findings)
         return True
 
@@ -258,6 +277,7 @@ def build_command_registry(
     registry = CommandRegistry()
     registry.register(UseCommand(context, renderer))
     registry.register(SetCommand(context, renderer))
+    registry.register(UnsetCommand(context, renderer))
     registry.register(ConnectCommand(context, renderer, secret_reader))
     registry.register(RunCommand(context, renderer))
     registry.register(FindingsCommand(context, renderer))

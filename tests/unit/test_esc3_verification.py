@@ -1,12 +1,18 @@
+import json
 from dataclasses import replace
 
 import pytest
+from impacket import system_errors
 from test_ca_policy import ace, descriptor
+from test_ca_rrp import PAYLOAD, fake_registry
 from test_esc3 import _esc3_snapshot
 
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
 from ce2t.models import TemplatePublication
 from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.transport import ca_rrp
+from ce2t.transport.auth import CredentialMaterial
+from ce2t.transport.ca_policy import CAPolicyReader
 from ce2t.workspace.store import WorkspaceStore
 
 
@@ -44,7 +50,7 @@ def test_unrestricted_ca_configuration_is_confirmed():
     assert finding.confidence == "high"
     assert "target@example.test" in finding.exploitability_reason
     assert "issuance and authentication were not attempted" in finding.exploitability_reason
-    assert finding.evidence[-1].attribute_name == "MS-CSRA ESC3 configuration verification"
+    assert finding.evidence[-1].attribute_name == "CA policy ESC3 configuration assessment"
 
 
 @pytest.mark.parametrize(
@@ -209,5 +215,65 @@ def test_verification_survives_sqlite_and_offline_reanalysis(tmp_path):
         assert loaded.certificate_authorities == snapshot.certificate_authorities
         assert ESCAnalyzer().analyze(loaded) == findings
         assert db.active_findings() == findings
+    finally:
+        db.close()
+
+
+@pytest.mark.parametrize("selected_target", [False, True])
+@pytest.mark.parametrize(
+    ("changes", "status"),
+    [
+        ({}, "exploitable"),
+        ({"security": descriptor()}, "not_exploitable"),
+        ({"security": None}, "unknown"),
+        ({"request_disposition": 0x101}, "not_exploitable"),
+        ({"request_disposition": None}, "unknown"),
+        ({"policy_module": "Custom.Policy"}, "unknown"),
+    ],
+)
+def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
+    monkeypatch, tmp_path, changes, status, selected_target
+):
+    fake_registry(monkeypatch, {
+        "EnrollmentAgentRights": ca_rrp.rrp.DCERPCSessionError(
+            error_code=system_errors.ERROR_FILE_NOT_FOUND
+        ),
+    })
+
+    def worker(module, payload, timeout):
+        if module == "ce2t.transport.ca_csra":
+            return CAServicePolicy(errors=("GetOfficerRights access denied",))
+        assert module == "ce2t.transport.ca_rrp"
+        return ca_rrp.collect(json.loads(payload))
+
+    monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(worker))
+    snapshot = verified_snapshot()
+    ca = snapshot.certificate_authorities[0]
+    policy = CAPolicyReader().collect(
+        ca, PAYLOAD["domain"], CredentialMaterial(PAYLOAD["username"], PAYLOAD["secret"])
+    )
+    assert policy.restrictions_enabled is False
+    assert policy.agent_restrictions_observation.outcome == "absent"
+    assert policy.agent_restrictions_observation.status == 2
+    assert dict(policy.field_sources)["restrictions_enabled"] == "RRP"
+    snapshot = replace(
+        snapshot,
+        esc3_target=snapshot.esc3_target if selected_target else None,
+        certificate_authorities=(replace(ca, service_policy=replace(policy, **changes)),),
+    )
+    finding = result(snapshot)
+    assert finding.exploitability.value == status
+    observation = next(e for e in finding.evidence if e.attribute_name == "EnrollmentAgentRights")
+    assert observation.observed_value == "absent; source=RRP; status=0x00000002"
+    assert "value absent via RRP" in observation.explanation
+    assert "restrictions_enabled=RRP" in finding.evidence[-1].observed_value
+    if status == "exploitable":
+        assert "value absent via RRP" in finding.exploitability_reason
+    db = WorkspaceStore(tmp_path).open("absence")
+    try:
+        db.save_assessment(snapshot, [finding], "scan/all")
+        loaded = db.latest_snapshot()
+        assert loaded.certificate_authorities == snapshot.certificate_authorities
+        assert result(loaded) == finding
     finally:
         db.close()

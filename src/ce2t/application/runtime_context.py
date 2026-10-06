@@ -15,6 +15,21 @@ from ce2t.workspace.store import WorkspaceStore
 SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", "CCACHE"})
 
 
+DEFAULT_CONNECTION_VALUES: dict[str, str] = {
+    "TARGET": "",
+    "SERVER_NAME": "",
+    "DOMAIN": "",
+    "USERNAME": "",
+    "USE_LDAPS": "true",
+    "TLS_VERIFY": "true",
+    "CA_FILE": "",
+    "AUTH_METHOD": "password",
+    "CA_SERVER_NAME": "",
+    "CA_TARGET": "",
+    "ESC3_TARGET": "",
+}
+
+
 class RuntimeContext:
     def __init__(
         self,
@@ -31,19 +46,7 @@ class RuntimeContext:
         self.workspace_name = workspace_name
         self.current_module: BaseModule | None = None
         self.module_values: dict[str, str] = {}
-        self.connection_values: dict[str, str] = {
-            "TARGET": "",
-            "SERVER_NAME": "",
-            "DOMAIN": "",
-            "USERNAME": "",
-            "USE_LDAPS": "true",
-            "TLS_VERIFY": "true",
-            "CA_FILE": "",
-            "AUTH_METHOD": "password",
-            "CA_SERVER_NAME": "",
-            "CA_TARGET": "",
-            "ESC3_TARGET": "",
-        }
+        self.connection_values = DEFAULT_CONNECTION_VALUES.copy()
         self.latest_findings: list[Finding] = self.workspace.active_findings()
 
     def set_option(self, name: str, value: str) -> None:
@@ -61,6 +64,21 @@ class RuntimeContext:
         if key not in known:
             raise ConfigurationError(f"Unknown module option: {key}")
         self.module_values[key] = value
+
+    def unset_option(self, name: str) -> None:
+        key = name.upper()
+        if key in SENSITIVE_OPTION_NAMES:
+            raise ConfigurationError(
+                f"{key} is not a stored option; credentials belong to the session"
+            )
+        if key in DEFAULT_CONNECTION_VALUES:
+            self.connection_values[key] = DEFAULT_CONNECTION_VALUES[key]
+            return
+        if self.current_module is None:
+            raise ConfigurationError(f"Unknown connection option: {key}")
+        if key not in {option.name for option in self.current_module.options}:
+            raise ConfigurationError(f"Unknown module option: {key}")
+        self.module_values.pop(key, None)
 
     def connection_settings(self) -> ConnectionSettings:
         use_ldaps = _boolean_option("USE_LDAPS", self.connection_values["USE_LDAPS"])
