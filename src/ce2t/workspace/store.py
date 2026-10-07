@@ -326,7 +326,11 @@ class WorkspaceDatabase:
         domain = snapshot.domain
         self._connection.execute(
             """
-            INSERT INTO domain_context VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO domain_context(
+                scan_id, forest_name, root_domain_naming_context, default_naming_context,
+                configuration_naming_context, domain_sid, adcs_present,
+                strong_certificate_binding_enforcement, certificate_mapping_methods
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 snapshot.scan_id,
@@ -352,7 +356,10 @@ class WorkspaceDatabase:
             )
             self._connection.execute(
                 """
-                INSERT INTO principals VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO principals(
+                    scan_id, sid, name, distinguished_name, principal_type, token_sids_json,
+                    privileged
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot.scan_id,
@@ -365,7 +372,11 @@ class WorkspaceDatabase:
                 ),
             )
             self._connection.execute(
-                "INSERT INTO principal_details VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO principal_details(
+                    scan_id, sid, sam_account_name, user_principal_name, object_guid
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
                 (
                     snapshot.scan_id,
                     principal.sid,
@@ -378,7 +389,11 @@ class WorkspaceDatabase:
     def _insert_authorities(self, snapshot: CollectionSnapshot) -> None:
         for authority in snapshot.certificate_authorities:
             self._connection.execute(
-                "INSERT INTO certificate_authorities VALUES (?, ?, ?, ?, ?)",
+                """
+                INSERT INTO certificate_authorities(
+                    scan_id, stable_id, name, dns_host_name, distinguished_name
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
                 (
                     snapshot.scan_id,
                     authority.stable_id,
@@ -388,7 +403,12 @@ class WorkspaceDatabase:
                 ),
             )
             self._connection.execute(
-                "INSERT INTO certificate_authority_details VALUES (?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO certificate_authority_details(
+                    scan_id, stable_id, published_template_names_json, ca_certificate_dn,
+                    enrollment_server_values_json, security_descriptor_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
                 (
                     snapshot.scan_id,
                     authority.stable_id,
@@ -400,7 +420,11 @@ class WorkspaceDatabase:
             )
             if authority.service_policy is not None:
                 self._connection.execute(
-                    "INSERT INTO ca_service_policies VALUES (?, ?, ?)",
+                    """
+                    INSERT INTO ca_service_policies(
+                        scan_id, ca_id, policy_json
+                    ) VALUES (?, ?, ?)
+                    """,
                     (
                         snapshot.scan_id,
                         authority.stable_id,
@@ -414,7 +438,11 @@ class WorkspaceDatabase:
             target = asdict(snapshot.esc3_target)
             target["token_sids"] = sorted(snapshot.esc3_target.token_sids)
         self._connection.execute(
-            "INSERT INTO esc3_verification VALUES (?, ?, ?, ?)",
+            """
+            INSERT INTO esc3_verification(
+                scan_id, target_json, attributes_json, errors_json
+            ) VALUES (?, ?, ?, ?)
+            """,
             (
                 snapshot.scan_id,
                 json.dumps(target),
@@ -427,8 +455,11 @@ class WorkspaceDatabase:
         for template in snapshot.certificate_templates:
             self._connection.execute(
                 """
-                INSERT INTO certificate_templates
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO certificate_templates(
+                    scan_id, stable_id, name, display_name, distinguished_name, schema_version,
+                    eku_oids_json, application_policy_oids_json, name_flags, enrollment_flags,
+                    authorized_signatures_required, security_descriptor_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot.scan_id,
@@ -446,7 +477,13 @@ class WorkspaceDatabase:
                 ),
             )
             self._connection.execute(
-                "INSERT INTO certificate_template_details VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO certificate_template_details(
+                    scan_id, stable_id, private_key_flags, minimum_key_size, template_oid,
+                    ra_application_policy_oids_json, issuance_policy_oids_json,
+                    superseded_template_names_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
                 (
                     snapshot.scan_id,
                     template.stable_id,
@@ -462,7 +499,11 @@ class WorkspaceDatabase:
     def _insert_publications(self, snapshot: CollectionSnapshot) -> None:
         for publication in snapshot.publications:
             self._connection.execute(
-                "INSERT INTO template_publications VALUES (?, ?, ?)",
+                """
+                INSERT INTO template_publications(
+                    scan_id, ca_id, template_id
+                ) VALUES (?, ?, ?)
+                """,
                 (snapshot.scan_id, publication.ca_id, publication.template_id),
             )
 
@@ -470,8 +511,11 @@ class WorkspaceDatabase:
         for endpoint in snapshot.enrollment_endpoints:
             self._connection.execute(
                 """
-                INSERT INTO enrollment_endpoints
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO enrollment_endpoints(
+                    scan_id, stable_id, ca_id, protocol, url, source, priority, authentication,
+                    renewal_only, reachable, ntlm_enabled, extended_protection,
+                    rpc_packet_privacy_required
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot.scan_id,
@@ -493,7 +537,11 @@ class WorkspaceDatabase:
     def _insert_finding(self, finding: Finding) -> None:
         self._connection.execute(
             """
-            INSERT INTO findings VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO findings(
+                id, fingerprint, scan_id, lifecycle, esc_id, title, severity, confidence,
+                exploitability, exploitability_reason, affected_object, affected_reference,
+                description, remediation, prerequisites_json, exploit_module
+            ) VALUES (?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 finding.id,
@@ -515,7 +563,12 @@ class WorkspaceDatabase:
         )
         for ordinal, evidence in enumerate(finding.evidence):
             self._connection.execute(
-                "INSERT INTO finding_evidence VALUES (?, ?, ?, ?, ?, ?, ?)",
+                """
+                INSERT INTO finding_evidence(
+                    finding_id, ordinal, source_dn, attribute_name, observed_value,
+                    expected_secure_value, explanation
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
                 (
                     finding.id,
                     ordinal,

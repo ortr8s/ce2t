@@ -49,7 +49,7 @@ ignore = ["S101"]
 [tool.mypy]
 python_version = "3.11"
 strict = true
-packages = ["ce2t"]
+files = ["src/ce2t"]
 
 [[tool.mypy.overrides]]
 module = ["impacket.*", "ldap3.*"]

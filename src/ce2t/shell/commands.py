@@ -179,21 +179,8 @@ class ShowCommand(Command):
 
     def _show_options(self) -> None:
         self.renderer.message("Connection options", "bold")
-        for key in (
-            "TARGET",
-            "SERVER_NAME",
-            "DOMAIN",
-            "USERNAME",
-            "AUTH_METHOD",
-            "USE_LDAPS",
-            "TLS_VERIFY",
-            "CA_FILE",
-            "CA_SERVER_NAME",
-            "CA_TARGET",
-            "ESC3_TARGET",
-        ):
-            value = self.context.connection_values[key] or "-"
-            self.renderer.message(f"{key:<14} {value}")
+        for key, value in self.context.connection_values.items():
+            self.renderer.message(f"{key:<14} {value or '-'}")
         if self.context.current_module is not None:
             self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
             for option in self.context.current_module.options:
