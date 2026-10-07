@@ -86,9 +86,8 @@ def shared_low_privileged_enrollers(
         return ()
     return tuple(
         principal
-        for principal in snapshot.principals
-        if principal.low_privileged
-        and all(
+        for principal in low_privileged_principals(snapshot)
+        if all(
             descriptor is not None and descriptor.can_enroll(principal.token_sids)
             for descriptor in descriptors
         )

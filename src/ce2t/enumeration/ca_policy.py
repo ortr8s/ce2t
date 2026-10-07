@@ -1,9 +1,3 @@
-"""Bounded MS-DTYP / MS-CSRA 2.2.1.11 descriptor decoding.
-
-CA access masks are NOT directory-service access masks. Callback ACE payloads
-are specific to enrollment agents, not arbitrary conditional Windows ACEs.
-"""
-
 from __future__ import annotations
 
 import struct
@@ -174,11 +168,6 @@ def agent_access(
 def agent_template_access(
     data: bytes, agent_token: frozenset[str], template: str
 ) -> bool | None:
-    """Evaluate target-independent scope; specific subject rules stay unknown.
-
-    A universal rule can decide the result only before any potentially applicable
-    subject-specific rule. Do not guess group membership or ignore ACE order.
-    """
     entries = parse_policy_acl(data, agents=True)
     if entries is None:
         return True

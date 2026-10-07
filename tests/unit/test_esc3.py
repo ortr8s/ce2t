@@ -200,6 +200,43 @@ def test_one_low_privileged_principal_must_be_able_to_enroll_in_both_templates()
     ) == []
 
 
+def test_broad_group_path_does_not_depend_on_the_scanning_account() -> None:
+    snapshot = _esc3_snapshot()
+    source, target = snapshot.certificate_templates
+    source = replace(
+        source,
+        security_descriptor=snapshot_factory(enrollment_sid="S-1-1-0")
+        .certificate_templates[0]
+        .security_descriptor,
+    )
+    target = replace(
+        target,
+        security_descriptor=snapshot_factory(enrollment_sid="S-1-5-11")
+        .certificate_templates[0]
+        .security_descriptor,
+    )
+    administrator = replace(snapshot.current_principal, privileged=True)
+    resolved_builtins = tuple(
+        Principal(
+            sid=sid,
+            name=name,
+            distinguished_name="",
+            principal_type=PrincipalType.BUILTIN,
+            token_sids=frozenset({sid}),
+            privileged=False,
+        )
+        for sid, name in (("S-1-1-0", "Everyone"), ("S-1-5-11", "Authenticated Users"))
+    )
+    snapshot = replace(
+        snapshot,
+        certificate_templates=(source, target),
+        current_principal=administrator,
+        principals=(administrator, *resolved_builtins),
+    )
+
+    assert len(ESC3Check().evaluate(snapshot)) == 1
+
+
 def test_environment_path_can_exist_when_current_actor_lacks_target_enrollment() -> None:
     snapshot = _esc3_snapshot()
     source, target = snapshot.certificate_templates
