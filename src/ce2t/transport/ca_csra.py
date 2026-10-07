@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-import logging
-import sys
 from contextlib import suppress
 from dataclasses import replace
 from typing import Any
@@ -14,9 +11,10 @@ from impacket.dcerpc.v5.ndr import NDRSTRUCT
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
 
-from ce2t.enumeration.ca_policy import parse_policy_acl, unpack_agent_rights
+from ce2t.codecs.ca_policy import parse_policy_acl, unpack_agent_rights
 from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
-from ce2t.transport.ca_policy import policy_to_dict
+from ce2t.models.constants import MICROSOFT_DEFAULT_POLICY_MODULE
+from ce2t.transport.rpc_worker import account, error_code, error_text, run_worker, split_secret
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
 ADMIN_CLASS = string_to_bin("d99e6e73-fc88-11d0-b498-00a0c90312f3")
@@ -61,36 +59,13 @@ def _blob(value: Any) -> bytes:
     return data
 
 
-def _error_code(exc: Exception) -> int | None:
-    # Impacket DCE/RPC uses error_code; SMB SessionError uses error/getErrorCode.
-    for attribute in ("error_code", "error"):
-        code = getattr(exc, attribute, None)
-        if isinstance(code, int):
-            return code & 0xFFFFFFFF
-    return None
-
-
-def _error(operation: str, exc: Exception) -> str:
-    # Never stringify protocol exceptions: they may carry authentication material.
-    code = _error_code(exc)
-    suffix = f", status 0x{code & 0xFFFFFFFF:08x}" if isinstance(code, int) else ""
-    return f"{operation} unavailable ({type(exc).__name__}{suffix})"
-
-
 def collect(payload: dict[str, str]) -> CAServicePolicy:
     policy = CAServicePolicy()
     errors: list[str] = []
     connection = None
-    password, lmhash, nthash = payload["secret"], "", ""
-    if payload["method"] == "ntlm_hash":
-        lmhash, separator, nthash = password.partition(":")
-        if not separator:
-            nthash, lmhash = lmhash, ""
-        password = ""
+    password, lmhash, nthash = split_secret(payload)
     try:
-        # A UPN local part need not equal sAMAccountName: preserve UPN for NTLM.
-        username = payload["username"].strip()
-        domain = "" if "@" in username else payload["domain"]
+        username, domain = account(payload)
         connection = DCOMConnection(
             payload["address"],
             username=username,
@@ -117,7 +92,7 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             parse_policy_acl(security)
             policy = replace(policy, security=security)
         except Exception as exc:
-            errors.append(_error("GetCASecurity", exc))
+            errors.append(error_text("GetCASecurity", exc))
         try:
             reply = request(GetOfficerRights())
             enabled, descriptor = unpack_agent_rights(
@@ -132,11 +107,11 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                 ),
             )
         except Exception as exc:
-            errors.append(_error("GetOfficerRights", exc))
+            errors.append(error_text("GetOfficerRights", exc))
             policy = replace(
                 policy, agent_restrictions_observation=AgentRestrictionObservation(
                     "MS-CSRA", "invalid" if isinstance(exc, ValueError) else "unreadable",
-                    _error_code(exc),
+                    error_code(exc),
                 ),
             )
 
@@ -152,16 +127,16 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                 raise ValueError("Unexpected policy module type")
             name = str(value["_varUnion"]["bstrVal"]["asData"]).rstrip("\0")
             policy = replace(policy, policy_module=name)
-            if name != "CertificateAuthority_MicrosoftDefault.Policy":
+            if name != MICROSOFT_DEFAULT_POLICY_MODULE:
                 raise ValueError("Custom CA policy module")
             value = config("PolicyModules\\" + name, "RequestDisposition")
             if int(value["vt"]) != 3:  # VT_I4
                 raise ValueError("Unexpected request disposition type")
             policy = replace(policy, request_disposition=int(value["_varUnion"]["lVal"]))
         except Exception as exc:
-            errors.append(_error("CA issuance policy", exc))
+            errors.append(error_text("CA issuance policy", exc))
     except Exception as exc:
-        errors.append(_error("CA policy connection", exc))
+        errors.append(error_text("CA policy connection", exc))
     finally:
         if connection is not None:
             with suppress(Exception):
@@ -170,8 +145,4 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
 
 
 if __name__ == "__main__":
-    logging.disable(logging.CRITICAL)
-    try:
-        print(json.dumps(policy_to_dict(collect(json.load(sys.stdin)))))
-    except Exception:
-        print(json.dumps(policy_to_dict(CAServicePolicy(errors=("CA policy worker failed",)))))
+    run_worker(collect, "CA policy worker failed")

@@ -3,11 +3,54 @@ from __future__ import annotations
 from dataclasses import replace
 
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
-from ce2t.analysis.checks.template_exposure import published_ca_ids
-from ce2t.enumeration.ca_policy import ca_enrollment_access
+from ce2t.analysis.ca_policy_access import ca_enrollment_access, combine_path_statuses
+from ce2t.analysis.checks.template_exposure import (
+    published_ca_ids,
+    published_ca_names,
+    template_by_dn,
+)
 from ce2t.models import CertificateTemplate, CollectionSnapshot, Evidence, Finding
 from ce2t.models.constants import WRITE_DACL
 from ce2t.models.finding import ExploitabilityStatus as Status
+
+
+def assess_esc4(finding: Finding, snapshot: CollectionSnapshot) -> Finding:
+    if not snapshot.complete:
+        return replace(
+            finding,
+            exploitability=Status.UNKNOWN,
+            exploitability_reason="ESC4 assessment has incomplete directory/token evidence",
+        )
+    template = template_by_dn(snapshot, finding.affected_reference)
+    if (
+        template is None
+        or template.security_descriptor is None
+        or not template.security_descriptor.access_evidence_complete
+    ):
+        return replace(
+            finding,
+            exploitability=Status.UNKNOWN,
+            exploitability_reason="Complete template ACL evidence is unavailable; recollect",
+        )
+    rights = ACLAnalyzer.template_control_rights(template, snapshot.current_principal)
+    if not rights:
+        return replace(
+            finding,
+            exploitability=Status.NOT_EXPLOITABLE,
+            exploitability_reason=(
+                f"{snapshot.current_principal.name} has no confirmed template-control path"
+            ),
+        )
+    reason = (
+        f"{snapshot.current_principal.name} can control the template via {', '.join(rights)}"
+    )
+    if not published_ca_names(snapshot, template.stable_id):
+        return replace(
+            finding,
+            exploitability=Status.NOT_EXPLOITABLE,
+            exploitability_reason=reason + "; unpublished, so certificate issuance is unavailable",
+        )
+    return evaluate_esc4_path(finding, snapshot, template, rights)
 
 
 def evaluate_esc4_path(
@@ -84,15 +127,15 @@ def evaluate_esc4_path(
                 )
                 if permitted is False:
                     status, reason = Status.NOT_EXPLOITABLE, "CA service ACL denies enrollment"
-                elif policy.policy_module != "CertificateAuthority_MicrosoftDefault.Policy":
+                elif not policy.uses_default_policy_module():
                     reason = "CA issuance policy is unavailable or custom"
-                elif policy.request_disposition is not None and policy.request_disposition & 0x100:
+                elif policy.requires_pending_approval():
                     status, reason = Status.NOT_EXPLOITABLE, "CA requires pending/manual approval"
                 elif permitted is None:
                     reason = "CA service enrollment rights could not be established"
                 elif policy.request_disposition is None:
                     reason = "CA request disposition is unavailable"
-                elif policy.request_disposition & 0xFF != 1:
+                elif not policy.issues_automatically():
                     reason = "CA request disposition is not confirmed automatic issuance"
                 else:
                     status, reason = (
@@ -115,14 +158,7 @@ def evaluate_esc4_path(
                 explanation=reason,
             )
         )
-    statuses = {status for status, _ in decisions}
-    status = (
-        Status.EXPLOITABLE
-        if Status.EXPLOITABLE in statuses
-        else Status.UNKNOWN
-        if not statuses or Status.UNKNOWN in statuses
-        else Status.NOT_EXPLOITABLE
-    )
+    status = combine_path_statuses(status for status, _ in decisions)
     return replace(
         finding,
         exploitability=status,

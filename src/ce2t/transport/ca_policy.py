@@ -4,53 +4,15 @@ import json
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import asdict, replace
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from impacket import nt_errors
-
 from ce2t.models.ca import CertificateAuthority
-from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
+from ce2t.models.ca_policy import CAServicePolicy, policy_from_dict
 from ce2t.transport.auth import CredentialMaterial
-
-REGISTRY_PIPE_UNAVAILABLE = frozenset({
-    nt_errors.STATUS_OBJECT_NAME_NOT_FOUND,
-    nt_errors.STATUS_OBJECT_PATH_NOT_FOUND,
-    nt_errors.STATUS_PIPE_NOT_AVAILABLE,
-})
-
-
-def policy_to_dict(policy: CAServicePolicy) -> dict[str, Any]:
-    result = asdict(policy)
-    for field in ("security", "agent_restrictions"):
-        value = getattr(policy, field)
-        result[field] = value.hex() if value is not None else None
-    return result
-
-
-def policy_from_dict(value: dict[str, Any]) -> CAServicePolicy:
-    return CAServicePolicy(
-        security=bytes.fromhex(value["security"]) if value.get("security") is not None else None,
-        agent_restrictions=(
-            bytes.fromhex(value["agent_restrictions"])
-            if value.get("agent_restrictions") is not None
-            else None
-        ),
-        restrictions_enabled=value.get("restrictions_enabled"),
-        policy_module=value.get("policy_module", ""),
-        request_disposition=value.get("request_disposition"),
-        errors=tuple(value.get("errors", ())),
-        reader_identity=value.get("reader_identity", ""),
-        field_sources=tuple(tuple(item) for item in value.get("field_sources", ())),
-        rrp_connection_status=value.get("rrp_connection_status"),
-        service_actions=tuple(value.get("service_actions", ())),
-        agent_restrictions_observation=(
-            AgentRestrictionObservation(**value["agent_restrictions_observation"])
-            if value.get("agent_restrictions_observation") is not None else None
-        ),
-    )
+from ce2t.transport.rpc_worker import REGISTRY_PIPE_UNAVAILABLE
 
 
 class CAPolicyReader:

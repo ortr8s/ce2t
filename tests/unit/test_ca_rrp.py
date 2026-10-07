@@ -9,10 +9,10 @@ from impacket.smbconnection import SessionError
 from test_ca_policy import ace, descriptor
 
 from ce2t.models.ca import CertificateAuthority
-from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
-from ce2t.transport import ca_rrp, ca_rrp_recovery
+from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy, policy_to_dict
+from ce2t.transport import ca_rrp, ca_rrp_recovery, rpc_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader, policy_to_dict
+from ce2t.transport.ca_policy import CAPolicyReader
 
 PAYLOAD = {
     "address": "192.0.2.20",
@@ -173,7 +173,7 @@ def fake_registry(monkeypatch, overrides=None):
             raise value
         return value
 
-    monkeypatch.setattr(ca_rrp.transport, "SMBTransport", smb)
+    monkeypatch.setattr(rpc_worker.transport, "SMBTransport", smb)
     monkeypatch.setattr(ca_rrp.rrp, "hOpenLocalMachine", root)
     monkeypatch.setattr(ca_rrp.rrp, "hBaseRegOpenKey", key)
     monkeypatch.setattr(ca_rrp.rrp, "hBaseRegQueryValue", query)
@@ -204,7 +204,7 @@ def test_rrp_reads_only_ca_values_with_session_identity_and_closes_handles(
     if method == "ntlm_hash":
         assert auth["lmhash"] == "a" * 32
         assert auth["nthash"] == "b" * 32
-    assert ("privacy", ca_rrp.RPC_C_AUTHN_LEVEL_PKT_PRIVACY) in calls
+    assert ("privacy", rpc_worker.RPC_C_AUTHN_LEVEL_PKT_PRIVACY) in calls
     opened = [item[1] for item in calls if item[0] == "open"]
     closed = [item[1] for item in calls if item[0] == "close"]
     assert closed == opened[::-1]
@@ -306,7 +306,7 @@ def test_registry_connection_failure_is_redacted_and_stops_cleanly(monkeypatch):
     def fail(**kwargs):
         raise RuntimeError(PAYLOAD["secret"])
 
-    monkeypatch.setattr(ca_rrp.transport, "SMBTransport", fail)
+    monkeypatch.setattr(rpc_worker.transport, "SMBTransport", fail)
     policy = ca_rrp.collect(PAYLOAD)
     assert policy.security is None
     assert policy.restrictions_enabled is None
@@ -316,7 +316,7 @@ def test_registry_connection_failure_is_redacted_and_stops_cleanly(monkeypatch):
 
 def fake_pipe_start(monkeypatch, *, initial_status, trigger_status=None, retry_status=None):
     calls, _ = fake_registry(monkeypatch)
-    factory = ca_rrp.transport.SMBTransport
+    factory = rpc_worker.transport.SMBTransport
     outcomes = iter([initial_status, retry_status])
 
     def connect():
@@ -354,7 +354,7 @@ def fake_pipe_start(monkeypatch, *, initial_status, trigger_status=None, retry_s
         result.get_smb_connection = lambda: smb
         return result
 
-    monkeypatch.setattr(ca_rrp.transport, "SMBTransport", transport)
+    monkeypatch.setattr(rpc_worker.transport, "SMBTransport", transport)
     monkeypatch.setattr(
         ca_rrp_recovery.time, "sleep", lambda seconds: calls.append(("sleep", seconds))
     )

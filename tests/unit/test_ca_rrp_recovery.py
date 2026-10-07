@@ -10,12 +10,12 @@ from impacket.smbconnection import SessionError
 from test_ca_rrp import PAYLOAD, complete_policy
 
 from ce2t.models.ca import CertificateAuthority
-from ce2t.models.ca_policy import CAServicePolicy
-from ce2t.transport import ca_rrp, ca_rrp_recovery
+from ce2t.models.ca_policy import CAServicePolicy, policy_to_dict
+from ce2t.transport import ca_rrp, ca_rrp_recovery, rpc_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_csra import _error
-from ce2t.transport.ca_policy import CAPolicyReader, policy_to_dict
+from ce2t.transport.ca_policy import CAPolicyReader
 from ce2t.transport.ca_rrp_recovery import ServiceRestoreState
+from ce2t.transport.rpc_worker import error_text
 
 scmr = ca_rrp_recovery.scmr
 
@@ -76,7 +76,7 @@ def fake_service(monkeypatch, tmp_path, *, running=False, startup=4, fail=None):
             raise DCERPCException(error_code=5)
         state["status"] = scmr.SERVICE_STOPPED
 
-    monkeypatch.setattr(ca_rrp_recovery.transport, "SMBTransport", smb)
+    monkeypatch.setattr(rpc_worker.transport, "SMBTransport", smb)
     monkeypatch.setattr(scmr, "hROpenSCManagerW", open_manager)
     monkeypatch.setattr(scmr, "hROpenServiceW", open_service)
     monkeypatch.setattr(
@@ -243,11 +243,11 @@ def test_smb_error_status_is_reported_and_captured_without_exception_text(monkey
     def fail(**kwargs):
         raise SessionError(nt_errors.STATUS_OBJECT_NAME_NOT_FOUND)
 
-    monkeypatch.setattr(ca_rrp.transport, "SMBTransport", fail)
+    monkeypatch.setattr(rpc_worker.transport, "SMBTransport", fail)
     policy = ca_rrp.collect(PAYLOAD)
     assert policy.rrp_connection_status == nt_errors.STATUS_OBJECT_NAME_NOT_FOUND
     assert "0xc0000034" in policy.errors[0]
-    assert "0xc0000022" in _error("SMB", SessionError(nt_errors.STATUS_ACCESS_DENIED))
+    assert "0xc0000022" in error_text("SMB", SessionError(nt_errors.STATUS_ACCESS_DENIED))
 
 
 def test_parent_cleans_up_on_operator_interrupt(monkeypatch):

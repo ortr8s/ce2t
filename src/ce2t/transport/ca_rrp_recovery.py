@@ -1,21 +1,23 @@
 from __future__ import annotations
 
 import json
-import logging
-import sys
 import time
 from contextlib import suppress
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from impacket.dcerpc.v5 import scmr, transport
-from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY
+from impacket.dcerpc.v5 import scmr
 from impacket.smbconnection import SessionError
 
 from ce2t.models.ca_policy import CAServicePolicy
-from ce2t.transport.ca_csra import _error, _error_code
-from ce2t.transport.ca_policy import REGISTRY_PIPE_UNAVAILABLE, policy_to_dict
+from ce2t.transport.rpc_worker import (
+    REGISTRY_PIPE_UNAVAILABLE,
+    error_code,
+    error_text,
+    run_worker,
+    smb_rpc,
+)
 
 
 def trigger_winreg(smb: Any, actions: list[str]) -> None:
@@ -28,7 +30,7 @@ def trigger_winreg(smb: Any, actions: list[str]) -> None:
                 creationOption=0x40, fileAttributes=0x80,
             )
         except SessionError as exc:
-            if _error_code(exc) not in REGISTRY_PIPE_UNAVAILABLE:
+            if error_code(exc) not in REGISTRY_PIPE_UNAVAILABLE:
                 raise
         else:
             smb.closeFile(tree, handle)
@@ -85,27 +87,7 @@ def operate(payload: dict[str, str]) -> CAServicePolicy:
                 raise ValueError("Invalid original RemoteRegistry startup type")
             if not state.stop_after and not state.restore_start_type:
                 return CAServicePolicy(service_actions=("RemoteRegistry: no changes to restore",))
-        username = payload["username"].strip()
-        password, lmhash, nthash = payload["secret"], "", ""
-        if payload["method"] == "ntlm_hash":
-            lmhash, separator, nthash = password.partition(":")
-            if not separator:
-                nthash, lmhash = lmhash, ""
-            password = ""
-        rpc_transport = transport.SMBTransport(
-            remoteName=payload.get("remote_name") or payload["address"],
-            remote_host=payload["address"],
-            dstport=445,
-            filename=r"\svcctl",
-            username=username,
-            password=password,
-            domain="" if "@" in username else payload["domain"],
-            lmhash=lmhash,
-            nthash=nthash,
-        )
-        rpc_transport.set_connect_timeout(10)
-        dce = rpc_transport.get_dce_rpc()
-        dce.set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
+        _, dce = smb_rpc(payload, r"\svcctl")
         dce.connect()
         dce.bind(scmr.MSRPC_UUID_SCMR)
         manager = scmr.hROpenSCManagerW(dce, dwDesiredAccess=scmr.SC_MANAGER_CONNECT)["lpScHandle"]
@@ -182,7 +164,7 @@ def operate(payload: dict[str, str]) -> CAServicePolicy:
                     _wait(dce, handle, scmr.SERVICE_STOPPED)
                     actions.append("RemoteRegistry restored to stopped")
                 except Exception as exc:
-                    errors.append(_error("RemoteRegistry stop/restore", exc))
+                    errors.append(error_text("RemoteRegistry stop/restore", exc))
             # Restore startup configuration even if stopping the service failed.
             if state.restore_start_type:
                 try:
@@ -194,10 +176,10 @@ def operate(payload: dict[str, str]) -> CAServicePolicy:
                         raise ValueError("RemoteRegistry startup restoration not confirmed")
                     actions.append("RemoteRegistry startup type restored to disabled")
                 except Exception as exc:
-                    errors.append(_error("RemoteRegistry startup-type restore", exc))
+                    errors.append(error_text("RemoteRegistry startup-type restore", exc))
     except Exception as exc:
         errors.append(
-            _error(f"RemoteRegistry {action} via SCM (service-control rights required)", exc)
+            error_text(f"RemoteRegistry {action} via SCM (service-control rights required)", exc)
         )
     finally:
         if dce is not None:
@@ -210,10 +192,4 @@ def operate(payload: dict[str, str]) -> CAServicePolicy:
 
 
 if __name__ == "__main__":
-    logging.disable(logging.CRITICAL)
-    try:
-        print(json.dumps(policy_to_dict(operate(json.load(sys.stdin)))))
-    except Exception:
-        print(
-            json.dumps(policy_to_dict(CAServicePolicy(errors=("Registry service worker failed",))))
-        )
+    run_worker(operate, "Registry service worker failed")

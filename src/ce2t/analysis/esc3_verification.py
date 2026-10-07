@@ -2,10 +2,75 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ce2t.analysis.checks.template_exposure import published_ca_ids
-from ce2t.enumeration.ca_policy import agent_access, agent_template_access, ca_enrollment_access
+from ce2t.analysis.ca_policy_access import (
+    agent_access,
+    agent_template_access,
+    ca_enrollment_access,
+    combine_path_statuses,
+)
+from ce2t.analysis.checks.esc3 import ESC3_TARGET_ATTRIBUTE
+from ce2t.analysis.checks.template_exposure import published_ca_ids, template_by_dn
 from ce2t.models import CertificateTemplate, CollectionSnapshot, Evidence, Finding
+from ce2t.models.constants import (
+    CT_FLAG_SUBJECT_ALT_REQUIRE_DNS,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_DOMAIN_DNS,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_EMAIL,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_UPN,
+    CT_FLAG_SUBJECT_REQUIRE_COMMON_NAME,
+    CT_FLAG_SUBJECT_REQUIRE_DNS_AS_CN,
+    CT_FLAG_SUBJECT_REQUIRE_EMAIL,
+)
 from ce2t.models.finding import ExploitabilityStatus as Status
+
+
+def assess_esc3(finding: Finding, snapshot: CollectionSnapshot) -> Finding:
+    source = template_by_dn(snapshot, finding.affected_reference)
+    target_reference = next(
+        (
+            evidence.source_dn
+            for evidence in finding.evidence
+            if evidence.attribute_name == ESC3_TARGET_ATTRIBUTE
+        ),
+        "",
+    )
+    target = template_by_dn(snapshot, target_reference)
+    if (
+        source is None
+        or target is None
+        or source.security_descriptor is None
+        or target.security_descriptor is None
+        or not source.security_descriptor.access_evidence_complete
+        or not target.security_descriptor.access_evidence_complete
+    ):
+        return replace(
+            finding,
+            exploitability=Status.UNKNOWN,
+            exploitability_reason="Source or target enrollment ACL evidence is unavailable",
+        )
+    if not snapshot.complete or snapshot.esc3_verification_errors:
+        return replace(
+            finding,
+            exploitability=Status.UNKNOWN,
+            exploitability_reason=(
+                "Incomplete directory/token evidence; recollect before verification"
+            ),
+        )
+    missing_paths = tuple(
+        template.display_name
+        for template in (source, target)
+        if template.security_descriptor is None
+        or not template.security_descriptor.can_enroll(snapshot.current_principal.token_sids)
+    )
+    if missing_paths:
+        return replace(
+            finding,
+            exploitability=Status.NOT_EXPLOITABLE,
+            exploitability_reason=(
+                f"{snapshot.current_principal.name} cannot enroll in: "
+                f"{', '.join(missing_paths)}"
+            ),
+        )
+    return verify_ca_paths(finding, snapshot, source, target)
 
 
 def verify_ca_paths(
@@ -82,11 +147,7 @@ def verify_ca_paths(
                 allowed, reason = False, "CA service ACL denies enrollment to the current actor"
             elif restrictions is False:
                 allowed, reason = False, "CA enrollment-agent restrictions block this target path"
-            elif (
-                policy is not None
-                and policy.request_disposition is not None
-                and (policy.request_disposition & 0x100)
-            ):
+            elif policy is not None and policy.requires_pending_approval():
                 allowed, reason = False, "CA policy requires pending/manual approval"
             elif enrollment is None or restrictions is None:
                 reason = (
@@ -99,11 +160,11 @@ def verify_ca_paths(
                     reason += "; subject-specific or unresolved enrollment-agent restrictions"
             elif (
                 policy is None
-                or policy.request_disposition is None
-                or (policy.policy_module != "CertificateAuthority_MicrosoftDefault.Policy")
+                or policy.issues_automatically() is None
+                or not policy.uses_default_policy_module()
             ):
                 reason = "CA issuance policy is unavailable or custom"
-            elif policy.request_disposition & 0xFF != 1:
+            elif not policy.issues_automatically():
                 reason = "CA request disposition is not confirmed automatic issuance"
             elif target.authorized_signatures_required > 1:
                 reason = (
@@ -181,14 +242,7 @@ def verify_ca_paths(
                 explanation=reason,
             )
         )
-    statuses = {status for status, _ in decisions}
-    status = (
-        Status.EXPLOITABLE
-        if Status.EXPLOITABLE in statuses
-        else Status.UNKNOWN
-        if not statuses or Status.UNKNOWN in statuses
-        else Status.NOT_EXPLOITABLE
-    )
+    status = combine_path_statuses(status for status, _ in decisions)
     return replace(
         finding,
         exploitability=status,
@@ -219,12 +273,16 @@ def verify_ca_paths(
 def _missing_subject_attributes(
     template: CertificateTemplate, attributes: dict[str, str]
 ) -> list[str]:
-    # MS-CRTD msPKI-Certificate-Name-Flag: directory-derived subject/SAN values.
     requirements = (
-        (0x04000000 | 0x20000000, "mail"),
-        (0x08000000 | 0x10000000 | 0x00400000, "dNSHostName"),
-        (0x02000000, "userPrincipalName"),
-        (0x40000000, "cn"),
+        (CT_FLAG_SUBJECT_ALT_REQUIRE_EMAIL | CT_FLAG_SUBJECT_REQUIRE_EMAIL, "mail"),
+        (
+            CT_FLAG_SUBJECT_ALT_REQUIRE_DNS
+            | CT_FLAG_SUBJECT_REQUIRE_DNS_AS_CN
+            | CT_FLAG_SUBJECT_ALT_REQUIRE_DOMAIN_DNS,
+            "dNSHostName",
+        ),
+        (CT_FLAG_SUBJECT_ALT_REQUIRE_UPN, "userPrincipalName"),
+        (CT_FLAG_SUBJECT_REQUIRE_COMMON_NAME, "cn"),
     )
     return [
         name

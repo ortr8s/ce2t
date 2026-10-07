@@ -5,17 +5,17 @@ import pytest
 from conftest import DOMAIN_USERS_SID, USER_SID
 from impacket.ldap.ldaptypes import LDAP_SID
 
-from ce2t.enumeration.ca_policy import (
-    agent_access,
-    agent_template_access,
-    ca_enrollment_access,
-    parse_policy_acl,
-    unpack_agent_rights,
-)
+from ce2t.analysis.ca_policy_access import agent_access, agent_template_access, ca_enrollment_access
+from ce2t.codecs.ca_policy import parse_policy_acl, unpack_agent_rights
 from ce2t.models.ca import CertificateAuthority
-from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
+from ce2t.models.ca_policy import (
+    AgentRestrictionObservation,
+    CAServicePolicy,
+    policy_from_dict,
+    policy_to_dict,
+)
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader, policy_from_dict, policy_to_dict
+from ce2t.transport.ca_policy import CAPolicyReader
 
 
 def sid_bytes(sid):
@@ -231,3 +231,22 @@ def test_rpc_auth_preserves_sam_and_full_upn(monkeypatch, username, method):
         assert captured["nthash"] == "b" * 32
     assert secret not in str(policy)
     assert "secret-bearing" not in str(policy)
+
+
+@pytest.mark.parametrize(
+    ("module", "disposition", "default_module", "pending", "automatic"),
+    [
+        ("CertificateAuthority_MicrosoftDefault.Policy", 0x1, True, False, True),
+        ("CertificateAuthority_MicrosoftDefault.Policy", 0x101, True, True, True),
+        ("CertificateAuthority_MicrosoftDefault.Policy", 0x0, True, False, False),
+        ("Custom.Policy", None, False, False, None),
+    ],
+)
+def test_issuance_predicates_decode_request_disposition(
+    module, disposition, default_module, pending, automatic
+):
+    policy = CAServicePolicy(policy_module=module, request_disposition=disposition)
+
+    assert policy.uses_default_policy_module() is default_module
+    assert policy.requires_pending_approval() is pending
+    assert policy.issues_automatically() is automatic

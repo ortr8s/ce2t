@@ -57,6 +57,19 @@ def low_privileged_principals(snapshot: CollectionSnapshot) -> tuple[Principal, 
     return tuple(principals[sid] for sid in sorted(principals) if principals[sid].low_privileged)
 
 
+def template_by_dn(
+    snapshot: CollectionSnapshot, distinguished_name: str
+) -> CertificateTemplate | None:
+    return next(
+        (
+            template
+            for template in snapshot.certificate_templates
+            if template.distinguished_name.casefold() == distinguished_name.casefold()
+        ),
+        None,
+    )
+
+
 def published_ca_names(snapshot: CollectionSnapshot, template_id: str) -> tuple[str, ...]:
     authority_names = {
         authority.stable_id: authority.name for authority in snapshot.certificate_authorities

@@ -27,7 +27,7 @@ from ce2t.models import (
     SecurityDescriptor,
     TemplatePublication,
 )
-from ce2t.transport.ca_policy import policy_from_dict, policy_to_dict
+from ce2t.models.ca_policy import policy_from_dict, policy_to_dict
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 

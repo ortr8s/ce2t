@@ -1,0 +1,93 @@
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from ce2t.codecs.ca_policy import parse_policy_acl
+from ce2t.models.finding import ExploitabilityStatus as Status
+
+
+def ca_enrollment_access(data: bytes, token: frozenset[str]) -> bool | None:
+    entries = parse_policy_acl(data)
+    if entries is None:
+        return True
+    uncertain = False
+    for ace in entries:
+        if ace.flags & 8:
+            continue
+        # Generic mappings and host-local group memberships are not guessed.
+        if ace.mask & 0xF0000000:
+            uncertain = True
+        if not ace.mask & 0x200:
+            continue
+        if ace.sid in token:
+            return None if uncertain else ace.allow
+        if _unresolved_membership(ace.sid, token):
+            uncertain = True
+    return None if uncertain else False
+
+
+def agent_access(
+    data: bytes,
+    agent_token: frozenset[str],
+    subject_token: frozenset[str],
+    template: str,
+) -> bool | None:
+    entries = parse_policy_acl(data, agents=True)
+    if entries is None:
+        return True
+    uncertain = False
+    for ace in entries:
+        if ace.flags & 8:
+            continue
+        if ace.template and ace.template.casefold() != template.casefold():
+            continue
+        if not ace.subjects:  # Do not invent semantics for an undocumented empty SID array.
+            uncertain = True
+            continue
+        if ace.sid in agent_token and set(ace.subjects) & subject_token:
+            return None if uncertain else ace.allow
+        if _unresolved_membership(ace.sid, agent_token) or any(
+            _unresolved_membership(sid, subject_token) for sid in ace.subjects
+        ):
+            uncertain = True
+    return None if uncertain else False
+
+
+def agent_template_access(
+    data: bytes, agent_token: frozenset[str], template: str
+) -> bool | None:
+    entries = parse_policy_acl(data, agents=True)
+    if entries is None:
+        return True
+    for ace in entries:
+        if ace.flags & 8 or (ace.template and ace.template.casefold() != template.casefold()):
+            continue
+        if ace.sid not in agent_token:
+            if _unresolved_membership(ace.sid, agent_token):
+                return None
+            continue
+        if set(ace.subjects) & {"S-1-1-0", "S-1-5-11"}:
+            return ace.allow
+        # Empty/subject-specific scopes cannot establish universal permission
+        # or a universal block without resolving represented users.
+        return None
+    return False
+
+
+def _unresolved_membership(sid: str, token: frozenset[str]) -> bool:
+    if sid in token:
+        return False
+    domains = {item.rsplit("-", 1)[0] for item in token if item.startswith("S-1-5-21-")}
+    # tokenGroups cannot prove non-membership of CA machine-local groups,
+    # foreign-domain groups, or logon-type SIDs absent from LDAP token data.
+    return not sid.startswith("S-1-5-21-") or sid.rsplit("-", 1)[0] not in domains
+
+
+def combine_path_statuses(statuses: Iterable[Status]) -> Status:
+    """One permitting path suffices; a blocked path does not hide an unknown one."""
+    found = set(statuses)
+    if Status.EXPLOITABLE in found:
+        return Status.EXPLOITABLE
+    if not found or Status.UNKNOWN in found:
+        return Status.UNKNOWN
+    return Status.NOT_EXPLOITABLE
