@@ -3,10 +3,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ce2t.codecs.ca_policy import parse_policy_acl
+from ce2t.models.constants import CA_ACCESS_ENROLL
 from ce2t.models.finding import ExploitabilityStatus as Status
 
 
 def ca_enrollment_access(data: bytes, token: frozenset[str]) -> bool | None:
+    return ca_service_access(data, token, CA_ACCESS_ENROLL)
+
+
+def ca_service_access(data: bytes, token: frozenset[str], right: int) -> bool | None:
     entries = parse_policy_acl(data)
     if entries is None:
         return True
@@ -17,7 +22,7 @@ def ca_enrollment_access(data: bytes, token: frozenset[str]) -> bool | None:
         # Generic mappings and host-local group memberships are not guessed.
         if ace.mask & 0xF0000000:
             uncertain = True
-        if not ace.mask & 0x200:
+        if not ace.mask & right:
             continue
         if ace.sid in token:
             return None if uncertain else ace.allow

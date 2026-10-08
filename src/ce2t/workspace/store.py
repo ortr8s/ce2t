@@ -22,6 +22,7 @@ from ce2t.models import (
     Evidence,
     ExploitabilityStatus,
     Finding,
+    PKIObject,
     Principal,
     PrincipalType,
     SecurityDescriptor,
@@ -30,6 +31,18 @@ from ce2t.models import (
 from ce2t.models.ca_policy import policy_from_dict, policy_to_dict
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+SCHEMA_V4 = """
+CREATE TABLE IF NOT EXISTS pki_objects (
+    scan_id TEXT NOT NULL REFERENCES scan_runs(id) ON DELETE CASCADE,
+    stable_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    distinguished_name TEXT NOT NULL,
+    object_class TEXT NOT NULL,
+    security_descriptor_json TEXT,
+    PRIMARY KEY (scan_id, stable_id)
+);
+"""
 
 SCHEMA_V3 = """
 CREATE TABLE IF NOT EXISTS ca_service_policies (
@@ -259,6 +272,10 @@ class WorkspaceDatabase:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (3)"
                 )
+                self._connection.executescript(SCHEMA_V4)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (4)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -283,6 +300,7 @@ class WorkspaceDatabase:
                 self._insert_publications(snapshot)
                 self._insert_endpoints(snapshot)
                 self._insert_verification(snapshot)
+                self._insert_pki_objects(snapshot)
                 for finding in findings:
                     self._connection.execute(
                         """
@@ -450,6 +468,25 @@ class WorkspaceDatabase:
                 json.dumps(snapshot.esc3_verification_errors),
             ),
         )
+
+    def _insert_pki_objects(self, snapshot: CollectionSnapshot) -> None:
+        for item in snapshot.pki_objects:
+            self._connection.execute(
+                """
+                INSERT INTO pki_objects(
+                    scan_id, stable_id, name, distinguished_name, object_class,
+                    security_descriptor_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    snapshot.scan_id,
+                    item.stable_id,
+                    item.name,
+                    item.distinguished_name,
+                    item.object_class,
+                    _descriptor_json(item.security_descriptor),
+                ),
+            )
 
     def _insert_templates(self, snapshot: CollectionSnapshot) -> None:
         for template in snapshot.certificate_templates:
@@ -653,6 +690,7 @@ class WorkspaceDatabase:
             )
         )
         endpoints = self._load_endpoints(scan_id)
+        pki_objects = self._load_pki_objects(scan_id)
         verification = self._connection.execute(
             "SELECT target_json, attributes_json, errors_json FROM esc3_verification "
             "WHERE scan_id = ?",
@@ -672,6 +710,7 @@ class WorkspaceDatabase:
         errors = list(json.loads(scan[6]))
         descriptors = [item.security_descriptor for item in authorities]
         descriptors.extend(item.security_descriptor for item in templates)
+        descriptors.extend(item.security_descriptor for item in pki_objects)
         if any(sd is not None and not sd.access_evidence_complete for sd in descriptors):
             errors.append("Legacy ACL evidence lacks inheritance metadata; recollect the snapshot")
         return CollectionSnapshot(
@@ -689,6 +728,7 @@ class WorkspaceDatabase:
             esc3_target=target,
             esc3_target_attributes=attributes,
             esc3_verification_errors=verification_errors,
+            pki_objects=pki_objects,
         )
 
     def _load_domain(self, scan: tuple[Any, ...]) -> DomainInfo:
@@ -814,6 +854,26 @@ class WorkspaceDatabase:
                 ra_application_policy_oids=tuple(json.loads(row[14])),
                 issuance_policy_oids=tuple(json.loads(row[15])),
                 superseded_template_names=tuple(json.loads(row[16])),
+            )
+            for row in rows
+        )
+
+    def _load_pki_objects(self, scan_id: str) -> tuple[PKIObject, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT stable_id, name, distinguished_name, object_class, security_descriptor_json
+            FROM pki_objects
+            WHERE scan_id = ? ORDER BY lower(distinguished_name), stable_id
+            """,
+            (scan_id,),
+        ).fetchall()
+        return tuple(
+            PKIObject(
+                stable_id=row[0],
+                name=row[1],
+                distinguished_name=row[2],
+                object_class=row[3],
+                security_descriptor=_descriptor_from_json(row[4]),
             )
             for row in rows
         )

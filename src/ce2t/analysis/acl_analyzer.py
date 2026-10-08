@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from ce2t.models import AccessControlEntry, CertificateTemplate, Principal, SecurityDescriptor
 from ce2t.models.constants import (
+    ADS_RIGHT_DS_CREATE_CHILD,
     ADS_RIGHT_DS_WRITE_PROP,
     GENERIC_ALL,
     GENERIC_WRITE,
@@ -59,11 +60,40 @@ class ACLAnalyzer:
         )
 
     @classmethod
-    def template_control_rights(
-        cls, template: CertificateTemplate, principal: Principal
+    def has_confirmed_property_write(
+        cls, descriptor: SecurityDescriptor, principal: Principal, attribute_guid: str
+    ) -> bool:
+        """WriteProperty on one attribute, confirmed only when no unmatched scoped deny applies.
+
+        Without directory schema property-set expansion, a deny scoped to another GUID might
+        be a property set containing this attribute, so such a deny prevents confirmation.
+        """
+        token = {sid.upper() for sid in principal.token_sids}
+        return cls.has_write_property(descriptor, principal, attribute_guid) and not any(
+            not ace.allow
+            and not ace.inherit_only
+            and ace.principal_sid.upper() in token
+            and ace.access_mask & (ADS_RIGHT_DS_WRITE_PROP | GENERIC_WRITE | GENERIC_ALL)
+            and ace.object_type is not None
+            and ace.object_type.casefold() != attribute_guid
+            for ace in descriptor.dacl
+        )
+
+    @staticmethod
+    def has_create_child(descriptor: SecurityDescriptor, principal: Principal) -> bool:
+        """Unrestricted CreateChild; class-scoped grants are not expanded."""
+        return descriptor.has_access(principal.token_sids, ADS_RIGHT_DS_CREATE_CHILD)
+
+    @classmethod
+    def object_control_rights(
+        cls,
+        descriptor: SecurityDescriptor,
+        principal: Principal,
+        *,
+        include_create_child: bool = False,
     ) -> tuple[str, ...]:
-        descriptor = template.security_descriptor
-        if descriptor is None or not descriptor.access_evidence_complete:
+        """Effective rights that let the principal take control of a directory object."""
+        if not descriptor.access_evidence_complete:
             return ()
         if cls.has_generic_all(descriptor, principal):
             return ("GenericAll",)
@@ -81,24 +111,33 @@ class ACLAnalyzer:
             rights.append("GenericWrite")
         elif cls.has_write_property(descriptor, principal):
             rights.append("WriteProperty (all properties)")
-        elif (
+        if include_create_child and cls.has_create_child(descriptor, principal):
+            rights.append("CreateChild (all child classes)")
+        return tuple(rights)
+
+    @classmethod
+    def template_control_rights(
+        cls, template: CertificateTemplate, principal: Principal
+    ) -> tuple[str, ...]:
+        descriptor = template.security_descriptor
+        if descriptor is None:
+            return ()
+        rights = cls.object_control_rights(descriptor, principal)
+        if not descriptor.access_evidence_complete or not {
+            "GenericAll",
+            "GenericWrite",
+            "WriteProperty (all properties)",
+        }.isdisjoint(rights):
+            return rights
+        if (
             not template.enrollee_supplies_subject()
             and template.client_authentication_enabled()
             and not template.requires_manager_approval()
             and not template.requires_authorized_signatures()
             and descriptor.can_enroll(principal.token_sids)
-            and cls.has_write_property(descriptor, principal, PKI_CERTIFICATE_NAME_FLAG_GUID)
-            # Without directory schema property-set expansion, an unmatched scoped
-            # deny might cover this attribute. Do not confirm this narrow path.
-            and not any(
-                not ace.allow
-                and not ace.inherit_only
-                and ace.principal_sid.upper() in {sid.upper() for sid in principal.token_sids}
-                and ace.access_mask & (ADS_RIGHT_DS_WRITE_PROP | GENERIC_WRITE | GENERIC_ALL)
-                and ace.object_type is not None
-                and ace.object_type.casefold() != PKI_CERTIFICATE_NAME_FLAG_GUID
-                for ace in descriptor.dacl
+            and cls.has_confirmed_property_write(
+                descriptor, principal, PKI_CERTIFICATE_NAME_FLAG_GUID
             )
         ):
-            rights.append("WriteProperty (msPKI-Certificate-Name-Flag -> ESC1)")
-        return tuple(rights)
+            return rights + ("WriteProperty (msPKI-Certificate-Name-Flag -> ESC1)",)
+        return rights

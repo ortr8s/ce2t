@@ -5,7 +5,12 @@ import pytest
 from conftest import DOMAIN_USERS_SID, USER_SID
 from impacket.ldap.ldaptypes import LDAP_SID
 
-from ce2t.analysis.ca_policy_access import agent_access, agent_template_access, ca_enrollment_access
+from ce2t.analysis.ca_policy_access import (
+    agent_access,
+    agent_template_access,
+    ca_enrollment_access,
+    ca_service_access,
+)
 from ce2t.codecs.ca_policy import parse_policy_acl, unpack_agent_rights
 from ce2t.models.ca import CertificateAuthority
 from ce2t.models.ca_policy import (
@@ -250,3 +255,14 @@ def test_issuance_predicates_decode_request_disposition(
     assert policy.uses_default_policy_module() is default_module
     assert policy.requires_pending_approval() is pending
     assert policy.issues_automatically() is automatic
+
+
+def test_manage_ca_uses_the_same_ca_acl_rules_as_enrollment():
+    from ce2t.models.constants import CA_ACCESS_ADMIN
+
+    assert ca_service_access(descriptor(ace(mask=0x1)), TOKEN, CA_ACCESS_ADMIN) is True
+    assert ca_service_access(descriptor(ace()), TOKEN, CA_ACCESS_ADMIN) is False
+    denied = descriptor(ace(allow=False, mask=0x1), ace(mask=0x1))
+    assert ca_service_access(denied, TOKEN, CA_ACCESS_ADMIN) is False
+    local_group = descriptor(ace(sid="S-1-5-32-544", mask=0x1))
+    assert ca_service_access(local_group, TOKEN, CA_ACCESS_ADMIN) is None

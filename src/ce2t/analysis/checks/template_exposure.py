@@ -5,6 +5,7 @@ from dataclasses import replace
 from ce2t.models import (
     CertificateTemplate,
     CollectionSnapshot,
+    PKIObject,
     Principal,
     PrincipalType,
     SecurityDescriptor,
@@ -68,6 +69,21 @@ def template_by_dn(
         ),
         None,
     )
+
+
+def pki_directory_objects(snapshot: CollectionSnapshot) -> tuple[PKIObject, ...]:
+    """PKI configuration objects plus the CA enrollment objects collected with the CAs."""
+    authorities = tuple(
+        PKIObject(
+            stable_id=authority.stable_id,
+            name=authority.name,
+            distinguished_name=authority.distinguished_name,
+            object_class="pKIEnrollmentService",
+            security_descriptor=authority.security_descriptor,
+        )
+        for authority in snapshot.certificate_authorities
+    )
+    return snapshot.pki_objects + authorities
 
 
 def published_ca_names(snapshot: CollectionSnapshot, template_id: str) -> tuple[str, ...]:

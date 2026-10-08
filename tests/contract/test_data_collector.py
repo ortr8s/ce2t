@@ -124,6 +124,17 @@ class FakeDirectory:
                     },
                 )
             ]
+        if base.startswith("CN=Public Key Services,"):
+            return [
+                RawDirectoryEntry(
+                    dn=base,
+                    attributes={"cn": "Public Key Services", "objectClass": ["top", "container"]},
+                    raw_attributes={
+                        "objectGUID": [bytes(range(48, 64))],
+                        "nTSecurityDescriptor": [b"fixture"],
+                    },
+                )
+            ]
         raise AssertionError(f"Unexpected search: {base} {ldap_filter}")
 
 
@@ -165,6 +176,16 @@ def test_collector_maps_raw_entries_and_publication(monkeypatch) -> None:
         == "Authenticated Users"
     )
     assert any(flags == 0x05 for _, _, flags in directory.calls)
+    assert [(item.name, item.object_class) for item in snapshot.pki_objects] == [
+        ("Public Key Services", "container")
+    ]
+    assert snapshot.pki_objects[0].security_descriptor.dacl[0].principal_name == (
+        "Authenticated Users"
+    )
+    pki_search = next(call for call in directory.calls if call[0].startswith("CN=Public Key"))
+    assert "(!(objectClass=pKICertificateTemplate))" in pki_search[1]
+    assert "(!(objectClass=pKIEnrollmentService))" in pki_search[1]
+    assert pki_search[2] == 0x05
 
 
 def test_missing_security_descriptor_marks_snapshot_incomplete(monkeypatch) -> None:
@@ -247,8 +268,14 @@ def test_esc4_raw_directory_to_analysis_to_workspace(tmp_path):
             directory, "example.test", "operator@example.test", database, "scan/all"
         )
         assert result.snapshot.complete
-        assert [finding.esc_id for finding in result.findings] == ["ESC1", "ESC4"]
+        # The fixture DACL grants Authenticated Users WriteDacl on every object, so the
+        # PKI container and the CA enrollment object are also ESC5 findings.
+        assert [finding.esc_id for finding in result.findings] == ["ESC1", "ESC4", "ESC5", "ESC5"]
         assert "WriteDacl" in result.findings[1].exploitability_reason
+        assert {finding.affected_object for finding in result.findings[2:]} == {
+            "Public Key Services",
+            "EXAMPLE",
+        }
         assert database.latest_snapshot() == result.snapshot
         assert database.active_findings() == list(result.findings)
     finally:

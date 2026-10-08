@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from ce2t.enumeration.certificate_services import (
     CertificateAuthorityEnumerator,
     CertificateTemplateEnumerator,
+    PKIObjectEnumerator,
 )
 from ce2t.enumeration.endpoint_detector import EnrollmentEndpointDetector
 from ce2t.enumeration.environment_detector import EnvironmentDetector
@@ -15,6 +16,7 @@ from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,
     CollectionSnapshot,
+    PKIObject,
     Principal,
     SecurityDescriptor,
     TemplatePublication,
@@ -45,13 +47,17 @@ class DataCollector:
             domain.configuration_naming_context
         )
         errors.extend(template_errors)
+        pki_objects, pki_errors = PKIObjectEnumerator(self._directory).collect(
+            domain.configuration_naming_context
+        )
+        errors.extend(pki_errors)
         domain = replace(domain, adcs_present=bool(authorities))
 
         publications = self._build_publications(authorities, templates)
         endpoints, endpoint_errors = EnrollmentEndpointDetector().detect(authorities)
         errors.extend(endpoint_errors)
 
-        acl_sids = self._acl_principal_sids(authorities, templates)
+        acl_sids = self._acl_principal_sids(authorities, templates, pki_objects)
         resolved_principals, resolution_errors = principal_resolver.resolve_many(acl_sids)
         errors.extend(resolution_errors)
         membership_principals = principal_resolver.expand_group_membership(current_principal)
@@ -59,8 +65,8 @@ class DataCollector:
         principals = self._unique_principals(
             current_principal, resolved_principals + membership_principals
         )
-        authorities, templates = self._enrich_acl_principal_names(
-            authorities, templates, principals
+        authorities, templates, pki_objects = self._enrich_acl_principal_names(
+            authorities, templates, pki_objects, principals
         )
 
         return CollectionSnapshot(
@@ -75,6 +81,7 @@ class DataCollector:
             principals=principals,
             enrollment_endpoints=endpoints,
             collection_errors=tuple(errors),
+            pki_objects=pki_objects,
         )
 
     @staticmethod
@@ -100,9 +107,11 @@ class DataCollector:
     def _acl_principal_sids(
         authorities: tuple[CertificateAuthority, ...],
         templates: tuple[CertificateTemplate, ...],
+        pki_objects: tuple[PKIObject, ...],
     ) -> set[str]:
         descriptors = [authority.security_descriptor for authority in authorities]
         descriptors.extend(template.security_descriptor for template in templates)
+        descriptors.extend(item.security_descriptor for item in pki_objects)
         sids: set[str] = set()
         for descriptor in descriptors:
             if descriptor is None:
@@ -124,8 +133,11 @@ class DataCollector:
     def _enrich_acl_principal_names(
         authorities: tuple[CertificateAuthority, ...],
         templates: tuple[CertificateTemplate, ...],
+        pki_objects: tuple[PKIObject, ...],
         principals: tuple[Principal, ...],
-    ) -> tuple[tuple[CertificateAuthority, ...], tuple[CertificateTemplate, ...]]:
+    ) -> tuple[
+        tuple[CertificateAuthority, ...], tuple[CertificateTemplate, ...], tuple[PKIObject, ...]
+    ]:
         names = {principal.sid.upper(): principal.name for principal in principals}
 
         def enrich(descriptor: SecurityDescriptor | None) -> SecurityDescriptor | None:
@@ -153,4 +165,8 @@ class DataCollector:
             replace(template, security_descriptor=enrich(template.security_descriptor))
             for template in templates
         )
-        return enriched_authorities, enriched_templates
+        enriched_pki_objects = tuple(
+            replace(item, security_descriptor=enrich(item.security_descriptor))
+            for item in pki_objects
+        )
+        return enriched_authorities, enriched_templates, enriched_pki_objects

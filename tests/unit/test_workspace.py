@@ -14,6 +14,8 @@ from ce2t.models import (
     EndpointAuthType,
     EndpointProtocol,
     EnrollmentEndpoint,
+    PKIObject,
+    SecurityDescriptor,
 )
 from ce2t.models.constants import AUTHENTICATED_USERS_SID, WRITE_DACL
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
@@ -124,7 +126,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'enrollment_endpoints'"
             ).fetchone()
-            assert versions == [(1,), (2,), (3,)]
+            assert versions == [(1,), (2,), (3,), (4,)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         finally:
@@ -135,6 +137,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
         assert snapshot.domain.dns_name == "example.test"
         assert snapshot.current_principal.name == "operator@example.test"
         assert snapshot.enrollment_endpoints == ()
+        assert snapshot.pki_objects == ()
     finally:
         database.close()
 
@@ -264,5 +267,35 @@ def test_legacy_acl_flags_are_unknown_and_do_not_erase_stored_findings(
         assert ESCAnalyzer().analyze(loaded) == []
         database.save_assessment(replace(loaded, scan_id="second"), [], "scan/all")
         assert database.active_findings() == original
+    finally:
+        database.close()
+
+
+def test_esc5_pki_objects_survive_sqlite_round_trip(tmp_path, vulnerable_snapshot):
+    snapshot = replace(
+        vulnerable_snapshot,
+        pki_objects=(
+            PKIObject(
+                stable_id="pks-guid",
+                name="Public Key Services",
+                distinguished_name=(
+                    "CN=Public Key Services,CN=Services,CN=Configuration,DC=example,DC=test"
+                ),
+                object_class="container",
+                security_descriptor=SecurityDescriptor(
+                    owner_sid="S-1-5-32-544",
+                    dacl=(AccessControlEntry(AUTHENTICATED_USERS_SID, WRITE_DACL, True),),
+                ),
+            ),
+        ),
+    )
+    findings = ESCAnalyzer().analyze(snapshot)
+    assert any(finding.esc_id == "ESC5" for finding in findings)
+    database = WorkspaceStore(tmp_path).open("esc5")
+    try:
+        database.save_assessment(snapshot, findings, "scan/all")
+        loaded = database.latest_snapshot()
+        assert loaded == snapshot
+        assert ESCAnalyzer().analyze(loaded) == findings
     finally:
         database.close()

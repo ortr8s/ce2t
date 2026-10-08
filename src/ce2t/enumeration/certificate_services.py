@@ -10,7 +10,7 @@ from ce2t.enumeration.normalization import (
 )
 from ce2t.enumeration.security_descriptor import parse_security_descriptor
 from ce2t.exceptions import SecurityDescriptorParseError
-from ce2t.models import CertificateAuthority, CertificateTemplate, SecurityDescriptor
+from ce2t.models import CertificateAuthority, CertificateTemplate, PKIObject, SecurityDescriptor
 from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
 
 
@@ -160,6 +160,40 @@ class CertificateTemplateEnumerator:
             tuple(sorted(templates, key=lambda item: (item.name.casefold(), item.stable_id))),
             tuple(errors),
         )
+
+
+class PKIObjectEnumerator:
+    """PKI configuration objects; templates and CA objects have their own enumerators."""
+
+    def __init__(self, directory: DirectoryTransport) -> None:
+        self._directory = directory
+
+    def collect(
+        self, configuration_naming_context: str
+    ) -> tuple[tuple[PKIObject, ...], tuple[str, ...]]:
+        entries = self._directory.search(
+            f"CN=Public Key Services,CN=Services,{configuration_naming_context}",
+            "(&(objectClass=*)(!(objectClass=pKICertificateTemplate))"
+            "(!(objectClass=pKIEnrollmentService)))",
+            ["cn", "objectClass", "objectGUID", "nTSecurityDescriptor"],
+            security_descriptor_flags=0x05,
+        )
+        errors: list[str] = []
+        objects: list[PKIObject] = []
+        for entry in entries:
+            classes = string_values(entry.value("objectClass"))
+            objects.append(
+                PKIObject(
+                    stable_id=stable_id(entry, errors),
+                    name=string_value(entry.value("cn")),
+                    distinguished_name=entry.dn,
+                    # AD lists objectClass from top to the most specific structural class.
+                    object_class=classes[-1] if classes else "",
+                    security_descriptor=_descriptor(entry, errors),
+                )
+            )
+        objects.sort(key=lambda item: (item.distinguished_name.casefold(), item.stable_id))
+        return tuple(objects), tuple(errors)
 
 
 def _descriptor(entry: RawDirectoryEntry, errors: list[str]) -> SecurityDescriptor | None:

@@ -5,6 +5,7 @@ from datetime import datetime
 
 from ce2t.models.ca import CertificateAuthority, TemplatePublication
 from ce2t.models.endpoint import EnrollmentEndpoint
+from ce2t.models.pki_object import PKIObject
 from ce2t.models.principal import Principal
 from ce2t.models.template import CertificateTemplate
 
@@ -39,3 +40,4 @@ class CollectionSnapshot:
     esc3_target: Principal | None = None
     esc3_target_attributes: tuple[tuple[str, str], ...] = ()
     esc3_verification_errors: tuple[str, ...] = ()
+    pki_objects: tuple[PKIObject, ...] = ()
