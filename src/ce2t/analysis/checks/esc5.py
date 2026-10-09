@@ -11,6 +11,7 @@ from ce2t.analysis.checks.template_exposure import (
     pki_directory_objects,
 )
 from ce2t.models import (
+    CertificateAuthority,
     CollectionSnapshot,
     Evidence,
     ExploitabilityStatus,
@@ -24,12 +25,14 @@ from ce2t.models.constants import (
     CA_ACCESS_ADMIN,
     CERT_PUBLISHERS_RID,
     CERTIFICATE_TEMPLATES_ATTRIBUTE_GUID,
+    PKI_CERTIFICATE_TEMPLATE_CLASS_GUID,
 )
 
 DIRECT_CONTROL = frozenset({"GenericAll", "WriteDacl", "Owner (WriteDacl)", "WriteOwner"})
 PUBLISH_TEMPLATES = "WriteProperty (certificateTemplates -> publish templates)"
 PROPERTY_WRITES = frozenset({"GenericWrite", "WriteProperty (all properties)", PUBLISH_TEMPLATES})
 CREATE_CHILD = "CreateChild (all child classes)"
+CREATE_TEMPLATE = "CreateChild (pKICertificateTemplate)"
 # Attributes of these classes carry certificate trust (cACertificate), template publication
 # (certificateTemplates) or issuance-policy group links (msDS-OIDToGroupLink).
 PROPERTY_SENSITIVE_CLASSES = frozenset(
@@ -107,6 +110,24 @@ class ESC5Check(BaseCheck):
                     ),
                 )
             )
+            dangling = dangling_publications(snapshot)
+            if dangling and _is_templates_container(snapshot, item):
+                evidence.append(
+                    Evidence(
+                        source_dn=item.distinguished_name,
+                        attribute_name="certificateTemplates (dangling publications)",
+                        observed_value="; ".join(
+                            f"{ca}: {', '.join(names)}" for ca, names in dangling
+                        ),
+                        expected_secure_value="Every published name has a template object",
+                        explanation=(
+                            "A CA publishes these names but no template object was collected. "
+                            "Creating a template with such a name makes it issuable without "
+                            "any publish right. A template hidden from the scanning account by "
+                            "its ACL also looks missing; creating it would then fail."
+                        ),
+                    )
+                )
             findings.append(
                 Finding(
                     id=f"{snapshot.scan_id}-{fingerprint[:12]}",
@@ -162,7 +183,17 @@ def control_path(
         item.object_class, item.security_descriptor, principal, include_create_child=True
     )
     escalation = _escalation_rights(item.object_class, rights)
-    if CREATE_CHILD not in rights or not _is_templates_container(snapshot, item):
+    if not _is_templates_container(snapshot, item):
+        return ControlPath(rights=rights, escalation=escalation)
+    if (
+        CREATE_CHILD not in rights
+        and "GenericAll" not in rights
+        and ACLAnalyzer.has_create_child(
+            item.security_descriptor, principal, PKI_CERTIFICATE_TEMPLATE_CLASS_GUID
+        )
+    ):
+        rights += (CREATE_TEMPLATE,)
+    if CREATE_CHILD not in rights and CREATE_TEMPLATE not in rights:
         return ControlPath(rights=rights, escalation=escalation)
     confirmed, unresolved = publishing_primitives(snapshot, principal)
     if confirmed:
@@ -181,31 +212,64 @@ def publishing_primitives(
     """Return (confirmed, unresolved) ways for the principal to publish a template on a CA."""
     confirmed: list[str] = []
     unresolved: list[str] = []
+    dangling = dict(dangling_publications(snapshot))
     for authority in snapshot.certificate_authorities:
-        descriptor = authority.security_descriptor
-        object_known = descriptor is not None and descriptor.access_evidence_complete
-        if descriptor is not None and object_known:
-            rights = _escalation_rights(
-                "pKIEnrollmentService",
-                _object_rights("pKIEnrollmentService", descriptor, principal),
-            )
-            if rights:
-                confirmed.append(f"{authority.name} CA object ({', '.join(rights)})")
-                continue
-        policy = authority.service_policy
-        try:
-            manage_ca = (
-                ca_service_access(policy.security, principal.token_sids, CA_ACCESS_ADMIN)
-                if policy is not None and policy.security is not None
-                else None
-            )
-        except (ValueError, UnicodeError):
-            manage_ca = None
-        if manage_ca:
-            confirmed.append(f"{authority.name} ManageCA")
-        elif manage_ca is None or not object_known:
+        names = dangling.get(authority.name, ())
+        if names and snapshot.complete:
+            # A published name without a template object: creating it is publishing it.
+            confirmed.append(f"{authority.name} dangling publication ({', '.join(names)})")
+            continue
+        primitive, known = _ca_publish_right(authority, principal)
+        if primitive:
+            confirmed.append(primitive)
+        elif names or not known:
+            # Incomplete template collection can also make published names look dangling.
             unresolved.append(authority.name)
     return tuple(confirmed), tuple(unresolved)
+
+
+def _ca_publish_right(
+    authority: CertificateAuthority, principal: Principal
+) -> tuple[str | None, bool]:
+    """Return (primitive, evidence_known) for CA object write or ManageCA."""
+    descriptor = authority.security_descriptor
+    object_known = descriptor is not None and descriptor.access_evidence_complete
+    if descriptor is not None and object_known:
+        rights = _escalation_rights(
+            "pKIEnrollmentService",
+            _object_rights("pKIEnrollmentService", descriptor, principal),
+        )
+        if rights:
+            return f"{authority.name} CA object ({', '.join(rights)})", True
+    policy = authority.service_policy
+    try:
+        manage_ca = (
+            ca_service_access(policy.security, principal.token_sids, CA_ACCESS_ADMIN)
+            if policy is not None and policy.security is not None
+            else None
+        )
+    except (ValueError, UnicodeError):
+        manage_ca = None
+    if manage_ca:
+        return f"{authority.name} ManageCA", True
+    return None, manage_ca is not None and object_known
+
+
+def dangling_publications(snapshot: CollectionSnapshot) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Per CA, certificateTemplates names that match no collected template object."""
+    known = {template.name.casefold() for template in snapshot.certificate_templates}
+    result = []
+    for authority in snapshot.certificate_authorities:
+        names = tuple(
+            sorted(
+                name
+                for name in authority.published_template_names
+                if name.casefold() not in known
+            )
+        )
+        if names:
+            result.append((authority.name, names))
+    return tuple(result)
 
 
 def expected_pki_principal(snapshot: CollectionSnapshot, principal: Principal) -> bool:

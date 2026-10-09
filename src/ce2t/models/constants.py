@@ -44,6 +44,8 @@ OWNER_RIGHTS_SID = "S-1-3-4"
 PKI_CERTIFICATE_NAME_FLAG_GUID = "ea1dddc4-60ff-416e-8cc0-17cee534bce7"
 # schemaIDGUID of certificateTemplates: the templates a CA enrollment object publishes.
 CERTIFICATE_TEMPLATES_ATTRIBUTE_GUID = "2a39c5b1-8960-11d1-aebc-0000f80367c1"
+# schemaIDGUID of the pKICertificateTemplate class (impacket msada_guids: PKI-Certificate-Template).
+PKI_CERTIFICATE_TEMPLATE_CLASS_GUID = "e5209ca2-3bba-11d2-90cc-00c04fd91ab1"
 ADS_RIGHT_DS_CREATE_CHILD = 0x00000001
 ADS_RIGHT_DS_CONTROL_ACCESS = 0x00000100
 ADS_RIGHT_DS_WRITE_PROP = 0x00000020

@@ -384,3 +384,81 @@ def test_unmatched_scoped_deny_prevents_confirming_the_scoped_write() -> None:
     )
 
     assert ESCAnalyzer().run_check("ESC5", snapshot) == []
+
+
+TEMPLATE_CLASS = "e5209ca2-3bba-11d2-90cc-00c04fd91ab1"
+
+
+def _dangling_snapshot(*container_aces, complete=True):
+    """CA publishes 'DanglingCert', which has no template object; no CA write or ManageCA."""
+    snapshot = _templates_container(
+        *container_aces, ca_dacl=(), ca_security=descriptor(ace(mask=CA_ACCESS_ENROLL))
+    )
+    authority = replace(
+        snapshot.certificate_authorities[0], published_template_names=("ESC1", "DanglingCert")
+    )
+    return replace(
+        snapshot,
+        certificate_authorities=(authority,),
+        complete=complete,
+        collection_errors=() if complete else ("Template search incomplete",),
+    )
+
+
+@pytest.mark.parametrize(
+    ("ace_options", "right"),
+    [
+        ({}, "CreateChild (all child classes)"),
+        ({"object_type": TEMPLATE_CLASS}, "CreateChild (pKICertificateTemplate)"),
+    ],
+)
+def test_dangling_publication_lets_template_creation_escalate(ace_options, right) -> None:
+    snapshot = _dangling_snapshot(
+        _allow(DOMAIN_USERS_SID, ADS_RIGHT_DS_CREATE_CHILD, **ace_options)
+    )
+
+    finding = _finding_for(snapshot, TEMPLATES_DN)
+
+    assert finding.severity == "high"
+    assert right in finding.evidence[0].observed_value
+    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert "TEST-CA dangling publication (DanglingCert)" in finding.exploitability_reason
+    dangling = next(
+        item for item in finding.evidence if item.attribute_name.endswith("(dangling publications)")
+    )
+    assert dangling.observed_value == "TEST-CA: DanglingCert"
+    assert "hidden from the scanning account" in dangling.explanation
+
+
+def test_template_class_creation_without_dangling_name_cannot_publish() -> None:
+    snapshot = _templates_container(
+        _allow(DOMAIN_USERS_SID, ADS_RIGHT_DS_CREATE_CHILD, object_type=TEMPLATE_CLASS),
+        ca_dacl=(),
+        ca_security=descriptor(ace(mask=CA_ACCESS_ENROLL)),
+    )
+
+    finding = _finding_for(snapshot, TEMPLATES_DN)
+
+    assert finding.severity == "medium"
+    assert finding.exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
+    assert "cannot publish them" in finding.exploitability_reason
+
+
+def test_creating_other_classes_in_the_templates_container_is_not_template_creation() -> None:
+    other_class = "00000000-0000-0000-0000-000000000002"
+    snapshot = _dangling_snapshot(
+        _allow(DOMAIN_USERS_SID, ADS_RIGHT_DS_CREATE_CHILD, object_type=other_class)
+    )
+
+    assert ESC5Check().evaluate(snapshot) == []
+
+
+def test_dangling_names_from_an_incomplete_scan_stay_unresolved() -> None:
+    snapshot = _dangling_snapshot(
+        _allow(DOMAIN_USERS_SID, ADS_RIGHT_DS_CREATE_CHILD), complete=False
+    )
+
+    finding = ESC5Check().evaluate(snapshot)[0]
+
+    assert finding.severity == "medium"
+    assert "publication rights unresolved on TEST-CA" in finding.evidence[0].observed_value

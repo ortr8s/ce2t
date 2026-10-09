@@ -51,9 +51,6 @@ class Ldap3DirectoryTransport:
             use_ssl=self._settings.use_ldaps,
             tls=tls,
             connect_timeout=self._settings.connect_timeout,
-            # Enumeration uses a fixed attribute allowlist and normalizes raw
-            # values itself. Avoid ldap3 rejecting valid AD attributes when a
-            # DC returns an incomplete or version-specific schema.
             get_info=NONE,
         )
         authentication, bind_user = _bind_identity(self._settings, self._credentials)
@@ -66,9 +63,6 @@ class Ldap3DirectoryTransport:
             check_names=False,
             read_only=True,
             raise_exceptions=True,
-            # ldap3 2.9.1 passes this value to struct.pack() on POSIX. A float
-            # raises struct.error on Python 3.13 even though socket timeouts
-            # otherwise accept floats.
             receive_timeout=max(1, int(self._settings.connect_timeout)),
         )
         try:

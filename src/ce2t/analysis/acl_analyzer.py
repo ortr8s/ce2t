@@ -80,9 +80,13 @@ class ACLAnalyzer:
         )
 
     @staticmethod
-    def has_create_child(descriptor: SecurityDescriptor, principal: Principal) -> bool:
-        """Unrestricted CreateChild; class-scoped grants are not expanded."""
-        return descriptor.has_access(principal.token_sids, ADS_RIGHT_DS_CREATE_CHILD)
+    def has_create_child(
+        descriptor: SecurityDescriptor, principal: Principal, child_class: str | None = None
+    ) -> bool:
+        """CreateChild for all classes, or for one class (schemaIDGUID) when given."""
+        return descriptor.has_access(
+            principal.token_sids, ADS_RIGHT_DS_CREATE_CHILD, object_type=child_class
+        )
 
     @classmethod
     def object_control_rights(
