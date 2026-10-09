@@ -33,6 +33,7 @@ def complete_policy(**changes):
             restrictions_enabled=False,
             policy_module=MODULE,
             request_disposition=1,
+            edit_flags=0x0011014E,
         ),
         **changes,
     )
@@ -126,8 +127,22 @@ def test_fallback_never_mixes_policy_modules_or_overwrites_disabled_restrictions
     )
     assert policy.policy_module == "Custom.Policy"
     assert policy.request_disposition is None
+    assert policy.edit_flags is None
     assert policy.restrictions_enabled is False
     assert policy.agent_restrictions is None
+
+
+def test_missing_dcom_edit_flags_are_recovered_from_registry(monkeypatch):
+    policies = iter([complete_policy(edit_flags=None), complete_policy(edit_flags=0x0015014E)])
+    monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(lambda *args: next(policies)))
+    policy = CAPolicyReader().collect(
+        CertificateAuthority("ca", "CA", "ca.example.test", "", ()),
+        "example.test",
+        CredentialMaterial("user", "secret"),
+    )
+    assert policy.edit_flags == 0x0015014E
+    assert dict(policy.field_sources)["edit_flags"] == "RRP"
+    assert dict(policy.field_sources)["request_disposition"] == "MS-CSRA"
 
 
 def fake_registry(monkeypatch, overrides=None):
@@ -138,6 +153,7 @@ def fake_registry(monkeypatch, overrides=None):
         "EnrollmentAgentRights": (ca_rrp.rrp.REG_BINARY, descriptor(ace(subjects=["S-1-1-0"]))),
         "Active": (ca_rrp.rrp.REG_SZ, MODULE + "\0"),
         "RequestDisposition": (ca_rrp.rrp.REG_DWORD, 1),
+        "EditFlags": (ca_rrp.rrp.REG_DWORD, 0x0011014E),
     }
     values.update(overrides or {})
     dce = SimpleNamespace(
@@ -195,6 +211,7 @@ def test_rrp_reads_only_ca_values_with_session_identity_and_closes_handles(
     assert result.security == descriptor(ace())
     assert result.restrictions_enabled is True
     assert result.request_disposition == 1
+    assert result.edit_flags == 0x0011014E
     assert auth["username"] == username
     assert auth["domain"] == ("" if "@" in username else "example.test")
     assert auth["remote_host"] == PAYLOAD["address"]
@@ -214,6 +231,7 @@ def test_rrp_reads_only_ca_values_with_session_identity_and_closes_handles(
         "EnrollmentAgentRights",
         "Active",
         "RequestDisposition",
+        "EditFlags",
     }
 
 

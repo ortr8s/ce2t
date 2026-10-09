@@ -10,7 +10,10 @@ from ce2t.models import (
     EnrollmentEndpoint,
 )
 
-ENROLLMENT_SERVER = re.compile(r"^(?P<metadata>\d{3,})(?::)?(?P<url>https?://\S+)$", re.IGNORECASE)
+ENROLLMENT_SERVER_URL = re.compile(r"https?://\S+", re.IGNORECASE)
+ENROLLMENT_SERVER_INTEGER = re.compile(r"\d+", re.ASCII)
+# Priority, authentication type, renewal-only flag, URI; trailing fields are not interpreted.
+ENROLLMENT_SERVER_FIELDS = 4
 AUTH_TYPES = {
     2: EndpointAuthType.KERBEROS,
     4: EndpointAuthType.USERNAME_PASSWORD,
@@ -28,15 +31,13 @@ class EnrollmentEndpointDetector:
         errors: list[str] = []
         for authority in authorities:
             for raw_value in authority.enrollment_server_values:
-                match = ENROLLMENT_SERVER.fullmatch(raw_value.strip())
-                if match is None:
+                fields = _enrollment_server_fields(raw_value)
+                if fields is None:
                     errors.append(
                         f"Enrollment endpoint metadata could not be normalized for {authority.name}"
                     )
                     continue
-                metadata = match.group("metadata")
-                priority_text, auth_text, renewal_text = metadata[:-2], metadata[-2], metadata[-1]
-                url = match.group("url")
+                priority_text, auth_text, renewal_text, url = fields
                 protocol = (
                     EndpointProtocol.HTTPS
                     if url.casefold().startswith("https://")
@@ -61,3 +62,17 @@ class EnrollmentEndpointDetector:
             tuple(sorted(endpoints, key=lambda item: (item.url.casefold(), item.stable_id))),
             tuple(errors),
         )
+
+
+def _enrollment_server_fields(raw_value: str) -> tuple[str, str, str, str] | None:
+    """Split one msPKI-Enrollment-Servers value into priority, auth type, renewal and URI."""
+    fields = [field.strip() for field in raw_value.splitlines()]
+    if len(fields) < ENROLLMENT_SERVER_FIELDS:
+        return None
+    priority, authentication, renewal, url = fields[:ENROLLMENT_SERVER_FIELDS]
+    numeric = (priority, authentication, renewal)
+    if not all(ENROLLMENT_SERVER_INTEGER.fullmatch(field) for field in numeric):
+        return None
+    if not ENROLLMENT_SERVER_URL.fullmatch(url):
+        return None
+    return priority, authentication, renewal, url

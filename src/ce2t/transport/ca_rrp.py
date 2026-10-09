@@ -137,6 +137,15 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             policy = replace(policy, request_disposition=disposition)
         except Exception as exc:
             errors.append(error_text("CA issuance policy", exc))
+        if policy.uses_default_policy_module():
+            try:
+                module = open_key(path + "\\PolicyModules\\" + policy.policy_module)
+                edit_flags = query(module, "EditFlags", rrp.REG_DWORD)
+                if not isinstance(edit_flags, int) or not 0 <= edit_flags <= 0xFFFFFFFF:
+                    raise ValueError("Invalid edit flags")
+                policy = replace(policy, edit_flags=edit_flags)
+            except Exception as exc:
+                errors.append(error_text("CA EditFlags", exc))
     except Exception as exc:
         errors.append(error_text("CA registry connection", exc))
         if not connected:

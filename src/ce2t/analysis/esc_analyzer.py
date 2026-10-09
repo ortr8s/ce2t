@@ -8,6 +8,7 @@ from ce2t.analysis.checks.esc2 import ESC2Check
 from ce2t.analysis.checks.esc3 import ESC3Check
 from ce2t.analysis.checks.esc4 import ESC4Check
 from ce2t.analysis.checks.esc5 import ESC5Check
+from ce2t.analysis.checks.esc6 import ESC6Check
 from ce2t.analysis.exploitability import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
 from ce2t.models import CollectionSnapshot, Finding
@@ -18,7 +19,9 @@ class CheckRegistry:
         selected = (
             tuple(checks)
             if checks is not None
-            else (ESC1Check(), ESC2Check(), ESC3Check(), ESC4Check(), ESC5Check())
+            else (
+                ESC1Check(), ESC2Check(), ESC3Check(), ESC4Check(), ESC5Check(), ESC6Check()
+            )
         )
         self._checks: dict[str, BaseCheck] = {}
         for check in selected:

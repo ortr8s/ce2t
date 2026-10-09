@@ -52,10 +52,8 @@ class CAPolicyReader:
                     continue  # Merge the restriction state, descriptor and observation together.
                 if name in sources:
                     continue
-                # RequestDisposition belongs to the active policy module. Never
-                # combine it with a different module read by the other transport.
                 if (
-                    name == "request_disposition"
+                    name in {"request_disposition", "edit_flags"}
                     and primary.policy_module
                     and (fallback.policy_module != primary.policy_module)
                 ):
@@ -113,8 +111,6 @@ class CAPolicyReader:
                     for action in result.service_actions:
                         progress(action)
             finally:
-                # The worker journals BEFORE changing service state. A fresh
-                # cleanup process is therefore used even if enable/read times out.
                 if journal.exists():
                     progress(f"Restoring RemoteRegistry's original state on {settings['address']}")
                     settings["service_action"] = "restore"
@@ -180,6 +176,7 @@ def _available_fields(policy: CAServicePolicy) -> tuple[str, ...]:
             "restrictions_enabled",
             "policy_module",
             "request_disposition",
+            "edit_flags",
         )
         if getattr(policy, name) is not None and getattr(policy, name) != ""
     )
@@ -192,5 +189,6 @@ def _needs_fallback(policy: CAServicePolicy) -> bool:
         or (policy.restrictions_enabled and policy.agent_restrictions is None)
         or not policy.policy_module
         or policy.request_disposition is None
+        or policy.edit_flags is None
         or bool(policy.errors)
     )

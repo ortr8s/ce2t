@@ -135,6 +135,14 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             policy = replace(policy, request_disposition=int(value["_varUnion"]["lVal"]))
         except Exception as exc:
             errors.append(error_text("CA issuance policy", exc))
+        if policy.uses_default_policy_module():
+            try:
+                value = config("PolicyModules\\" + policy.policy_module, "EditFlags")
+                if int(value["vt"]) != 3:  # VT_I4
+                    raise ValueError("Unexpected edit flags type")
+                policy = replace(policy, edit_flags=int(value["_varUnion"]["lVal"]) & 0xFFFFFFFF)
+            except Exception as exc:
+                errors.append(error_text("CA EditFlags", exc))
     except Exception as exc:
         errors.append(error_text("CA policy connection", exc))
     finally:

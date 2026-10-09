@@ -93,7 +93,8 @@ class FakeDirectory:
                         "dNSHostName": "CA01.example.test",
                         "certificateTemplates": ["ESC1"],
                         "msPKI-Enrollment-Servers": [
-                            "120https://ca01.example.test/TEST-CA_CES_Kerberos/service.svc/CES"
+                            "1\n2\n0\n"
+                            "https://ca01.example.test/TEST-CA_CES_Kerberos/service.svc/CES\n0"
                         ],
                     },
                     raw_attributes={

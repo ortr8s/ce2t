@@ -266,3 +266,11 @@ def test_manage_ca_uses_the_same_ca_acl_rules_as_enrollment():
     assert ca_service_access(denied, TOKEN, CA_ACCESS_ADMIN) is False
     local_group = descriptor(ace(sid="S-1-5-32-544", mask=0x1))
     assert ca_service_access(local_group, TOKEN, CA_ACCESS_ADMIN) is None
+
+
+def test_edit_flags_roundtrip_and_legacy_rows_stay_unknown():
+    policy = CAServicePolicy(edit_flags=0x0015014E)
+    assert policy_from_dict(policy_to_dict(policy)) == policy
+    assert policy.allows_requester_san() is True
+    assert CAServicePolicy(edit_flags=0x0011014E).allows_requester_san() is False
+    assert policy_from_dict({}).allows_requester_san() is None

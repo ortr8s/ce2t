@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Literal
 
 from ce2t.models.constants import (
+    EDITF_ATTRIBUTESUBJECTALTNAME2,
     MICROSOFT_DEFAULT_POLICY_MODULE,
     REQDISP_ISSUE,
     REQDISP_MASK,
@@ -27,6 +28,7 @@ class CAServicePolicy:
     restrictions_enabled: bool | None = None
     policy_module: str = ""
     request_disposition: int | None = None
+    edit_flags: int | None = None
     errors: tuple[str, ...] = ()
     reader_identity: str = ""
     field_sources: tuple[tuple[str, str], ...] = ()
@@ -48,6 +50,12 @@ class CAServicePolicy:
             return None
         return self.request_disposition & REQDISP_MASK == REQDISP_ISSUE
 
+    def allows_requester_san(self) -> bool | None:
+        """None when EditFlags was not collected."""
+        if self.edit_flags is None:
+            return None
+        return bool(self.edit_flags & EDITF_ATTRIBUTESUBJECTALTNAME2)
+
 
 def policy_to_dict(policy: CAServicePolicy) -> dict[str, Any]:
     result = asdict(policy)
@@ -68,6 +76,7 @@ def policy_from_dict(value: dict[str, Any]) -> CAServicePolicy:
         restrictions_enabled=value.get("restrictions_enabled"),
         policy_module=value.get("policy_module", ""),
         request_disposition=value.get("request_disposition"),
+        edit_flags=value.get("edit_flags"),
         errors=tuple(value.get("errors", ())),
         reader_identity=value.get("reader_identity", ""),
         field_sources=tuple(tuple(item) for item in value.get("field_sources", ())),
