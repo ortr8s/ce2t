@@ -4,10 +4,10 @@ from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 
-from impacket.dcerpc.v5.dcom.oaut import VARIANT
+from impacket.dcerpc.v5.dcom.oaut import SAFEARRAY, VARENUM, VARIANT, varUnion, wireVARIANTStr
 from impacket.dcerpc.v5.dcomrt import DCOMANSWER, DCOMCALL, DCOMConnection, IRemUnknown
 from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, PBYTE, ULONG, WSTR
-from impacket.dcerpc.v5.ndr import NDRSTRUCT
+from impacket.dcerpc.v5.ndr import NDRPOINTER, NDRSTRUCT
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
 
@@ -19,6 +19,7 @@ from ce2t.transport.rpc_worker import account, error_code, error_text, run_worke
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
 ADMIN_CLASS = string_to_bin("d99e6e73-fc88-11d0-b498-00a0c90312f3")
 ADMIN_INTERFACE = uuidtup_to_bin(("7fe0d935-dda6-443f-85d0-1cfb58fe41dd", "0.0"))
+ERROR_FILE_NOT_FOUND = 0x80070002  # HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 
 
 class CertBlob(NDRSTRUCT):  # type: ignore[misc]
@@ -52,11 +53,71 @@ class GetConfigEntryResponse(DCOMANSWER):  # type: ignore[misc]
     structure = (("pVariant", VARIANT), ("ErrorCode", ULONG))
 
 
+class AlignedSafeArray(SAFEARRAY):  # type: ignore[misc]
+    """SAFEARRAY with the alignment its union implies.
+
+    SAFEARRAYUNION has an 8-byte-aligned arm (SF_I8), so NDR pads the conformant
+    structure to 8 bytes after its hoisted bound count. Impacket's own definition
+    assumes 4 and reads every later field one word early.
+    """
+
+    def getAlignment(self) -> int:
+        return 8
+
+
+class PAlignedSafeArray(NDRPOINTER):  # type: ignore[misc]
+    referent = (("Data", AlignedSafeArray),)
+
+
+class ListUnion(varUnion):  # type: ignore[misc]
+    # Arrays travel under the VT_ARRAY discriminant as a unique SAFEARRAY pointer.
+    union = {**varUnion.union, VARENUM.VT_ARRAY: ("parray", PAlignedSafeArray)}
+
+
+class ListVariantStr(wireVARIANTStr):  # type: ignore[misc]
+    structure = (*wireVARIANTStr.structure[:-1], ("_varUnion", ListUnion))
+
+
+class ListVariant(NDRPOINTER):  # type: ignore[misc]
+    referent = (("Data", ListVariantStr),)
+
+
+class GetConfigList(GetConfigEntry):
+    """GetConfigEntry for REG_MULTI_SZ values, returned as VT_ARRAY | VT_BSTR."""
+
+
+class GetConfigListResponse(DCOMANSWER):  # type: ignore[misc]
+    structure = (("pVariant", ListVariant), ("ErrorCode", ULONG))
+
+
 def _blob(value: Any) -> bytes:
     data = b"".join(value["pb"])
     if len(data) != int(value["cb"]):
         raise ValueError("Invalid blob length")
     return data
+
+
+def string_list(value: Any) -> tuple[str, ...]:
+    """Decode a GetConfigEntry REG_MULTI_SZ variant."""
+    kind = int(value["vt"])
+    if kind == VARENUM.VT_EMPTY:
+        return ()
+    if kind == VARENUM.VT_BSTR:
+        items = [value["_varUnion"]["bstrVal"]]
+    elif kind == VARENUM.VT_ARRAY | VARENUM.VT_BSTR:
+        array = value["_varUnion"]["parray"]
+        if int(array["cDims"]) != 1 or int(array["uArrayStructs"]["tag"]) != VARENUM.VT_BSTR:
+            raise ValueError("Unexpected string list shape")
+        strings = array["uArrayStructs"]["BstrStr"]
+        items = list(strings["aBstr"]) if int(strings["Size"]) else []
+    else:
+        raise ValueError("Unexpected string list type")
+    return tuple(
+        text
+        for item in items
+        for text in str(item["asData"]).split("\0")
+        if text
+    )
 
 
 def collect(payload: dict[str, str]) -> CAServicePolicy:
@@ -143,6 +204,20 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                 policy = replace(policy, edit_flags=int(value["_varUnion"]["lVal"]) & 0xFFFFFFFF)
             except Exception as exc:
                 errors.append(error_text("CA EditFlags", exc))
+            try:
+                call = GetConfigList()
+                call["pwszNodePath"] = "PolicyModules\\" + policy.policy_module + "\0"
+                call["pwszEntry"] = "DisableExtensionList\0"
+                try:
+                    extensions = string_list(request(call)["pVariant"])
+                except DCERPCException as exc:
+                    # Absence on the policy key already read above means none is disabled.
+                    if error_code(exc) != ERROR_FILE_NOT_FOUND:
+                        raise
+                    extensions = ()
+                policy = replace(policy, disabled_extensions=extensions)
+            except Exception as exc:
+                errors.append(error_text("CA DisableExtensionList", exc))
     except Exception as exc:
         errors.append(error_text("CA policy connection", exc))
     finally:

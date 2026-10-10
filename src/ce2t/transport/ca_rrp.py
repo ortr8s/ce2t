@@ -146,6 +146,23 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                 policy = replace(policy, edit_flags=edit_flags)
             except Exception as exc:
                 errors.append(error_text("CA EditFlags", exc))
+            try:
+                module = open_key(path + "\\PolicyModules\\" + policy.policy_module)
+                try:
+                    extensions = query(module, "DisableExtensionList", rrp.REG_MULTI_SZ)
+                except rrp.DCERPCSessionError as exc:
+                    # Absence on the open policy key means no extension is disabled.
+                    if error_code(exc) != system_errors.ERROR_FILE_NOT_FOUND:
+                        raise
+                    extensions = ""
+                if not isinstance(extensions, str):
+                    raise ValueError("Invalid disabled extension list")
+                policy = replace(
+                    policy,
+                    disabled_extensions=tuple(item for item in extensions.split("\0") if item),
+                )
+            except Exception as exc:
+                errors.append(error_text("CA DisableExtensionList", exc))
     except Exception as exc:
         errors.append(error_text("CA registry connection", exc))
         if not connected:

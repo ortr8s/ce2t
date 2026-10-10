@@ -274,3 +274,116 @@ def test_edit_flags_roundtrip_and_legacy_rows_stay_unknown():
     assert policy.allows_requester_san() is True
     assert CAServicePolicy(edit_flags=0x0011014E).allows_requester_san() is False
     assert policy_from_dict({}).allows_requester_san() is None
+
+
+def test_disabled_extensions_roundtrip_and_legacy_rows_stay_unknown():
+    from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT
+
+    policy = CAServicePolicy(disabled_extensions=(SZOID_NTDS_CA_SECURITY_EXT,))
+    assert policy_from_dict(policy_to_dict(policy)) == policy
+    assert policy.omits_security_extension() is True
+    assert CAServicePolicy(disabled_extensions=()).omits_security_extension() is False
+    assert policy_from_dict({}).omits_security_extension() is None
+
+
+def _list_reply(vt, strings=()):
+    from impacket.dcerpc.v5.dcom.oaut import BSTR, SAFEARRAYBOUND, VARENUM
+    from impacket.dcerpc.v5.ndr import NULL
+
+    from ce2t.transport.ca_csra import GetConfigListResponse
+
+    reply = GetConfigListResponse()
+    reply["ORPCthat"]["flags"] = 0
+    reply["ORPCthat"]["extensions"] = NULL
+    variant = reply["pVariant"]
+    for name in ("clSize", "rpcReserved", "wReserved1", "wReserved2", "wReserved3"):
+        variant[name] = 0
+    variant["vt"] = vt
+    if vt & VARENUM.VT_ARRAY:
+        variant["_varUnion"]["tag"] = VARENUM.VT_ARRAY
+        array = variant["_varUnion"]["parray"]
+        array["cDims"], array["fFeatures"], array["cbElements"], array["cLocks"] = 1, 0x100, 4, 0
+        array["uArrayStructs"]["tag"] = VARENUM.VT_BSTR
+        array["uArrayStructs"]["BstrStr"]["Size"] = len(strings)
+        items = []
+        for text in strings:
+            item = BSTR()
+            item["cBytes"], item["clSize"], item["asData"] = 2 * len(text), len(text), text
+            items.append(item)
+        array["uArrayStructs"]["BstrStr"]["aBstr"] = items
+        bound = SAFEARRAYBOUND()
+        bound["cElements"], bound["lLbound"] = len(strings), 0
+        array["rgsabound"] = [bound]
+    elif vt == VARENUM.VT_BSTR:
+        variant["_varUnion"]["tag"] = VARENUM.VT_BSTR
+        text = "\0".join(strings)
+        value = variant["_varUnion"]["bstrVal"]
+        value["cBytes"], value["clSize"], value["asData"] = 2 * len(text), len(text), text
+    else:
+        variant["_varUnion"]["tag"] = vt
+    reply["ErrorCode"] = 0
+    return GetConfigListResponse(reply.getData())["pVariant"]
+
+
+# ICertAdminD2::GetConfigEntry replies captured from a Windows Server enterprise CA.
+# Windows pads the conformant SAFEARRAY to its 8-byte alignment; impacket's own
+# definition assumes 4, so these samples pin the layout the subclass corrects.
+EMPTY_LIST_REPLY = (
+    "000000000000000055736572000000000900000000000000082000000000000000200000"
+    "d1f9537601000000010000000100800104000000000008000800000000000000d0c75276"
+    "00000000000000000000000000000000"
+)
+FOUR_ITEM_LIST_REPLY = (
+    "0000000000000000557365729b2607363f00000000000000082000000000000000200000"
+    "91ef53760100000001000000010080010400000000000800080000000400000030db5376"
+    "040000000000000004000000010000000100000001000000010000003400000068000000"
+    "3400000031003a0043003a005c00570069006e0064006f00770073005c00730079007300"
+    "740065006d00330032005c0043006500720074005300720076005c004300650072007400"
+    "45006e0072006f006c006c005c00250031005f0025003300250034002e00630072007400"
+    "3f0000007e0000003f00000033003a006c006400610070003a002f002f002f0043004e00"
+    "3d00250037002c0043004e003d004100490041002c0043004e003d005000750062006c00"
+    "6900630020004b00650079002000530065007200760069006300650073002c0043004e00"
+    "3d00530065007200760069006300650073002c0025003600250031003100000022000000"
+    "440000002200000030003a0068007400740070003a002f002f00250031002f0043006500"
+    "7200740045006e0072006f006c006c002f00250031005f0025003300250034002e006300"
+    "7200740022000000440000002200000030003a00660069006c0065003a002f002f002500"
+    "31002f00430065007200740045006e0072006f006c006c002f00250031005f0025003300"
+    "250034002e0063007200740000000000"
+)
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        (EMPTY_LIST_REPLY, ()),
+        (
+            FOUR_ITEM_LIST_REPLY,
+            (
+                "1:C:\\Windows\\system32\\CertSrv\\CertEnroll\\%1_%3%4.crt",
+                "3:ldap:///CN=%7,CN=AIA,CN=Public Key Services,CN=Services,%6%11",
+                "0:http://%1/CertEnroll/%1_%3%4.crt",
+                "0:file://%1/CertEnroll/%1_%3%4.crt",
+            ),
+        ),
+    ],
+)
+def test_csra_multi_string_decodes_captured_ca_replies(reply, expected):
+    from ce2t.transport.ca_csra import GetConfigListResponse, string_list
+
+    parsed = GetConfigListResponse(bytes.fromhex(reply))
+    assert string_list(parsed["pVariant"]) == expected
+    assert int(parsed["ErrorCode"]) == 0
+
+
+@pytest.mark.parametrize(("vt", "strings"), [(0x0008, ("2.5.29.17",)), (0x0000, ())])
+def test_csra_single_string_and_empty_variants_decode(vt, strings):
+    from ce2t.transport.ca_csra import string_list
+
+    assert string_list(_list_reply(vt, strings)) == strings
+
+
+def test_csra_multi_string_rejects_other_variant_types():
+    from ce2t.transport.ca_csra import string_list
+
+    with pytest.raises(ValueError):
+        string_list({"vt": 3})

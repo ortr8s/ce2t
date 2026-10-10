@@ -9,6 +9,7 @@ from ce2t.models.constants import (
     REQDISP_ISSUE,
     REQDISP_MASK,
     REQDISP_PENDINGFIRST,
+    SZOID_NTDS_CA_SECURITY_EXT,
 )
 
 
@@ -29,6 +30,7 @@ class CAServicePolicy:
     policy_module: str = ""
     request_disposition: int | None = None
     edit_flags: int | None = None
+    disabled_extensions: tuple[str, ...] | None = None
     errors: tuple[str, ...] = ()
     reader_identity: str = ""
     field_sources: tuple[tuple[str, str], ...] = ()
@@ -56,6 +58,12 @@ class CAServicePolicy:
             return None
         return bool(self.edit_flags & EDITF_ATTRIBUTESUBJECTALTNAME2)
 
+    def omits_security_extension(self) -> bool | None:
+        """None when DisableExtensionList was not collected."""
+        if self.disabled_extensions is None:
+            return None
+        return SZOID_NTDS_CA_SECURITY_EXT in self.disabled_extensions
+
 
 def policy_to_dict(policy: CAServicePolicy) -> dict[str, Any]:
     result = asdict(policy)
@@ -77,6 +85,11 @@ def policy_from_dict(value: dict[str, Any]) -> CAServicePolicy:
         policy_module=value.get("policy_module", ""),
         request_disposition=value.get("request_disposition"),
         edit_flags=value.get("edit_flags"),
+        disabled_extensions=(
+            tuple(value["disabled_extensions"])
+            if value.get("disabled_extensions") is not None
+            else None
+        ),
         errors=tuple(value.get("errors", ())),
         reader_identity=value.get("reader_identity", ""),
         field_sources=tuple(tuple(item) for item in value.get("field_sources", ())),

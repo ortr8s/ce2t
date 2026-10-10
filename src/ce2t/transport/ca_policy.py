@@ -53,7 +53,7 @@ class CAPolicyReader:
                 if name in sources:
                     continue
                 if (
-                    name in {"request_disposition", "edit_flags"}
+                    name in {"request_disposition", "edit_flags", "disabled_extensions"}
                     and primary.policy_module
                     and (fallback.policy_module != primary.policy_module)
                 ):
@@ -147,7 +147,7 @@ class CAPolicyReader:
     @staticmethod
     def _worker(module: str, payload: str, timeout: float) -> CAServicePolicy:
         try:
-            result = subprocess.run(  # noqa: S603 - fixed module, no shell, no secret argv
+            result = subprocess.run(
                 [sys.executable, "-m", module],
                 input=payload,
                 capture_output=True,
@@ -177,6 +177,7 @@ def _available_fields(policy: CAServicePolicy) -> tuple[str, ...]:
             "policy_module",
             "request_disposition",
             "edit_flags",
+            "disabled_extensions",
         )
         if getattr(policy, name) is not None and getattr(policy, name) != ""
     )
@@ -190,5 +191,6 @@ def _needs_fallback(policy: CAServicePolicy) -> bool:
         or not policy.policy_module
         or policy.request_disposition is None
         or policy.edit_flags is None
+        or policy.disabled_extensions is None
         or bool(policy.errors)
     )

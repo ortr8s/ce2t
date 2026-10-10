@@ -34,6 +34,7 @@ def complete_policy(**changes):
             policy_module=MODULE,
             request_disposition=1,
             edit_flags=0x0011014E,
+            disabled_extensions=(),
         ),
         **changes,
     )
@@ -154,6 +155,7 @@ def fake_registry(monkeypatch, overrides=None):
         "Active": (ca_rrp.rrp.REG_SZ, MODULE + "\0"),
         "RequestDisposition": (ca_rrp.rrp.REG_DWORD, 1),
         "EditFlags": (ca_rrp.rrp.REG_DWORD, 0x0011014E),
+        "DisableExtensionList": (ca_rrp.rrp.REG_MULTI_SZ, "\0"),
     }
     values.update(overrides or {})
     dce = SimpleNamespace(
@@ -232,6 +234,7 @@ def test_rrp_reads_only_ca_values_with_session_identity_and_closes_handles(
         "Active",
         "RequestDisposition",
         "EditFlags",
+        "DisableExtensionList",
     }
 
 
@@ -274,6 +277,52 @@ def test_missing_agent_value_is_confirmed_absence(monkeypatch):
     assert policy.request_disposition == 1
     assert calls[-1] == ("disconnect",)
 
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ((ca_rrp.rrp.REG_MULTI_SZ, "1.3.6.1.4.1.311.25.2\0" "2.5.29.17\0\0"),
+         ("1.3.6.1.4.1.311.25.2", "2.5.29.17")),
+        ((ca_rrp.rrp.REG_MULTI_SZ, "\0"), ()),
+        (ca_rrp.rrp.DCERPCSessionError(error_code=system_errors.ERROR_FILE_NOT_FOUND), ()),
+    ],
+)
+def test_disabled_extension_list_is_read_and_absence_means_none(monkeypatch, value, expected):
+    fake_registry(monkeypatch, {"DisableExtensionList": value})
+    policy = ca_rrp.collect(PAYLOAD)
+    assert policy.disabled_extensions == expected
+    assert not policy.errors
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ca_rrp.rrp.DCERPCSessionError(error_code=system_errors.ERROR_ACCESS_DENIED),
+        (ca_rrp.rrp.REG_SZ, "1.3.6.1.4.1.311.25.2"),
+    ],
+)
+def test_unreadable_disabled_extension_list_stays_unknown(monkeypatch, value):
+    fake_registry(monkeypatch, {"DisableExtensionList": value})
+    policy = ca_rrp.collect(PAYLOAD)
+    assert policy.disabled_extensions is None
+    assert policy.edit_flags == 0x0011014E
+    assert policy.errors
+
+
+def test_missing_dcom_disabled_extensions_are_recovered_from_registry(monkeypatch):
+    policies = iter([
+        complete_policy(disabled_extensions=None),
+        complete_policy(disabled_extensions=("1.3.6.1.4.1.311.25.2",)),
+    ])
+    monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(lambda *args: next(policies)))
+    policy = CAPolicyReader().collect(
+        CertificateAuthority("ca", "CA", "ca.example.test", "", ()),
+        "example.test",
+        CredentialMaterial("user", "secret"),
+    )
+    assert policy.disabled_extensions == ("1.3.6.1.4.1.311.25.2",)
+    assert dict(policy.field_sources)["disabled_extensions"] == "RRP"
+    assert dict(policy.field_sources)["edit_flags"] == "MS-CSRA"
 
 def test_missing_parent_ca_key_does_not_prove_absent_restrictions(monkeypatch):
     calls, _ = fake_registry(monkeypatch)

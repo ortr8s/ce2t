@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import hashlib
+
+from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.template_exposure import (
+    low_privileged_enrollment_sids,
+    published_ca_names,
+)
+from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+
+UNVERIFIED_BINDING_REASON = (
+    "Domain controller certificate binding (HKLM\\SYSTEM\\CurrentControlSet\\Services\\Kdc\\"
+    "StrongCertificateBindingEnforcement) is not read because it normally requires "
+    "administrative rights; the only way to verify this vulnerability exists is to exploit it."
+)
+
+
+class ESC9Check(BaseCheck):
+    esc_id = "ESC9"
+    name = "Authentication template omits the requester SID security extension"
+
+    def evaluate(self, snapshot: CollectionSnapshot) -> list[Finding]:
+        findings: list[Finding] = []
+        for template in snapshot.certificate_templates:
+            descriptor = template.security_descriptor
+            publication_names = published_ca_names(snapshot, template.stable_id)
+            if not publication_names or descriptor is None:
+                continue
+            exposed_sids = low_privileged_enrollment_sids(snapshot, descriptor)
+            conditions = (
+                template.no_security_extension(),
+                template.client_authentication_enabled() or template.has_no_eku(),
+                not template.requires_manager_approval(),
+                not template.requires_authorized_signatures(),
+                bool(exposed_sids),
+            )
+            if not all(conditions):
+                continue
+
+            fingerprint = hashlib.sha256(f"ESC9|{template.stable_id}".encode()).hexdigest()
+            evidence = (
+                Evidence(
+                    source_dn=template.distinguished_name,
+                    attribute_name="msPKI-Enrollment-Flag",
+                    observed_value=f"0x{template.enrollment_flags:08x}",
+                    expected_secure_value="CT_FLAG_NO_SECURITY_EXTENSION (0x00080000) unset",
+                    explanation=(
+                        "Issued certificates omit the szOID_NTDS_CA_SECURITY_EXT requester SID, "
+                        "so domain controllers can only map them by UPN or DNS name."
+                    ),
+                ),
+                Evidence(
+                    source_dn=template.distinguished_name,
+                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    observed_value=", ".join(template.effective_application_policy_oids())
+                    or "<none>",
+                    expected_secure_value="No authentication-capable policy for this use case",
+                    explanation="The issued certificate is usable for authentication.",
+                ),
+                Evidence(
+                    source_dn=template.distinguished_name,
+                    attribute_name="nTSecurityDescriptor",
+                    observed_value=", ".join(exposed_sids),
+                    expected_secure_value="Enrollment limited to trusted principals",
+                    explanation="A low-privileged principal or group can enroll.",
+                ),
+                Evidence(
+                    source_dn=template.distinguished_name,
+                    attribute_name="certificateTemplates",
+                    observed_value=", ".join(publication_names),
+                    expected_secure_value="Template not published while unsafe",
+                    explanation="At least one enterprise CA publishes the template.",
+                ),
+            )
+            findings.append(
+                Finding(
+                    id=f"{snapshot.scan_id}-{fingerprint[:12]}",
+                    fingerprint=fingerprint,
+                    scan_id=snapshot.scan_id,
+                    esc_id=self.esc_id,
+                    title="ESC9: Authentication template without SID security extension",
+                    severity="high",
+                    confidence="medium",
+                    exploitability=ExploitabilityStatus.UNKNOWN,
+                    exploitability_reason=UNVERIFIED_BINDING_REASON,
+                    affected_object=template.display_name,
+                    affected_reference=template.distinguished_name,
+                    description=(
+                        "A low-privileged principal can enroll in an authentication-capable "
+                        "template whose certificates carry no requester SID. An actor with "
+                        "write access to an enrollable account's userPrincipalName (or "
+                        "dNSHostName) can point it at another identity, enroll, and "
+                        "authenticate as that identity wherever domain controllers fall back "
+                        "to weak certificate mapping. " + UNVERIFIED_BINDING_REASON
+                    ),
+                    remediation=(
+                        "Clear CT_FLAG_NO_SECURITY_EXTENSION on the template, and set "
+                        "StrongCertificateBindingEnforcement to 2 (full enforcement) on every "
+                        "domain controller."
+                    ),
+                    evidence=evidence,
+                    prerequisites=(
+                        "Template remains published on an enterprise CA",
+                        "The actor controls an account that can enroll, or can write the "
+                        "userPrincipalName/dNSHostName of one",
+                        "Domain controllers do not enforce strong certificate binding "
+                        "(StrongCertificateBindingEnforcement below 2), or Schannel UPN "
+                        "mapping is enabled",
+                    ),
+                    exploit_module="exploit/esc9",
+                )
+            )
+        return findings
