@@ -140,12 +140,12 @@ class ESC6Check(BaseCheck):
 def san_templates(
     snapshot: CollectionSnapshot, authority: CertificateAuthority
 ) -> tuple[CertificateTemplate, ...]:
-    """Templates on this CA whose certificates authenticate and issue without approval."""
+    """Templates on this CA that authenticate (or have no EKU) and issue without approval."""
     return tuple(
         template
         for template in sorted(snapshot.certificate_templates, key=lambda item: item.name)
         if authority.stable_id in published_ca_ids(snapshot, template.stable_id)
-        and template.client_authentication_enabled()
+        and (template.client_authentication_enabled() or template.has_no_eku())
         and not template.requires_manager_approval()
         and not template.requires_authorized_signatures()
     )

@@ -75,6 +75,16 @@ def test_template_without_sid_extension_is_exploitable_for_enrolling_actor() -> 
     assert "[no SID extension]" in finding.evidence[1].observed_value
 
 
+def test_template_without_eku_is_an_authentication_path() -> None:
+    """A certificate with no EKU is valid for any purpose, including client authentication."""
+    snapshot = _snapshot(eku_oids=())
+
+    finding = ESCAnalyzer().run_check("ESC6", snapshot)[0]
+
+    assert finding.severity == "high"
+    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+
+
 @pytest.mark.parametrize(
     "snapshot",
     [
@@ -94,7 +104,7 @@ def test_unset_or_unknown_flag_produces_no_finding(snapshot) -> None:
         _snapshot(published=False),
         _snapshot(enrollment_flags=PEND_ALL_REQUESTS),
         _snapshot(signatures=1),
-        _snapshot(eku_oids=()),
+        _snapshot(eku_oids=("1.3.6.1.5.5.7.3.1",)),
         _snapshot(disposition=0x101),
         _snapshot(security=descriptor(ace(allow=False))),
     ],
