@@ -20,6 +20,7 @@ from ce2t.models.constants import AUTHENTICATED_USERS_SID, EVERYONE_SID
 ENTERPRISE_DOMAIN_CONTROLLERS_SID = "S-1-5-9"
 DOMAIN_COMPUTERS_RID = 515
 DOMAIN_CONTROLLERS_RID = 516
+DOMAIN_USERS_RID = 513
 
 
 class ESC8Check(BaseCheck):
@@ -43,6 +44,7 @@ class ESC8Check(BaseCheck):
             if not relayable and not unconfirmed:
                 continue
             templates = relay_templates(snapshot, authority)
+            unresolved = unresolved_relay_templates(snapshot, authority)
             fingerprint = hashlib.sha256(f"ESC8|{authority.stable_id}".encode()).hexdigest()
             evidence = [
                 Evidence(
@@ -68,11 +70,25 @@ class ESC8Check(BaseCheck):
                     expected_secure_value="No relayable endpoint while such templates exist",
                     explanation=(
                         "Published authentication-capable templates without manager approval or "
-                        "authorized signatures that a coerced computer account can enroll in."
+                        "authorized signatures that a user or computer relay victim can enroll in."
                     ),
                 )
             )
-            if not templates:
+            if unresolved:
+                evidence.append(
+                    Evidence(
+                        source_dn=authority.distinguished_name,
+                        attribute_name="nTSecurityDescriptor (relay victim templates)",
+                        observed_value=", ".join(template.name for template in unresolved),
+                        expected_secure_value="Complete template enrollment ACL evidence",
+                        explanation="Missing or incomplete ACLs leave enrollment rights unknown.",
+                    )
+                )
+            if not templates and unresolved:
+                title = (
+                    "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM; template ACLs unknown"
+                )
+            elif not templates:
                 title = "ESC8 (precondition): Enrollment endpoint accepts relayed NTLM"
             elif relayable:
                 title = "ESC8: NTLM relay to HTTP enrollment endpoint"
@@ -86,16 +102,17 @@ class ESC8Check(BaseCheck):
                     esc_id=self.esc_id,
                     title=title,
                     severity="high" if templates else "medium",
-                    confidence="high" if relayable else "low",
+                    confidence="high" if relayable and (templates or not unresolved) else "low",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason="Current-actor evaluation has not run",
                     affected_object=authority.name,
                     affected_reference=authority.distinguished_name,
                     description=(
                         "An HTTP enrollment endpoint of the CA accepts NTLM authentication "
-                        "without binding it to the TLS channel. Authentication coerced from a "
-                        "computer account, such as a domain controller, can be relayed to it to "
-                        "enroll a certificate that authenticates as that computer."
+                        "without binding it to the TLS channel, or its binding protection is "
+                        "unconfirmed. Authentication obtained from a user or computer account "
+                        "can potentially be relayed to enroll a certificate for that account, "
+                        "subject to enrollment rights and issuance policy."
                     ),
                     remediation=(
                         "Disable HTTP on the web enrollment and CES sites, require SSL, set "
@@ -104,11 +121,11 @@ class ESC8Check(BaseCheck):
                     ),
                     evidence=tuple(evidence),
                     prerequisites=(
-                        "The actor can coerce a computer account to authenticate to a relay host",
+                        "The actor can induce a user or computer account to authenticate to a "
+                        "relay host",
                         "The relay host can reach the enrollment endpoint",
-                        "A published authentication template is enrollable by the coerced "
-                        "computer account",
-                        "The CA service permits enrollment by that computer account and "
+                        "A published authentication template is enrollable by the victim account",
+                        "The CA service permits enrollment by that victim account and "
                         "issues the request without manual approval",
                     ),
                     exploit_module="exploit/esc8",
@@ -145,31 +162,62 @@ def relay_endpoints(
 
 
 def relay_victims(snapshot: CollectionSnapshot) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Representative tokens of computer accounts that are commonly coerced."""
+    """Representative tokens of domain users, computers and controllers as relay victims."""
     base = frozenset({EVERYONE_SID, AUTHENTICATED_USERS_SID})
     domain_sid = snapshot.domain.domain_sid
     controllers = base | {ENTERPRISE_DOMAIN_CONTROLLERS_SID}
     computers = base
+    users = base
     if domain_sid:
         controllers |= {f"{domain_sid}-{DOMAIN_CONTROLLERS_RID}"}
         computers |= {f"{domain_sid}-{DOMAIN_COMPUTERS_RID}"}
-    return (("domain controllers", controllers), ("domain computers", computers))
+        users |= {f"{domain_sid}-{DOMAIN_USERS_RID}"}
+    return (
+        ("domain controllers", controllers),
+        ("domain computers", computers),
+        ("domain users", users),
+    )
+
+
+def relay_template_candidates(
+    snapshot: CollectionSnapshot, authority: CertificateAuthority
+) -> tuple[CertificateTemplate, ...]:
+    """Published automatic-issuance authentication templates, before checking enrollment ACLs."""
+    return tuple(
+        template
+        for template in sorted(snapshot.certificate_templates, key=lambda item: item.name)
+        if authority.stable_id in published_ca_ids(snapshot, template.stable_id)
+        and (template.client_authentication_enabled() or template.has_no_eku())
+        and not template.requires_manager_approval()
+        and not template.requires_authorized_signatures()
+    )
+
+
+def unresolved_relay_templates(
+    snapshot: CollectionSnapshot, authority: CertificateAuthority
+) -> tuple[CertificateTemplate, ...]:
+    """Incomplete template ACLs that could still permit a supported victim's enrollment."""
+    if all(ca_admits(authority, token) is False for _, token in relay_victims(snapshot)):
+        return ()
+    return tuple(
+        template
+        for template in relay_template_candidates(snapshot, authority)
+        if template.security_descriptor is None
+        or not template.security_descriptor.access_evidence_complete
+    )
 
 
 def relay_templates(
     snapshot: CollectionSnapshot, authority: CertificateAuthority
 ) -> tuple[tuple[CertificateTemplate, tuple[str, ...]], ...]:
-    """Authentication templates on this CA that a coerced computer account can enroll in."""
+    """Authentication templates a supported user or computer relay victim can enroll in."""
     victims = relay_victims(snapshot)
     result = []
-    for template in sorted(snapshot.certificate_templates, key=lambda item: item.name):
+    for template in relay_template_candidates(snapshot, authority):
         descriptor = template.security_descriptor
         if (
             descriptor is None
-            or authority.stable_id not in published_ca_ids(snapshot, template.stable_id)
-            or not (template.client_authentication_enabled() or template.has_no_eku())
-            or template.requires_manager_approval()
-            or template.requires_authorized_signatures()
+            or not descriptor.access_evidence_complete
         ):
             continue
         names = tuple(

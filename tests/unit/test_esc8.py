@@ -18,6 +18,7 @@ from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.http_endpoint import EndpointObservation
 
 DOMAIN_COMPUTERS = f"{DOMAIN_SID}-515"
+DOMAIN_USERS = f"{DOMAIN_SID}-513"
 HTTP_URL = "http://ca01.example.test/certsrv/"
 HTTPS_URL = "https://ca01.example.test/certsrv/"
 DEFAULT_CA_SECURITY = descriptor(ace(AUTHENTICATED_USERS_SID))
@@ -71,7 +72,7 @@ def test_http_web_enrollment_with_ntlm_is_exploitable() -> None:
     assert finding.affected_object == "TEST-CA"
     assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
     assert "ESC1 (domain computers)" in finding.exploitability_reason
-    assert "no computer was coerced" in finding.exploitability_reason
+    assert "no account was induced to authenticate" in finding.exploitability_reason
     assert finding.evidence[0].observed_value == (
         f"{HTTP_URL}: reachable=yes, NTLM=yes, EPA required=n/a (HTTP)"
     )
@@ -93,6 +94,26 @@ def test_domain_controller_victim_is_named() -> None:
     finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
 
     assert "ESC1 (domain controllers)" in finding.exploitability_reason
+
+
+@pytest.mark.parametrize(
+    ("security", "expected"),
+    [
+        (descriptor(ace(DOMAIN_USERS)), ExploitabilityStatus.EXPLOITABLE),
+        (None, ExploitabilityStatus.UNKNOWN),
+        (descriptor(ace(DOMAIN_USERS, allow=False)), ExploitabilityStatus.NOT_EXPLOITABLE),
+        (descriptor(ace(DOMAIN_COMPUTERS)), ExploitabilityStatus.NOT_EXPLOITABLE),
+    ],
+)
+def test_user_relay_path_requires_matching_ca_permissions(security, expected) -> None:
+    snapshot = _snapshot(enrollment_sid=DOMAIN_USERS, security=security)
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.exploitability is expected
+    if expected is ExploitabilityStatus.EXPLOITABLE:
+        assert "ESC1 (domain users)" in finding.exploitability_reason
+        assert finding.evidence[-1].observed_value == "ESC1 (domain users)"
 
 
 def test_https_with_unknown_epa_is_reported_unconfirmed() -> None:
@@ -136,7 +157,7 @@ def test_no_ntlm_accepting_enrollment_endpoint_produces_no_finding(endpoint) -> 
 @pytest.mark.parametrize(
     "snapshot",
     [
-        _snapshot(enrollment_sid=f"{DOMAIN_SID}-513"),
+        _snapshot(enrollment_sid=f"{DOMAIN_SID}-9999"),
         _snapshot(enrollment_flags=PEND_ALL_REQUESTS),
         _snapshot(signatures=1),
         _snapshot(eku_oids=("1.3.6.1.5.5.7.3.1",)),
@@ -160,6 +181,76 @@ def test_incomplete_evidence_is_unknown_not_safe() -> None:
 
     assert finding.exploitability is ExploitabilityStatus.UNKNOWN
     assert "incomplete" in finding.exploitability_reason
+
+
+def _with_unresolved_template(snapshot, missing):
+    template = snapshot.certificate_templates[0]
+    security = (
+        None if missing else replace(template.security_descriptor, access_evidence_complete=False)
+    )
+    return replace(
+        snapshot, certificate_templates=(replace(template, security_descriptor=security),)
+    )
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_unresolved_template_acl_is_unknown_even_when_snapshot_is_complete(missing) -> None:
+    snapshot = _with_unresolved_template(_snapshot(enrollment_sid=DOMAIN_USERS), missing)
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert snapshot.complete
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert "ACL evidence is missing or incomplete" in finding.exploitability_reason
+    assert "ESC1" in finding.exploitability_reason
+    assert "template ACLs unknown" in finding.title
+    assert finding.confidence == "low"
+    assert finding.evidence[-1].attribute_name == "nTSecurityDescriptor (relay victim templates)"
+
+
+@pytest.mark.parametrize("missing", [True, False])
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"disposition": 0x101},
+        {"security": descriptor(ace(AUTHENTICATED_USERS_SID, allow=False))},
+        {"published": False},
+        {"enrollment_flags": PEND_ALL_REQUESTS},
+        {"signatures": 1},
+        {"eku_oids": ("1.3.6.1.5.5.7.3.1",)},
+    ],
+)
+def test_known_block_still_blocks_path_with_unresolved_template_acl(missing, options) -> None:
+    snapshot = _with_unresolved_template(_snapshot(**options), missing)
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
+
+
+@pytest.mark.parametrize("permitted", [True, False])
+def test_alternative_template_paths_preserve_unknown_or_confirmed_access(permitted) -> None:
+    snapshot = _with_unresolved_template(_snapshot(), True)
+    alternative = _snapshot(enrollment_sid=DOMAIN_USERS if permitted else f"{DOMAIN_SID}-9999")
+    template = replace(
+        alternative.certificate_templates[0],
+        stable_id="alternative", name="Alternative", distinguished_name="CN=Alternative",
+    )
+    publication = replace(snapshot.publications[0], template_id=template.stable_id)
+    snapshot = replace(
+        snapshot,
+        certificate_templates=snapshot.certificate_templates + (template,),
+        publications=snapshot.publications + (publication,),
+    )
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    expected = ExploitabilityStatus.EXPLOITABLE if permitted else ExploitabilityStatus.UNKNOWN
+    assert finding.exploitability is expected
+    if permitted:
+        assert "Alternative (domain users)" in finding.exploitability_reason
+    else:
+        assert "ACL evidence is missing or incomplete" in finding.exploitability_reason
 
 
 @pytest.mark.parametrize(
