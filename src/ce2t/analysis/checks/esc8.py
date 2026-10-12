@@ -1,0 +1,195 @@
+from __future__ import annotations
+
+import hashlib
+
+from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.esc6 import ca_admits
+from ce2t.analysis.checks.template_exposure import published_ca_ids
+from ce2t.models import (
+    CertificateAuthority,
+    CertificateTemplate,
+    CollectionSnapshot,
+    EndpointProtocol,
+    EnrollmentEndpoint,
+    Evidence,
+    ExploitabilityStatus,
+    Finding,
+)
+from ce2t.models.constants import AUTHENTICATED_USERS_SID, EVERYONE_SID
+
+ENTERPRISE_DOMAIN_CONTROLLERS_SID = "S-1-5-9"
+DOMAIN_COMPUTERS_RID = 515
+DOMAIN_CONTROLLERS_RID = 516
+
+
+class ESC8Check(BaseCheck):
+    esc_id = "ESC8"
+    name = "NTLM relay to HTTP enrollment endpoints"
+
+    def evaluate(self, snapshot: CollectionSnapshot) -> list[Finding]:
+        findings: list[Finding] = []
+        for authority in sorted(
+            snapshot.certificate_authorities,
+            key=lambda candidate: (candidate.name.casefold(), candidate.stable_id),
+        ):
+            endpoints = relay_endpoints(snapshot, authority)
+            relayable = [endpoint for endpoint in endpoints if relay_status(endpoint)]
+            # NTLM confirmed but Extended Protection unknown is reported, not dropped.
+            unconfirmed = [
+                endpoint
+                for endpoint in endpoints
+                if endpoint.reachable and endpoint.ntlm_enabled and relay_status(endpoint) is None
+            ]
+            if not relayable and not unconfirmed:
+                continue
+            templates = relay_templates(snapshot, authority)
+            fingerprint = hashlib.sha256(f"ESC8|{authority.stable_id}".encode()).hexdigest()
+            evidence = [
+                Evidence(
+                    source_dn=authority.distinguished_name,
+                    attribute_name=f"Enrollment endpoint ({endpoint.source})",
+                    observed_value=f"{endpoint.url}: {_describe(endpoint)}",
+                    expected_secure_value="HTTPS only with EPA required, or NTLM disabled",
+                    explanation=(
+                        "Observed by unauthenticated NTLM negotiation and, over HTTPS, NTLM "
+                        "authentication with and without channel binding."
+                    ),
+                )
+                for endpoint in endpoints
+            ]
+            evidence.append(
+                Evidence(
+                    source_dn=authority.distinguished_name,
+                    attribute_name="certificateTemplates (relay victim authentication)",
+                    observed_value=", ".join(
+                        f"{template.name} ({', '.join(victims)})" for template, victims in templates
+                    )
+                    or "<none>",
+                    expected_secure_value="No relayable endpoint while such templates exist",
+                    explanation=(
+                        "Published authentication-capable templates without manager approval or "
+                        "authorized signatures that a coerced computer account can enroll in."
+                    ),
+                )
+            )
+            if not templates:
+                title = "ESC8 (precondition): Enrollment endpoint accepts relayed NTLM"
+            elif relayable:
+                title = "ESC8: NTLM relay to HTTP enrollment endpoint"
+            else:
+                title = "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM; EPA unknown"
+            findings.append(
+                Finding(
+                    id=f"{snapshot.scan_id}-{fingerprint[:12]}",
+                    fingerprint=fingerprint,
+                    scan_id=snapshot.scan_id,
+                    esc_id=self.esc_id,
+                    title=title,
+                    severity="high" if templates else "medium",
+                    confidence="high" if relayable else "low",
+                    exploitability=ExploitabilityStatus.UNKNOWN,
+                    exploitability_reason="Current-actor evaluation has not run",
+                    affected_object=authority.name,
+                    affected_reference=authority.distinguished_name,
+                    description=(
+                        "An HTTP enrollment endpoint of the CA accepts NTLM authentication "
+                        "without binding it to the TLS channel. Authentication coerced from a "
+                        "computer account, such as a domain controller, can be relayed to it to "
+                        "enroll a certificate that authenticates as that computer."
+                    ),
+                    remediation=(
+                        "Disable HTTP on the web enrollment and CES sites, require SSL, set "
+                        "Extended Protection for Authentication to Required, and disable NTLM "
+                        "for IIS where possible (KB5005413)."
+                    ),
+                    evidence=tuple(evidence),
+                    prerequisites=(
+                        "The actor can coerce a computer account to authenticate to a relay host",
+                        "The relay host can reach the enrollment endpoint",
+                        "A published authentication template is enrollable by the coerced "
+                        "computer account",
+                    ),
+                    exploit_module="exploit/esc8",
+                )
+            )
+        return findings
+
+
+def relay_status(endpoint: EnrollmentEndpoint) -> bool | None:
+    """Whether NTLM authentication relayed to the endpoint is accepted."""
+    if endpoint.reachable is False or endpoint.ntlm_enabled is False:
+        return False
+    if endpoint.reachable is not True or endpoint.ntlm_enabled is None:
+        return None
+    if endpoint.protocol is EndpointProtocol.HTTP:
+        # Channel binding needs TLS, so EPA cannot tie plain-HTTP NTLM to its channel.
+        return True
+    if endpoint.extended_protection is None:
+        return None
+    return not endpoint.extended_protection
+
+
+def relay_endpoints(
+    snapshot: CollectionSnapshot, authority: CertificateAuthority
+) -> tuple[EnrollmentEndpoint, ...]:
+    """HTTP(S) endpoints of this CA that can issue new certificates."""
+    return tuple(
+        endpoint
+        for endpoint in snapshot.enrollment_endpoints
+        if endpoint.ca_id == authority.stable_id
+        and endpoint.protocol in (EndpointProtocol.HTTP, EndpointProtocol.HTTPS)
+        and not endpoint.renewal_only
+    )
+
+
+def relay_victims(snapshot: CollectionSnapshot) -> tuple[tuple[str, frozenset[str]], ...]:
+    """Representative tokens of computer accounts that are commonly coerced."""
+    base = frozenset({EVERYONE_SID, AUTHENTICATED_USERS_SID})
+    domain_sid = snapshot.domain.domain_sid
+    controllers = base | {ENTERPRISE_DOMAIN_CONTROLLERS_SID}
+    computers = base
+    if domain_sid:
+        controllers |= {f"{domain_sid}-{DOMAIN_CONTROLLERS_RID}"}
+        computers |= {f"{domain_sid}-{DOMAIN_COMPUTERS_RID}"}
+    return (("domain controllers", controllers), ("domain computers", computers))
+
+
+def relay_templates(
+    snapshot: CollectionSnapshot, authority: CertificateAuthority
+) -> tuple[tuple[CertificateTemplate, tuple[str, ...]], ...]:
+    """Authentication templates on this CA that a coerced computer account can enroll in."""
+    victims = relay_victims(snapshot)
+    result = []
+    for template in sorted(snapshot.certificate_templates, key=lambda item: item.name):
+        descriptor = template.security_descriptor
+        if (
+            descriptor is None
+            or authority.stable_id not in published_ca_ids(snapshot, template.stable_id)
+            or not (template.client_authentication_enabled() or template.has_no_eku())
+            or template.requires_manager_approval()
+            or template.requires_authorized_signatures()
+        ):
+            continue
+        names = tuple(
+            name
+            for name, token in victims
+            if descriptor.can_enroll(token) and ca_admits(authority, token) is not False
+        )
+        if names:
+            result.append((template, names))
+    return tuple(result)
+
+
+def _describe(endpoint: EnrollmentEndpoint) -> str:
+    def text(value: bool | None) -> str:
+        return "unknown" if value is None else "yes" if value else "no"
+
+    epa = (
+        "n/a (HTTP)"
+        if endpoint.protocol is EndpointProtocol.HTTP
+        else text(endpoint.extended_protection)
+    )
+    return (
+        f"reachable={text(endpoint.reachable)}, NTLM={text(endpoint.ntlm_enabled)}, "
+        f"EPA required={epa}"
+    )

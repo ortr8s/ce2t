@@ -1,21 +1,29 @@
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from dataclasses import replace
+from urllib.parse import urlsplit
 
 from ce2t.codecs.ca_policy import parse_policy_acl
 from ce2t.enumeration.normalization import string_value
 from ce2t.enumeration.principal_resolver import PrincipalResolver
 from ce2t.exceptions import ConfigurationError
-from ce2t.models import CollectionSnapshot
+from ce2t.models import CollectionSnapshot, EndpointProtocol, EnrollmentEndpoint
 from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.http_endpoint import HTTPEndpointProber
 from ce2t.transport.interfaces import DirectoryTransport
+
+WEB_ENROLLMENT_SOURCE = "web-enrollment-probe"
 
 
 class CAAssessmentCollector:
-    def __init__(self, reader: CAPolicyReader | None = None) -> None:
+    def __init__(
+        self, reader: CAPolicyReader | None = None, prober: HTTPEndpointProber | None = None
+    ) -> None:
         self.reader = reader or CAPolicyReader()
+        self.prober = prober or HTTPEndpointProber()
 
     def enrich(
         self,
@@ -55,7 +63,67 @@ class CAAssessmentCollector:
                 )
             )
         snapshot = replace(snapshot, certificate_authorities=tuple(authorities))
+        snapshot = self._probe_endpoints(
+            snapshot, domain, credentials, ca_server, ca_address, progress
+        )
         return self._resolve_ca_trustees(snapshot, directory)
+
+    def _probe_endpoints(
+        self,
+        snapshot: CollectionSnapshot,
+        domain: str,
+        credentials: CredentialMaterial,
+        ca_server: str,
+        ca_address: str,
+        progress: Callable[[str], None],
+    ) -> CollectionSnapshot:
+        """Observe NTLM relay conditions on published CES URLs and each CA's /certsrv."""
+        endpoints = list(snapshot.enrollment_endpoints)
+        known = {endpoint.url.casefold() for endpoint in endpoints}
+        for ca in snapshot.certificate_authorities:
+            if not ca.dns_host_name:
+                continue
+            for protocol in (EndpointProtocol.HTTP, EndpointProtocol.HTTPS):
+                url = f"{protocol.value}://{ca.dns_host_name}/certsrv/"
+                if url.casefold() not in known:
+                    endpoints.append(
+                        EnrollmentEndpoint(
+                            stable_id=hashlib.sha256(f"{ca.stable_id}|{url}".encode()).hexdigest(),
+                            ca_id=ca.stable_id,
+                            protocol=protocol,
+                            url=url,
+                            source=WEB_ENROLLMENT_SOURCE,
+                        )
+                    )
+        observed = []
+        for endpoint in endpoints:
+            if endpoint.protocol not in (EndpointProtocol.HTTP, EndpointProtocol.HTTPS):
+                observed.append(endpoint)
+                continue
+            host = urlsplit(endpoint.url).hostname or ""
+            address = ca_address if ca_server and host.casefold() == ca_server.casefold() else ""
+            progress(f"Probing enrollment endpoint: {endpoint.url}")
+            observation = self.prober.observe(endpoint.url, domain, credentials, address=address)
+            for error in observation.errors:
+                progress(f"Enrollment endpoint {endpoint.url}: {error}")
+            if endpoint.source == WEB_ENROLLMENT_SOURCE and (
+                observation.present is False or observation.reachable is False
+            ):
+                continue  # Web enrollment is not installed, or nothing listens on the port.
+            observed.append(
+                replace(
+                    endpoint,
+                    reachable=observation.reachable,
+                    ntlm_enabled=observation.ntlm_enabled,
+                    extended_protection=observation.extended_protection,
+                )
+            )
+        return replace(
+            snapshot,
+            enrollment_endpoints=tuple(
+                sorted(observed, key=lambda item: (item.url.casefold(), item.stable_id))
+            ),
+        )
 
     @staticmethod
     def _resolve_ca_trustees(

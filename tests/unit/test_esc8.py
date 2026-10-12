@@ -1,0 +1,212 @@
+from dataclasses import replace
+
+import pytest
+from conftest import DOMAIN_SID, snapshot_factory
+from test_ca_policy import ace, descriptor
+
+from ce2t.analysis.checks.esc8 import ESC8Check
+from ce2t.analysis.esc_analyzer import ESCAnalyzer
+from ce2t.application.ca_assessment import WEB_ENROLLMENT_SOURCE, CAAssessmentCollector
+from ce2t.models import EndpointProtocol, EnrollmentEndpoint, ExploitabilityStatus
+from ce2t.models.ca_policy import CAServicePolicy
+from ce2t.models.constants import PEND_ALL_REQUESTS
+from ce2t.transport.auth import CredentialMaterial
+from ce2t.transport.http_endpoint import EndpointObservation
+
+DOMAIN_COMPUTERS = f"{DOMAIN_SID}-515"
+HTTP_URL = "http://ca01.example.test/certsrv/"
+HTTPS_URL = "https://ca01.example.test/certsrv/"
+
+
+def _endpoint(url=HTTP_URL, **observed):
+    protocol = EndpointProtocol.HTTPS if url.startswith("https") else EndpointProtocol.HTTP
+    values = {"reachable": True, "ntlm_enabled": True, "extended_protection": None}
+    values.update(observed)
+    return EnrollmentEndpoint(
+        stable_id=f"endpoint-{url}",
+        ca_id="ca-guid",
+        protocol=protocol,
+        url=url,
+        source=WEB_ENROLLMENT_SOURCE,
+        **values,
+    )
+
+
+def _snapshot(*endpoints, enrollment_sid=DOMAIN_COMPUTERS, security=None, **factory):
+    snapshot = snapshot_factory(enrollment_sid=enrollment_sid, name_flags=0, **factory)
+    authority = snapshot.certificate_authorities[0]
+    if security is not None:
+        authority = replace(authority, service_policy=CAServicePolicy(security=security))
+    return replace(
+        snapshot,
+        certificate_authorities=(authority,),
+        enrollment_endpoints=endpoints if endpoints else (_endpoint(),),
+    )
+
+
+def test_http_web_enrollment_with_ntlm_is_exploitable() -> None:
+    snapshot = _snapshot()
+
+    raw = ESC8Check().evaluate(snapshot)
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert raw[0].exploitability is ExploitabilityStatus.UNKNOWN
+    assert finding.title == "ESC8: NTLM relay to HTTP enrollment endpoint"
+    assert (finding.severity, finding.confidence) == ("high", "high")
+    assert finding.affected_object == "TEST-CA"
+    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert "ESC1 (domain computers)" in finding.exploitability_reason
+    assert "no computer was coerced" in finding.exploitability_reason
+    assert finding.evidence[0].observed_value == (
+        f"{HTTP_URL}: reachable=yes, NTLM=yes, EPA required=n/a (HTTP)"
+    )
+    assert finding.evidence[-1].observed_value == "ESC1 (domain computers)"
+
+
+def test_https_without_required_epa_is_exploitable() -> None:
+    snapshot = _snapshot(_endpoint(HTTPS_URL, extended_protection=False))
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert "EPA required=no" in finding.evidence[0].observed_value
+
+
+def test_domain_controller_victim_is_named() -> None:
+    snapshot = _snapshot(enrollment_sid="S-1-5-9")
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert "ESC1 (domain controllers)" in finding.exploitability_reason
+
+
+def test_https_with_unknown_epa_is_reported_unconfirmed() -> None:
+    snapshot = _snapshot(_endpoint(HTTPS_URL))
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.title.startswith("ESC8 (unconfirmed)")
+    assert finding.confidence == "low"
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert HTTPS_URL in finding.exploitability_reason
+
+
+def test_safe_endpoints_are_listed_beside_the_relayable_one() -> None:
+    snapshot = _snapshot(_endpoint(), _endpoint(HTTPS_URL, extended_protection=True))
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert HTTPS_URL not in finding.exploitability_reason
+    assert "EPA required=yes" in finding.evidence[1].observed_value
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        _endpoint(HTTPS_URL, extended_protection=True),
+        _endpoint(ntlm_enabled=False),
+        _endpoint(reachable=False),
+        _endpoint(ntlm_enabled=None),
+        _endpoint(reachable=None),
+        replace(_endpoint(), renewal_only=True),
+        replace(_endpoint(), ca_id="other-ca"),
+        replace(_endpoint(), protocol=EndpointProtocol.RPC),
+    ],
+)
+def test_no_ntlm_accepting_enrollment_endpoint_produces_no_finding(endpoint) -> None:
+    assert ESC8Check().evaluate(_snapshot(endpoint)) == []
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        _snapshot(enrollment_sid=f"{DOMAIN_SID}-513"),
+        _snapshot(enrollment_flags=PEND_ALL_REQUESTS),
+        _snapshot(signatures=1),
+        _snapshot(eku_oids=("1.3.6.1.5.5.7.3.1",)),
+        _snapshot(published=False),
+        _snapshot(security=descriptor(ace(DOMAIN_COMPUTERS, allow=False))),
+    ],
+)
+def test_relay_without_victim_template_is_a_precondition(snapshot) -> None:
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.title.startswith("ESC8 (precondition)")
+    assert finding.severity == "medium"
+    assert finding.exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
+    assert finding.evidence[-1].observed_value == "<none>"
+
+
+def test_incomplete_evidence_is_unknown_not_safe() -> None:
+    snapshot = _snapshot(enrollment_sid=f"{DOMAIN_SID}-513", complete=False)
+
+    finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
+
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert "incomplete" in finding.exploitability_reason
+
+
+class Prober:
+    def __init__(self, observations):
+        self.observations = observations
+        self.calls = []
+
+    def observe(self, url, domain, credentials, *, address=""):
+        self.calls.append((url, address))
+        return self.observations.get(url, EndpointObservation(errors=("HTTP probe timed out",)))
+
+
+def test_collector_probes_published_and_web_enrollment_urls() -> None:
+    ces = replace(
+        _endpoint("https://ces.example.test/CES", reachable=None, ntlm_enabled=None),
+        source="msPKI-Enrollment-Servers",
+    )
+    snapshot = replace(snapshot_factory(), enrollment_endpoints=(ces,))
+    prober = Prober(
+        {
+            HTTP_URL: EndpointObservation(present=True, reachable=True, ntlm_enabled=True),
+            HTTPS_URL: EndpointObservation(present=False, reachable=True, ntlm_enabled=False),
+            ces.url: EndpointObservation(present=False, reachable=True, ntlm_enabled=False),
+        }
+    )
+    progress = []
+
+    result = CAAssessmentCollector(prober=prober)._probe_endpoints(
+        snapshot,
+        "example.test",
+        CredentialMaterial("operator", "secret"),
+        "ca01.example.test",
+        "192.0.2.50",
+        progress.append,
+    )
+
+    # The CA_TARGET override applies only to the CA host; a 404 CES URL is still recorded.
+    assert sorted(prober.calls) == [
+        (HTTP_URL, "192.0.2.50"),
+        (HTTPS_URL, "192.0.2.50"),
+        (ces.url, ""),
+    ]
+    by_url = {endpoint.url: endpoint for endpoint in result.enrollment_endpoints}
+    assert set(by_url) == {HTTP_URL, ces.url}
+    assert by_url[HTTP_URL].ntlm_enabled is True
+    assert by_url[HTTP_URL].source == WEB_ENROLLMENT_SOURCE
+    assert by_url[ces.url].ntlm_enabled is False
+
+
+def test_collector_keeps_unanswered_web_enrollment_as_unknown() -> None:
+    progress = []
+
+    result = CAAssessmentCollector(prober=Prober({}))._probe_endpoints(
+        snapshot_factory(),
+        "example.test",
+        CredentialMaterial("operator", "s"),
+        "",
+        "",
+        progress.append,
+    )
+
+    assert {endpoint.url for endpoint in result.enrollment_endpoints} == {HTTP_URL, HTTPS_URL}
+    assert all(endpoint.ntlm_enabled is None for endpoint in result.enrollment_endpoints)
+    assert f"Enrollment endpoint {HTTP_URL}: HTTP probe timed out" in progress
+    assert ESC8Check().evaluate(result) == []

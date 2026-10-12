@@ -40,6 +40,7 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
 
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", resolve)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
     reads = []
 
     def collect(self, ca, domain, credentials, **kwargs):
@@ -133,6 +134,7 @@ def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, with
     )
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
     calls = []
 
     class Reader:
