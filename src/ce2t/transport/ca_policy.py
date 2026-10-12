@@ -174,6 +174,7 @@ def _available_fields(policy: CAServicePolicy) -> tuple[str, ...]:
             "security",
             "agent_restrictions",
             "restrictions_enabled",
+            "officer_restrictions_enabled",
             "policy_module",
             "request_disposition",
             "edit_flags",

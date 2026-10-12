@@ -37,6 +37,7 @@ class CAServicePolicy:
     rrp_connection_status: int | None = None
     service_actions: tuple[str, ...] = ()
     agent_restrictions_observation: AgentRestrictionObservation | None = None
+    officer_restrictions_enabled: bool | None = None
 
     def uses_default_policy_module(self) -> bool:
         return self.policy_module == MICROSOFT_DEFAULT_POLICY_MODULE
@@ -99,4 +100,5 @@ def policy_from_dict(value: dict[str, Any]) -> CAServicePolicy:
             AgentRestrictionObservation(**value["agent_restrictions_observation"])
             if value.get("agent_restrictions_observation") is not None else None
         ),
+        officer_restrictions_enabled=value.get("officer_restrictions_enabled"),
     )

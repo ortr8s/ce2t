@@ -15,20 +15,27 @@ def ca_service_access(data: bytes, token: frozenset[str], right: int) -> bool | 
     entries = parse_policy_acl(data)
     if entries is None:
         return True
-    uncertain = False
+    unresolved_allow = unresolved_deny = False
     for ace in entries:
         if ace.flags & 8:
             continue
+        grants = bool(ace.mask & right)
         # Generic mappings and host-local group memberships are not guessed.
-        if ace.mask & 0xF0000000:
-            uncertain = True
-        if not ace.mask & right:
+        if not grants and not ace.mask & 0xF0000000:
             continue
-        if ace.sid in token:
-            return None if uncertain else ace.allow
-        if _unresolved_membership(ace.sid, token):
-            uncertain = True
-    return None if uncertain else False
+        member = ace.sid in token
+        if not member and not _unresolved_membership(ace.sid, token):
+            continue
+        if member and grants:
+            # Only an earlier unresolved ACE of the opposite effect can change the outcome.
+            if ace.allow:
+                return None if unresolved_deny else True
+            return None if unresolved_allow else False
+        if ace.allow:
+            unresolved_allow = True
+        else:
+            unresolved_deny = True
+    return None if unresolved_allow else False
 
 
 def agent_access(

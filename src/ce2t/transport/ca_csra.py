@@ -163,6 +163,7 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                 parse_policy_acl(descriptor, agents=True)
             policy = replace(
                 policy, restrictions_enabled=enabled, agent_restrictions=descriptor,
+                officer_restrictions_enabled=bool(reply["pfEnabled"]),
                 agent_restrictions_observation=AgentRestrictionObservation(
                     "MS-CSRA", "present" if enabled else "disabled"
                 ),

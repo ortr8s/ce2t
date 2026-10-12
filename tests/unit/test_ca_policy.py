@@ -65,6 +65,13 @@ TOKEN = frozenset({USER_SID, DOMAIN_USERS_SID, "S-1-5-11", "S-1-1-0"})
         (descriptor(ace(mask=0x100)), False),
         (descriptor(ace(mask=0x10000000)), None),
         (descriptor(ace("S-1-5-32-555")), None),
+        # An unresolved ACE only taints a later match of the opposite effect.
+        (descriptor(ace("S-1-5-32-555"), ace()), True),
+        (descriptor(ace("S-1-5-32-555", allow=False), ace()), None),
+        (descriptor(ace("S-1-5-32-555"), ace(allow=False)), None),
+        (descriptor(ace(mask=0x10000000), ace()), True),
+        (descriptor(ace(mask=0x10000200)), True),
+        (descriptor(ace("S-1-5-21-111-222-333-1101", mask=0x10000000)), False),
     ],
 )
 def test_ca_service_acl(sd, expected):
@@ -151,6 +158,7 @@ def test_serialized_policy_preserves_unknown_and_false():
         policy = CAServicePolicy(
             security=descriptor(ace()),
             restrictions_enabled=enabled,
+            officer_restrictions_enabled=enabled,
             agent_restrictions=descriptor(),
             errors=("unreadable field",),
             reader_identity="auditor@example.test",
@@ -189,6 +197,7 @@ def test_absence_observation_roundtrips_but_old_errors_are_not_reinterpreted():
     })
     assert legacy.restrictions_enabled is None
     assert legacy.agent_restrictions_observation is None
+    assert legacy.officer_restrictions_enabled is None
 
 
 def test_rpc_failure_does_not_echo_stderr(monkeypatch):

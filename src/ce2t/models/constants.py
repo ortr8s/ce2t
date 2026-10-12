@@ -20,6 +20,7 @@ CT_FLAG_SUBJECT_REQUIRE_COMMON_NAME = 0x40000000
 
 # CA service access rights (MS-CSRA 2.2.1.11.1); not directory-service access masks.
 CA_ACCESS_ADMIN = 0x00000001  # ManageCA
+CA_ACCESS_OFFICER = 0x00000002  # ManageCertificates (issue and manage certificates)
 CA_ACCESS_ENROLL = 0x00000200
 
 # CA policy module RequestDisposition (certpol.h).

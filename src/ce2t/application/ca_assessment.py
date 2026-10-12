@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
+from ce2t.codecs.ca_policy import parse_policy_acl
 from ce2t.enumeration.normalization import string_value
 from ce2t.enumeration.principal_resolver import PrincipalResolver
 from ce2t.exceptions import ConfigurationError
@@ -54,7 +55,35 @@ class CAAssessmentCollector:
                 )
             )
         snapshot = replace(snapshot, certificate_authorities=tuple(authorities))
-        return snapshot
+        return self._resolve_ca_trustees(snapshot, directory)
+
+    @staticmethod
+    def _resolve_ca_trustees(
+        snapshot: CollectionSnapshot, directory: DirectoryTransport
+    ) -> CollectionSnapshot:
+        known = {principal.sid.upper() for principal in snapshot.principals}
+        sids: set[str] = set()
+        for ca in snapshot.certificate_authorities:
+            security = ca.service_policy.security if ca.service_policy else None
+            try:
+                entries = parse_policy_acl(security) if security is not None else None
+            except (ValueError, UnicodeError):
+                continue
+            sids.update(ace.sid.upper() for ace in entries or ())
+        sids -= known
+        if not sids:
+            return snapshot
+        resolver = PrincipalResolver(directory, snapshot.domain)
+        resolved, errors = resolver.resolve_many(sids)
+        errors += tuple(resolver.collection_errors)
+        principals = {principal.sid.upper(): principal for principal in snapshot.principals}
+        principals.update((principal.sid.upper(), principal) for principal in resolved)
+        return replace(
+            snapshot,
+            principals=tuple(principals[sid] for sid in sorted(principals)),
+            collection_errors=snapshot.collection_errors + errors,
+            complete=snapshot.complete and not errors,
+        )
 
     @staticmethod
     def _resolve_target(
