@@ -108,6 +108,8 @@ class ESC8Check(BaseCheck):
                         "The relay host can reach the enrollment endpoint",
                         "A published authentication template is enrollable by the coerced "
                         "computer account",
+                        "The CA service permits enrollment by that computer account and "
+                        "issues the request without manual approval",
                     ),
                     exploit_module="exploit/esc8",
                 )
