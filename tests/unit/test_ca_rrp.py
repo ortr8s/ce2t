@@ -156,6 +156,9 @@ def fake_registry(monkeypatch, overrides=None):
         "RequestDisposition": (ca_rrp.rrp.REG_DWORD, 1),
         "EditFlags": (ca_rrp.rrp.REG_DWORD, 0x0011014E),
         "DisableExtensionList": (ca_rrp.rrp.REG_MULTI_SZ, "\0"),
+        "OfficerRights": ca_rrp.rrp.DCERPCSessionError(
+            error_code=system_errors.ERROR_FILE_NOT_FOUND
+        ),
     }
     values.update(overrides or {})
     dce = SimpleNamespace(
@@ -231,6 +234,7 @@ def test_rrp_reads_only_ca_values_with_session_identity_and_closes_handles(
     assert {item[1] for item in calls if item[0] == "query"} == {
         "Security",
         "EnrollmentAgentRights",
+        "OfficerRights",
         "Active",
         "RequestDisposition",
         "EditFlags",
@@ -323,6 +327,54 @@ def test_missing_dcom_disabled_extensions_are_recovered_from_registry(monkeypatc
     assert policy.disabled_extensions == ("1.3.6.1.4.1.311.25.2",)
     assert dict(policy.field_sources)["disabled_extensions"] == "RRP"
     assert dict(policy.field_sources)["edit_flags"] == "MS-CSRA"
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (ca_rrp.rrp.DCERPCSessionError(error_code=system_errors.ERROR_FILE_NOT_FOUND), False),
+        ((ca_rrp.rrp.REG_BINARY, descriptor(ace())), True),
+    ],
+)
+def test_officer_rights_presence_is_the_restriction_state(monkeypatch, value, expected):
+    fake_registry(monkeypatch, {"OfficerRights": value})
+    policy = ca_rrp.collect(PAYLOAD)
+    assert policy.officer_restrictions_enabled is expected
+    assert not policy.errors
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ca_rrp.rrp.DCERPCSessionError(error_code=system_errors.ERROR_ACCESS_DENIED),
+        (ca_rrp.rrp.REG_BINARY, b"bad"),
+        (ca_rrp.rrp.REG_BINARY, descriptor(ace()) + b"\0"),
+        (ca_rrp.rrp.REG_SZ, "wrong type"),
+    ],
+)
+def test_unreadable_or_invalid_officer_rights_stay_unknown(monkeypatch, value):
+    fake_registry(monkeypatch, {"OfficerRights": value})
+    policy = ca_rrp.collect(PAYLOAD)
+    assert policy.officer_restrictions_enabled is None
+    assert policy.security is not None
+    assert policy.errors
+
+
+def test_missing_dcom_officer_state_is_recovered_from_registry(monkeypatch):
+    policies = iter([
+        complete_policy(security=None, errors=("GetCASecurity access denied",)),
+        complete_policy(officer_restrictions_enabled=False),
+    ])
+    monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(lambda *args: next(policies)))
+    policy = CAPolicyReader().collect(
+        CertificateAuthority("ca", "CA", "ca.example.test", "", ()),
+        "example.test",
+        CredentialMaterial("user", "secret"),
+    )
+    assert policy.security == descriptor(ace())
+    assert policy.officer_restrictions_enabled is False
+    assert dict(policy.field_sources)["security"] == "RRP"
+    assert dict(policy.field_sources)["officer_restrictions_enabled"] == "RRP"
+
 
 def test_missing_parent_ca_key_does_not_prove_absent_restrictions(monkeypatch):
     calls, _ = fake_registry(monkeypatch)

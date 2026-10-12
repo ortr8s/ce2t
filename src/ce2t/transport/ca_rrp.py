@@ -8,7 +8,7 @@ from impacket import system_errors
 from impacket.dcerpc.v5 import rrp
 from impacket.smbconnection import SessionError
 
-from ce2t.codecs.ca_policy import parse_policy_acl
+from ce2t.codecs.ca_policy import descriptor_size, parse_policy_acl
 from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
 from ce2t.models.constants import MICROSOFT_DEFAULT_POLICY_MODULE
 from ce2t.transport.ca_rrp_recovery import trigger_winreg
@@ -119,6 +119,20 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
                         "RRP", "invalid"
                     ),
                 )
+        try:
+            officers = query(ca_key, "OfficerRights", rrp.REG_BINARY)
+            # Enabled restrictions alone keep ESC7 unknown.
+            if not isinstance(officers, bytes) or descriptor_size(officers) != len(officers):
+                raise ValueError("Invalid officer rights value")
+            policy = replace(policy, officer_restrictions_enabled=True)
+        except rrp.DCERPCSessionError as exc:
+            # Only absence on the open CA key means disabled.
+            if error_code(exc) == system_errors.ERROR_FILE_NOT_FOUND:
+                policy = replace(policy, officer_restrictions_enabled=False)
+            else:
+                errors.append(error_text("OfficerRights", exc))
+        except Exception as exc:
+            errors.append(error_text("OfficerRights", exc))
         try:
             modules = open_key(path + "\\PolicyModules")
             active = query(modules, "Active", rrp.REG_SZ)
