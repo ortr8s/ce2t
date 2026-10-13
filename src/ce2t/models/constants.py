@@ -30,6 +30,9 @@ REQDISP_MASK = 0x000000FF
 REQDISP_PENDINGFIRST = 0x00000100
 # Policy module EditFlags: honour SAN request attributes on any template (ESC6).
 EDITF_ATTRIBUTESUBJECTALTNAME2 = 0x00040000
+# CA InterfaceFlags (certsrv.h): ICertPassage disabled, and packet privacy required (ESC11).
+IF_NORPCICERTREQUEST = 0x00000008
+IF_ENFORCEENCRYPTICERTREQUEST = 0x00000200
 # szOID_NTDS_CA_SECURITY_EXT: the requester-SID extension; CA-wide removal is ESC16.
 SZOID_NTDS_CA_SECURITY_EXT = "1.3.6.1.4.1.311.25.2"
 

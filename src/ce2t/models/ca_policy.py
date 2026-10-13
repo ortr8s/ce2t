@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from ce2t.models.constants import (
     EDITF_ATTRIBUTESUBJECTALTNAME2,
+    IF_ENFORCEENCRYPTICERTREQUEST,
+    IF_NORPCICERTREQUEST,
     MICROSOFT_DEFAULT_POLICY_MODULE,
     REQDISP_ISSUE,
     REQDISP_MASK,
@@ -31,6 +33,7 @@ class CAServicePolicy:
     request_disposition: int | None = None
     edit_flags: int | None = None
     disabled_extensions: tuple[str, ...] | None = None
+    interface_flags: int | None = None
     errors: tuple[str, ...] = ()
     reader_identity: str = ""
     field_sources: tuple[tuple[str, str], ...] = ()
@@ -65,6 +68,12 @@ class CAServicePolicy:
             return None
         return SZOID_NTDS_CA_SECURITY_EXT in self.disabled_extensions
 
+    def accepts_unencrypted_rpc_requests(self) -> bool | None:
+        """None when InterfaceFlags was not collected."""
+        if self.interface_flags is None:
+            return None
+        return not self.interface_flags & (IF_ENFORCEENCRYPTICERTREQUEST | IF_NORPCICERTREQUEST)
+
 
 def policy_to_dict(policy: CAServicePolicy) -> dict[str, Any]:
     result = asdict(policy)
@@ -91,6 +100,7 @@ def policy_from_dict(value: dict[str, Any]) -> CAServicePolicy:
             if value.get("disabled_extensions") is not None
             else None
         ),
+        interface_flags=value.get("interface_flags"),
         errors=tuple(value.get("errors", ())),
         reader_identity=value.get("reader_identity", ""),
         field_sources=tuple(tuple(item) for item in value.get("field_sources", ())),

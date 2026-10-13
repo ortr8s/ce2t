@@ -134,6 +134,13 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
         except Exception as exc:
             errors.append(error_text("OfficerRights", exc))
         try:
+            interface_flags = query(ca_key, "InterfaceFlags", rrp.REG_DWORD)
+            if not isinstance(interface_flags, int) or not 0 <= interface_flags <= 0xFFFFFFFF:
+                raise ValueError("Invalid interface flags")
+            policy = replace(policy, interface_flags=interface_flags)
+        except Exception as exc:
+            errors.append(error_text("CA InterfaceFlags", exc))
+        try:
             modules = open_key(path + "\\PolicyModules")
             active = query(modules, "Active", rrp.REG_SZ)
             if not isinstance(active, str):

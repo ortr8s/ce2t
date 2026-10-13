@@ -12,6 +12,7 @@ from ce2t.analysis.checks.esc6 import ESC6Check
 from ce2t.analysis.checks.esc7 import ESC7Check
 from ce2t.analysis.checks.esc8 import ESC8Check
 from ce2t.analysis.checks.esc9 import ESC9Check
+from ce2t.analysis.checks.esc11 import ESC11Check
 from ce2t.analysis.checks.esc16 import ESC16Check
 from ce2t.analysis.exploitability import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
@@ -25,7 +26,7 @@ class CheckRegistry:
             if checks is not None
             else (
                 ESC1Check(), ESC2Check(), ESC3Check(), ESC4Check(), ESC5Check(), ESC6Check(),
-                ESC7Check(), ESC8Check(), ESC9Check(), ESC16Check(),
+                ESC7Check(), ESC8Check(), ESC9Check(), ESC11Check(), ESC16Check(),
             )
         )
         self._checks: dict[str, BaseCheck] = {}

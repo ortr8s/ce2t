@@ -285,6 +285,17 @@ def test_edit_flags_roundtrip_and_legacy_rows_stay_unknown():
     assert policy_from_dict({}).allows_requester_san() is None
 
 
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [(0x641, False), (0x441, True), (0x0, True), (0x449, False), (None, None)],
+)
+def test_interface_flags_roundtrip_and_decode_unencrypted_rpc(flags, expected):
+    policy = CAServicePolicy(interface_flags=flags)
+    assert policy_from_dict(policy_to_dict(policy)) == policy
+    assert policy.accepts_unencrypted_rpc_requests() is expected
+    assert policy_from_dict({}).accepts_unencrypted_rpc_requests() is None
+
+
 def test_disabled_extensions_roundtrip_and_legacy_rows_stay_unknown():
     from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT
 

@@ -179,6 +179,7 @@ def _available_fields(policy: CAServicePolicy) -> tuple[str, ...]:
             "request_disposition",
             "edit_flags",
             "disabled_extensions",
+            "interface_flags",
         )
         if getattr(policy, name) is not None and getattr(policy, name) != ""
     )
@@ -193,5 +194,6 @@ def _needs_fallback(policy: CAServicePolicy) -> bool:
         or policy.request_disposition is None
         or policy.edit_flags is None
         or policy.disabled_extensions is None
+        or policy.interface_flags is None
         or bool(policy.errors)
     )
