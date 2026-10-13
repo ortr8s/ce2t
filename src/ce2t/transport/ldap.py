@@ -160,6 +160,58 @@ class Ldap3DirectoryTransport:
         self.close()
 
 
+def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
+    """Read RootDSE from DC_IP anonymously, before any credentials are sent.
+
+    The certificate is not validated here because the DC host name is not known yet;
+    the authenticated connection validates it against the name learned here.
+    """
+    tls = (
+        Tls(validate=ssl.CERT_NONE, version=ssl.PROTOCOL_TLS_CLIENT)
+        if settings.use_ldaps
+        else None
+    )
+    server = Server(
+        settings.dc_ip,
+        port=636 if settings.use_ldaps else 389,
+        use_ssl=settings.use_ldaps,
+        tls=tls,
+        connect_timeout=settings.connect_timeout,
+        get_info=NONE,
+    )
+    connection = Connection(
+        server,
+        auto_referrals=False,
+        check_names=False,
+        read_only=True,
+        raise_exceptions=True,
+        receive_timeout=max(1, int(settings.connect_timeout)),
+    )
+    try:
+        connection.open()
+        connection.search(
+            search_base="",
+            search_filter="(objectClass=*)",
+            search_scope=BASE,
+            attributes=["dnsHostName", "defaultNamingContext"],
+        )
+        result = next(
+            (item for item in connection.response if item.get("type") == "searchResEntry"),
+            None,
+        )
+    except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
+        raise TransportError(f"RootDSE read failed ({exc.__class__.__name__})") from exc
+    finally:
+        _safe_unbind(connection)
+    if result is None:
+        raise TransportError("RootDSE returned no entry")
+    return RawDirectoryEntry(
+        dn="",
+        attributes=dict(result.get("attributes", {})),
+        raw_attributes=dict(result.get("raw_attributes", {})),
+    )
+
+
 def _safe_unbind(connection: Connection) -> None:
     with suppress(LDAPException, OSError):
         connection.unbind()

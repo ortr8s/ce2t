@@ -150,12 +150,20 @@ def test_show_options_marks_required_and_optional_settings(tmp_path: Path) -> No
 
 
 def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkeypatch) -> None:
-    from ce2t.transport import dc_resolution
+    from ce2t.application import dc_resolution
+    from ce2t.transport.interfaces import RawDirectoryEntry
 
     monkeypatch.setattr(
         dc_resolution.socket,
         "getaddrinfo",
         lambda host, port, type=0: [(2, 1, 6, "", ("192.0.2.10", 0))],
+    )
+    monkeypatch.setattr(
+        dc_resolution,
+        "read_root_dse",
+        lambda settings: RawDirectoryEntry(
+            "", {"defaultNamingContext": ["DC=lab,DC=example"]}, {}
+        ),
     )
     session = PlaintextSession()
     output = StringIO()
@@ -169,7 +177,7 @@ def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkey
         shell.dispatch("connect")
         rendered = output.getvalue()
         assert "DC_IP resolved from dc02.lab.example: 192.0.2.10" in rendered
-        assert "DOMAIN derived from dc02.lab.example: lab.example" in rendered
+        assert "DOMAIN from RootDSE of 192.0.2.10: lab.example" in rendered
         assert (session.settings.dc_ip, session.settings.domain) == ("192.0.2.10", "lab.example")
         assert context.connection_values["DOMAIN"] == ""
     finally:

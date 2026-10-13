@@ -7,7 +7,7 @@ import pytest
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
-from ce2t.transport.ldap import Ldap3DirectoryTransport
+from ce2t.transport.ldap import Ldap3DirectoryTransport, read_root_dse
 
 
 class FakeTls:
@@ -200,3 +200,74 @@ def test_base_search_does_not_send_paged_results_control() -> None:
 
     assert entries[0].value("defaultNamingContext") == "DC=example,DC=test"
     assert connection.search_kwargs["search_scope"] == "BASE"
+
+
+class AnonymousConnection:
+    fail_open = False
+    instances: list[AnonymousConnection] = []
+
+    def __init__(self, server, **kwargs):
+        type(self).instances.append(self)
+        self.kwargs = kwargs
+        self.search_kwargs = None
+        self.unbound = False
+        self.response = [
+            {"type": "searchResRef"},
+            {
+                "type": "searchResEntry",
+                "dn": "",
+                "attributes": {
+                    "dnsHostName": ["dc02.example.test"],
+                    "defaultNamingContext": ["DC=example,DC=test"],
+                },
+                "raw_attributes": {},
+            },
+        ]
+
+    def open(self):
+        if self.fail_open:
+            raise OSError("fixture connection failure")
+
+    def search(self, **kwargs):
+        self.search_kwargs = kwargs
+        return True
+
+    def unbind(self):
+        self.unbound = True
+
+
+@pytest.mark.parametrize(("use_ldaps", "port"), [(True, 636), (False, 389)])
+def test_root_dse_is_read_anonymously_on_the_configured_port(
+    monkeypatch, use_ldaps, port
+) -> None:
+    monkeypatch.setattr("ce2t.transport.ldap.Tls", FakeTls)
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", AnonymousConnection)
+    AnonymousConnection.instances = []
+
+    entry = read_root_dse(
+        ConnectionSettings(
+            dc_ip="192.0.2.10", dc_host_name="", domain="", use_ldaps=use_ldaps
+        )
+    )
+
+    connection = AnonymousConnection.instances[0]
+    assert entry.value("dnsHostName") == ["dc02.example.test"]
+    assert "user" not in connection.kwargs and "password" not in connection.kwargs
+    assert connection.search_kwargs["search_base"] == ""
+    assert connection.search_kwargs["search_scope"] == "BASE"
+    assert connection.unbound
+    assert FakeServer.last_kwargs["port"] == port
+    if use_ldaps:
+        assert FakeTls.last_kwargs["validate"] == ssl.CERT_NONE
+
+
+def test_root_dse_failure_is_a_transport_error(monkeypatch) -> None:
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", AnonymousConnection)
+    monkeypatch.setattr(AnonymousConnection, "fail_open", True)
+
+    with pytest.raises(TransportError, match=r"RootDSE read failed \(OSError\)"):
+        read_root_dse(
+            ConnectionSettings(dc_ip="192.0.2.10", dc_host_name="", domain="", use_ldaps=False)
+        )

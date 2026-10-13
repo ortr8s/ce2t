@@ -37,10 +37,10 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     ),
     "DC_HOST_NAME": (
         "one of",
-        "Domain controller FQDN, validated against its LDAPS certificate. Taken from the "
-        "PTR record of DC_IP when unset.",
+        "Domain controller FQDN, validated against its LDAPS certificate. Read from the "
+        "DC's RootDSE when unset; set it explicitly for strict validation.",
     ),
-    "DOMAIN": ("no", "AD DNS domain. Derived from the DC host name when unset."),
+    "DOMAIN": ("no", "AD DNS domain. Read from the DC's RootDSE when unset."),
     "USERNAME": ("yes", "Account to authenticate as (sAMAccountName or UPN)."),
     "AUTH_METHOD": (
         "no",

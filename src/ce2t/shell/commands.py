@@ -2,12 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.exceptions import ConfigurationError
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.transport.auth import AuthMethod, CredentialMaterial
-from ce2t.transport.dc_resolution import resolve_domain_controller
 
 
 class Command(BaseCommand):
