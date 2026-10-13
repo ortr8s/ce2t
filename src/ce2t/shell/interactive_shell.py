@@ -5,7 +5,6 @@ import shlex
 from collections.abc import Callable
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import WordCompleter
 from prompt_toolkit.history import InMemoryHistory
 
 from ce2t.application.runtime_context import RuntimeContext
@@ -14,6 +13,7 @@ from ce2t.exceptions import CE2TError
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import CommandRegistry
 from ce2t.shell.commands import build_command_registry
+from ce2t.shell.completer import ShellCompleter
 
 
 class InteractiveShell:
@@ -30,9 +30,7 @@ class InteractiveShell:
         )
         self.session: PromptSession[str] = PromptSession(
             history=InMemoryHistory(),
-            completer=WordCompleter(
-                [command.name for command in self.registry.all()], ignore_case=True
-            ),
+            completer=ShellCompleter(context, self.registry),
         )
 
     @classmethod
