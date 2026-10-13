@@ -25,7 +25,7 @@ def test_session_manager_clears_caller_secret(monkeypatch) -> None:
     manager = SessionManager()
     manager.connect(
         ConnectionSettings(
-            target="192.0.2.10", server_name="dc.example.test", domain="example.test"
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
         ),
         credentials,
     )
@@ -46,7 +46,7 @@ def test_session_manager_clears_caller_secret(monkeypatch) -> None:
 def test_failed_reconnect_discards_old_and_new_credentials(monkeypatch) -> None:
     monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
     manager = SessionManager()
-    settings = ConnectionSettings(target="dc", server_name="dc", domain="example.test")
+    settings = ConnectionSettings(dc_ip="dc", dc_host_name="dc", domain="example.test")
     manager.connect(settings, CredentialMaterial("old", "temporary-secret"))
     retained = manager._credentials
 
@@ -68,7 +68,7 @@ def test_disconnect_clears_credentials_even_if_close_fails(monkeypatch) -> None:
     monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
     manager = SessionManager()
     manager.connect(
-        ConnectionSettings(target="dc", server_name="dc", domain="example.test"),
+        ConnectionSettings(dc_ip="dc", dc_host_name="dc", domain="example.test"),
         CredentialMaterial("actor", "temporary-secret"),
     )
     retained = manager._credentials

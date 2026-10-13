@@ -20,8 +20,8 @@ def test_sensitive_options_cannot_enter_context(tmp_path: Path) -> None:
 def test_connection_requires_explicit_verified_ldaps_settings(tmp_path: Path) -> None:
     context = RuntimeContext(Settings(workspace_root=tmp_path))
     try:
-        context.set_option("TARGET", "192.0.2.10")
-        context.set_option("SERVER_NAME", "dc.example.test")
+        context.set_option("DC_IP", "192.0.2.10")
+        context.set_option("DC_HOST_NAME", "dc.example.test")
         context.set_option("DOMAIN", "example.test")
         settings = context.connection_settings()
         assert settings.use_ldaps
@@ -33,7 +33,7 @@ def test_connection_requires_explicit_verified_ldaps_settings(tmp_path: Path) ->
 def test_use_ldaps_can_be_explicitly_disabled(tmp_path: Path) -> None:
     context = RuntimeContext(Settings(workspace_root=tmp_path))
     try:
-        context.set_option("TARGET", "192.0.2.10")
+        context.set_option("DC_IP", "192.0.2.10")
         context.set_option("DOMAIN", "example.test")
         context.set_option("USE_LDAPS", "false")
         settings = context.connection_settings()
@@ -49,5 +49,29 @@ def test_use_ldaps_rejects_non_boolean_values(tmp_path: Path) -> None:
         context.set_option("USE_LDAPS", "sometimes")
         with pytest.raises(ConfigurationError, match="USE_LDAPS must be true or false"):
             context.connection_settings()
+    finally:
+        context.close()
+
+
+class _ConnectedSession:
+    connected = True
+    identity = ("lab.example", "operator")
+
+    def disconnect(self) -> None:
+        pass
+
+
+def test_session_domain_derived_at_connect_is_used_until_domain_is_changed(
+    tmp_path: Path,
+) -> None:
+    context = RuntimeContext(Settings(workspace_root=tmp_path), session_manager=_ConnectedSession())
+    try:
+        context.set_option("USERNAME", "Operator")
+        assert context.validate_session_identity() == "lab.example"
+        context.set_option("DOMAIN", "LAB.example")
+        assert context.validate_session_identity() == "lab.example"
+        context.set_option("DOMAIN", "other.example")
+        with pytest.raises(ConfigurationError, match="identity changed"):
+            context.validate_session_identity()
     finally:
         context.close()

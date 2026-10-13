@@ -16,17 +16,56 @@ SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", 
 
 
 DEFAULT_CONNECTION_VALUES: dict[str, str] = {
-    "TARGET": "",
-    "SERVER_NAME": "",
+    "DC_IP": "",
+    "DC_HOST_NAME": "",
     "DOMAIN": "",
     "USERNAME": "",
     "AUTH_METHOD": "password",
     "USE_LDAPS": "true",
     "TLS_VERIFY": "true",
-    "CA_FILE": "",
-    "CA_SERVER_NAME": "",
-    "CA_TARGET": "",
+    "CA_TLS_CERT": "",
+    "CA_HOST_NAME": "",
+    "CA_IP": "",
     "ESC3_TARGET": "",
+}
+
+# Option name -> (required, description) for `show options`.
+CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
+    "DC_IP": (
+        "one of",
+        "Domain controller IP for LDAP(S). Resolved from DC_HOST_NAME when unset.",
+    ),
+    "DC_HOST_NAME": (
+        "one of",
+        "Domain controller FQDN, validated against its LDAPS certificate. Taken from the "
+        "PTR record of DC_IP when unset.",
+    ),
+    "DOMAIN": ("no", "AD DNS domain. Derived from the DC host name when unset."),
+    "USERNAME": ("yes", "Account to authenticate as (sAMAccountName or UPN)."),
+    "AUTH_METHOD": (
+        "no",
+        "password or ntlm_hash; the secret is prompted for at connect.",
+    ),
+    "USE_LDAPS": ("no", "true: LDAPS on 636; false: unencrypted LDAP on 389."),
+    "TLS_VERIFY": ("no", "Validate the DC's LDAPS certificate and host name."),
+    "CA_TLS_CERT": (
+        "no",
+        "PEM file of CA certificates trusted for LDAPS validation, instead of the "
+        "system store.",
+    ),
+    "CA_HOST_NAME": (
+        "no",
+        "CA dNSHostName whose address CA_IP overrides; must match exactly. Set with CA_IP.",
+    ),
+    "CA_IP": (
+        "no",
+        "Address used to reach CA_HOST_NAME for CA policy and enrollment endpoint "
+        "checks. Set with CA_HOST_NAME.",
+    ),
+    "ESC3_TARGET": (
+        "no",
+        "User (sAMAccountName or UPN) to refine ESC3 on-behalf-of assessment.",
+    ),
 }
 
 
@@ -83,10 +122,10 @@ class RuntimeContext:
     def connection_settings(self) -> ConnectionSettings:
         use_ldaps = _boolean_option("USE_LDAPS", self.connection_values["USE_LDAPS"])
         verify_tls = _boolean_option("TLS_VERIFY", self.connection_values["TLS_VERIFY"])
-        ca_value = self.connection_values["CA_FILE"].strip()
+        ca_value = self.connection_values["CA_TLS_CERT"].strip()
         return ConnectionSettings(
-            target=self.connection_values["TARGET"].strip(),
-            server_name=self.connection_values["SERVER_NAME"].strip(),
+            dc_ip=self.connection_values["DC_IP"].strip(),
+            dc_host_name=self.connection_values["DC_HOST_NAME"].strip(),
             domain=self.connection_values["DOMAIN"].strip(),
             use_ldaps=use_ldaps,
             verify_tls=verify_tls,
@@ -110,29 +149,34 @@ class RuntimeContext:
         self.workspace_name = name
         self.latest_findings = replacement.active_findings()
 
-    def validate_session_identity(self) -> None:
+    def validate_session_identity(self) -> str:
+        """Return the session's domain, which may have been derived at connect."""
         identity = self.session_manager.identity
-        if identity is None or tuple(item.casefold().strip() for item in identity) != (
-            self.connection_values["DOMAIN"].casefold().strip(),
-            self.connection_values["USERNAME"].casefold().strip(),
+        domain = self.connection_values["DOMAIN"].casefold().strip()
+        if (
+            identity is None
+            or (domain and domain != identity[0].casefold().strip())
+            or identity[1].casefold().strip()
+            != self.connection_values["USERNAME"].casefold().strip()
         ):
             raise ConfigurationError("Assessment identity changed; reconnect before assessment")
+        return identity[0]
 
     def module_run_context(
         self,
         credentials: CredentialMaterial,
         progress: Callable[[str], None] = lambda _: None,
     ) -> ModuleRunContext:
-        self.validate_session_identity()
+        domain = self.validate_session_identity()
         return ModuleRunContext(
             directory=self.session_manager.directory,
-            domain=self.connection_values["DOMAIN"],
+            domain=domain,
             username=self.connection_values["USERNAME"],
             workspace=self.workspace,
             credentials=credentials,
             target_user=self.connection_values["ESC3_TARGET"].strip(),
-            ca_server=self.connection_values["CA_SERVER_NAME"].strip(),
-            ca_address=self.connection_values["CA_TARGET"].strip(),
+            ca_server=self.connection_values["CA_HOST_NAME"].strip(),
+            ca_address=self.connection_values["CA_IP"].strip(),
             progress=progress,
         )
 

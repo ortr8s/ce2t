@@ -119,7 +119,7 @@ def test_explicit_plaintext_ldap_prints_credential_exposure_warning(
         context, renderer, secret_reader=lambda _: "temporary-secret"
     )
     try:
-        shell.dispatch("set TARGET 192.0.2.10")
+        shell.dispatch("set DC_IP 192.0.2.10")
         shell.dispatch("set DOMAIN example.test")
         shell.dispatch("set USERNAME operator")
         shell.dispatch("set USE_LDAPS false")
@@ -128,5 +128,49 @@ def test_explicit_plaintext_ldap_prints_credential_exposure_warning(
         assert "LDAP is unencrypted" in rendered
         assert "credentials and directory data may be exposed" in rendered
         assert not session.settings.use_ldaps
+    finally:
+        context.close()
+
+
+def test_show_options_marks_required_and_optional_settings(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("show options")
+        rows = {
+            line.split("│")[1].strip(): line.split("│")[3].strip()
+            for line in output.getvalue().splitlines()
+            if line.count("│") >= 4 and line.split("│")[1].strip()
+        }
+        assert rows["DC_IP"] == rows["DC_HOST_NAME"] == "one of"
+        assert rows["USERNAME"] == "yes"
+        assert rows["DOMAIN"] == rows["CA_TLS_CERT"] == rows["CA_IP"] == "no"
+        assert not {"TARGET", "SERVER_NAME", "CA_FILE", "CA_TARGET"} & rows.keys()
+    finally:
+        context.close()
+
+
+def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkeypatch) -> None:
+    from ce2t.transport import dc_resolution
+
+    monkeypatch.setattr(
+        dc_resolution.socket,
+        "getaddrinfo",
+        lambda host, port, type=0: [(2, 1, 6, "", ("192.0.2.10", 0))],
+    )
+    session = PlaintextSession()
+    output = StringIO()
+    context = RuntimeContext(Settings(workspace_root=tmp_path), session_manager=session)
+    renderer = ConsoleRenderer(Console(file=output, force_terminal=False, color_system=None))
+    shell = InteractiveShell(context, renderer, secret_reader=lambda _: "temporary-secret")
+    try:
+        shell.dispatch("set DC_HOST_NAME dc02.lab.example")
+        shell.dispatch("set USERNAME operator")
+        shell.dispatch("set USE_LDAPS false")
+        shell.dispatch("connect")
+        rendered = output.getvalue()
+        assert "DC_IP resolved from dc02.lab.example: 192.0.2.10" in rendered
+        assert "DOMAIN derived from dc02.lab.example: lab.example" in rendered
+        assert (session.settings.dc_ip, session.settings.domain) == ("192.0.2.10", "lab.example")
+        assert context.connection_values["DOMAIN"] == ""
     finally:
         context.close()

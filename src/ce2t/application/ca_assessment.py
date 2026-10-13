@@ -38,12 +38,12 @@ class CAAssessmentCollector:
         progress: Callable[[str], None] = lambda _: None,
     ) -> CollectionSnapshot:
         if bool(ca_server) != bool(ca_address):
-            raise ConfigurationError("Set both CA_SERVER_NAME and CA_TARGET, or neither")
+            raise ConfigurationError("Set both CA_HOST_NAME and CA_IP, or neither")
         if ca_server and not any(
             ca.dns_host_name.casefold() == ca_server.casefold()
             for ca in snapshot.certificate_authorities
         ):
-            raise ConfigurationError("CA_SERVER_NAME does not match a collected CA")
+            raise ConfigurationError("CA_HOST_NAME does not match a collected CA")
         if target_user:
             snapshot = self._resolve_target(snapshot, directory, target_user)
         authorities = []

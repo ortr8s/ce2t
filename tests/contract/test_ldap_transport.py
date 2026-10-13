@@ -83,7 +83,7 @@ def test_verified_tls_is_default_and_password_is_discarded(monkeypatch) -> None:
     monkeypatch.setattr("ce2t.transport.ldap.Connection", FakeConnection)
     transport = Ldap3DirectoryTransport(
         ConnectionSettings(
-            target="192.0.2.10", server_name="dc.example.test", domain="example.test"
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
         ),
         CredentialMaterial(username="operator@example.test", secret="temporary-secret"),
     )
@@ -127,8 +127,8 @@ def test_bind_accepts_samaccountname_and_upn_for_every_auth_method(
     monkeypatch.setattr("ce2t.transport.ldap.Connection", FakeConnection)
     transport = Ldap3DirectoryTransport(
         ConnectionSettings(
-            target="192.0.2.10",
-            server_name="dc.example.test",
+            dc_ip="192.0.2.10",
+            dc_host_name="dc.example.test",
             domain="example.test",
         ),
         CredentialMaterial(
@@ -153,7 +153,7 @@ def test_connection_error_does_not_contain_secret(monkeypatch) -> None:
     monkeypatch.setattr("ce2t.transport.ldap.Connection", FailingConnection)
     transport = Ldap3DirectoryTransport(
         ConnectionSettings(
-            target="192.0.2.10", server_name="dc.example.test", domain="example.test"
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
         ),
         CredentialMaterial(username="operator@example.test", secret="temporary-secret"),
     )
@@ -167,8 +167,8 @@ def test_explicit_plaintext_ldap_uses_port_389(monkeypatch) -> None:
     monkeypatch.setattr("ce2t.transport.ldap.Connection", FakeConnection)
     transport = Ldap3DirectoryTransport(
         ConnectionSettings(
-            target="192.0.2.10",
-            server_name="",
+            dc_ip="192.0.2.10",
+            dc_host_name="",
             domain="example.test",
             use_ldaps=False,
             ca_file=Path("/path/ignored/without/ldaps"),
@@ -187,7 +187,7 @@ def test_explicit_plaintext_ldap_uses_port_389(monkeypatch) -> None:
 def test_base_search_does_not_send_paged_results_control() -> None:
     transport = Ldap3DirectoryTransport(
         ConnectionSettings(
-            target="192.0.2.10", server_name="dc.example.test", domain="example.test"
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
         ),
         CredentialMaterial(username="operator@example.test", secret="temporary-secret"),
     )

@@ -42,11 +42,11 @@ class Ldap3DirectoryTransport:
                 validate=validation,
                 version=ssl.PROTOCOL_TLS_CLIENT,
                 ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
-                valid_names=[self._settings.server_name],
-                sni=self._settings.server_name,
+                valid_names=[self._settings.dc_host_name],
+                sni=self._settings.dc_host_name,
             )
         server = Server(
-            self._settings.target,
+            self._settings.dc_ip,
             port=636 if self._settings.use_ldaps else 389,
             use_ssl=self._settings.use_ldaps,
             tls=tls,

@@ -61,8 +61,8 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
         context, ConsoleRenderer(Console(file=output, width=180)), secret_reader=secret_reader
     )
     context.connection_values.update(
-        TARGET="192.0.2.10",
-        SERVER_NAME="dc.example.test",
+        DC_IP="192.0.2.10",
+        DC_HOST_NAME="dc.example.test",
         DOMAIN="example.test",
         USERNAME="operator@example.test",
         ESC3_TARGET=selected_target,

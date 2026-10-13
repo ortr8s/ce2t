@@ -24,8 +24,8 @@ class CredentialMaterial:
 
 @dataclass(frozen=True, slots=True)
 class ConnectionSettings:
-    target: str
-    server_name: str
+    dc_ip: str
+    dc_host_name: str
     domain: str
     use_ldaps: bool = True
     verify_tls: bool = True
@@ -35,11 +35,11 @@ class ConnectionSettings:
 
     def validate(self) -> None:
         required = [
-            ("TARGET", self.target),
+            ("DC_IP", self.dc_ip),
             ("DOMAIN", self.domain),
         ]
         if self.use_ldaps:
-            required.append(("SERVER_NAME", self.server_name))
+            required.append(("DC_HOST_NAME", self.dc_host_name))
         missing = [
             name
             for name, value in required
@@ -48,4 +48,4 @@ class ConnectionSettings:
         if missing:
             raise ConfigurationError(f"Missing connection settings: {', '.join(missing)}")
         if self.use_ldaps and self.ca_file is not None and not self.ca_file.is_file():
-            raise ConfigurationError("Configured CA_FILE does not exist or is not a file")
+            raise ConfigurationError("Configured CA_TLS_CERT does not exist or is not a file")

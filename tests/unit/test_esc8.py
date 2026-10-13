@@ -344,7 +344,7 @@ def test_collector_probes_published_and_web_enrollment_urls() -> None:
         progress.append,
     )
 
-    # The CA_TARGET override applies only to the CA host; a 404 CES URL is still recorded.
+    # The CA_IP override applies only to the CA host; a 404 CES URL is still recorded.
     assert sorted(prober.calls) == [
         (HTTP_URL, "192.0.2.50"),
         (HTTPS_URL, "192.0.2.50"),

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ce2t.application.runtime_context import RuntimeContext
+from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.exceptions import ConfigurationError
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.transport.auth import AuthMethod, CredentialMaterial
+from ce2t.transport.dc_resolution import resolve_domain_controller
 
 
 class Command(BaseCommand):
@@ -80,7 +81,9 @@ class ConnectCommand(Command):
         secret = self._secret_reader(prompt)
         if not secret:
             raise ConfigurationError("A credential secret is required")
-        settings = self.context.connection_settings()
+        settings, notes = resolve_domain_controller(self.context.connection_settings())
+        for note in notes:
+            self.renderer.message(note)
         if not settings.use_ldaps:
             self.renderer.message(
                 "[WARNING]: LDAP is unencrypted; credentials and directory data may be exposed",
@@ -179,8 +182,13 @@ class ShowCommand(Command):
 
     def _show_options(self) -> None:
         self.renderer.message("Connection options", "bold")
-        for key, value in self.context.connection_values.items():
-            self.renderer.message(f"{key:<14} {value or '-'}")
+        self.renderer.print_options(
+            [
+                (key, value or "-", *CONNECTION_OPTION_HELP[key])
+                for key, value in self.context.connection_values.items()
+            ]
+        )
+        self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
         if self.context.current_module is not None:
             self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
             for option in self.context.current_module.options:
