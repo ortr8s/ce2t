@@ -10,6 +10,7 @@ from ce2t.models.constants import (
     NO_SECURITY_EXTENSION,
     PEND_ALL_REQUESTS,
     PKINIT_CLIENT_AUTH_OID,
+    SERVER_AUTH_OID,
     SMARTCARD_LOGON_OID,
 )
 from ce2t.models.security_descriptor import SecurityDescriptor
@@ -49,6 +50,10 @@ class CertificateTemplate:
 
     def client_authentication_enabled(self) -> bool:
         return bool(frozenset(self.effective_application_policy_oids()) & AUTHENTICATION_OIDS)
+
+    def server_authentication_enabled(self) -> bool:
+        policies = frozenset(self.effective_application_policy_oids())
+        return not policies or bool(policies & {SERVER_AUTH_OID, ANY_PURPOSE_OID})
 
     def requires_manager_approval(self) -> bool:
         return bool(self.enrollment_flags & PEND_ALL_REQUESTS)

@@ -130,8 +130,8 @@ def test_fingerprint_is_stable_across_scan_revisions() -> None:
 
 def test_default_registry_includes_esc2() -> None:
     assert CheckRegistry().esc_ids == (
-        "ESC1", "ESC11", "ESC13", "ESC15", "ESC16", "ESC2", "ESC3", "ESC4", "ESC5", "ESC6",
-        "ESC7", "ESC8", "ESC9",
+        "ESC1", "ESC11", "ESC13", "ESC15", "ESC16", "ESC17", "ESC2", "ESC3", "ESC4", "ESC5",
+        "ESC6", "ESC7", "ESC8", "ESC9",
     )
 
 

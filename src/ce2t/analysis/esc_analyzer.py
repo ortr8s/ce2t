@@ -16,6 +16,7 @@ from ce2t.analysis.checks.esc11 import ESC11Check
 from ce2t.analysis.checks.esc13 import ESC13Check
 from ce2t.analysis.checks.esc15 import ESC15Check
 from ce2t.analysis.checks.esc16 import ESC16Check
+from ce2t.analysis.checks.esc17 import ESC17Check
 from ce2t.analysis.exploitability import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
 from ce2t.models import CollectionSnapshot, Finding
@@ -29,7 +30,7 @@ class CheckRegistry:
             else (
                 ESC1Check(), ESC2Check(), ESC3Check(), ESC4Check(), ESC5Check(), ESC6Check(),
                 ESC7Check(), ESC8Check(), ESC9Check(), ESC11Check(), ESC13Check(),
-                ESC15Check(), ESC16Check(),
+                ESC15Check(), ESC16Check(), ESC17Check(),
             )
         )
         self._checks: dict[str, BaseCheck] = {}
