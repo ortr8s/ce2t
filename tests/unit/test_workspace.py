@@ -126,7 +126,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'enrollment_endpoints'"
             ).fetchone()
-            assert versions == [(1,), (2,), (3,), (4,)]
+            assert versions == [(1,), (2,), (3,), (4,), (5,)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         finally:
@@ -275,6 +275,18 @@ def test_esc5_pki_objects_survive_sqlite_round_trip(tmp_path, vulnerable_snapsho
     snapshot = replace(
         vulnerable_snapshot,
         pki_objects=(
+            PKIObject(
+                stable_id="policy-guid",
+                name="1.ABCDEF",
+                distinguished_name=(
+                    "CN=1.ABCDEF,CN=OID,CN=Public Key Services,CN=Services,"
+                    "CN=Configuration,DC=example,DC=test"
+                ),
+                object_class="msPKI-Enterprise-Oid",
+                security_descriptor=None,
+                oid="1.3.6.1.4.1.311.21.8.1.2",
+                group_link_dn="CN=ESC13 Group,CN=Users,DC=example,DC=test",
+            ),
             PKIObject(
                 stable_id="pks-guid",
                 name="Public Key Services",

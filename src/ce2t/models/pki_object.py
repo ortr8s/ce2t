@@ -14,3 +14,5 @@ class PKIObject:
     distinguished_name: str
     object_class: str
     security_descriptor: SecurityDescriptor | None
+    oid: str = ""
+    group_link_dn: str = ""

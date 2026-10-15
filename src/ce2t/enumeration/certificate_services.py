@@ -175,7 +175,14 @@ class PKIObjectEnumerator:
             f"CN=Public Key Services,CN=Services,{configuration_naming_context}",
             "(&(objectClass=*)(!(objectClass=pKICertificateTemplate))"
             "(!(objectClass=pKIEnrollmentService)))",
-            ["cn", "objectClass", "objectGUID", "nTSecurityDescriptor"],
+            [
+                "cn",
+                "objectClass",
+                "objectGUID",
+                "msPKI-Cert-Template-OID",
+                "msDS-OIDToGroupLink",
+                "nTSecurityDescriptor",
+            ],
             security_descriptor_flags=0x05,
         )
         errors: list[str] = []
@@ -190,6 +197,8 @@ class PKIObjectEnumerator:
                     # AD lists objectClass from top to the most specific structural class.
                     object_class=classes[-1] if classes else "",
                     security_descriptor=_descriptor(entry, errors),
+                    oid=string_value(entry.value("msPKI-Cert-Template-OID")),
+                    group_link_dn=string_value(entry.value("msDS-OIDToGroupLink")),
                 )
             )
         objects.sort(key=lambda item: (item.distinguished_name.casefold(), item.stable_id))

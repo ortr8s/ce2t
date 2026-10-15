@@ -32,6 +32,18 @@ from ce2t.models.ca_policy import policy_from_dict, policy_to_dict
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
+SCHEMA_V5 = """
+CREATE TABLE IF NOT EXISTS pki_object_details (
+    scan_id TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    oid TEXT NOT NULL,
+    group_link_dn TEXT NOT NULL,
+    PRIMARY KEY (scan_id, stable_id),
+    FOREIGN KEY (scan_id, stable_id)
+        REFERENCES pki_objects(scan_id, stable_id) ON DELETE CASCADE
+);
+"""
+
 SCHEMA_V4 = """
 CREATE TABLE IF NOT EXISTS pki_objects (
     scan_id TEXT NOT NULL REFERENCES scan_runs(id) ON DELETE CASCADE,
@@ -276,6 +288,10 @@ class WorkspaceDatabase:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (4)"
                 )
+                self._connection.executescript(SCHEMA_V5)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (5)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -486,6 +502,13 @@ class WorkspaceDatabase:
                     item.object_class,
                     _descriptor_json(item.security_descriptor),
                 ),
+            )
+            self._connection.execute(
+                """
+                INSERT INTO pki_object_details(scan_id, stable_id, oid, group_link_dn)
+                VALUES (?, ?, ?, ?)
+                """,
+                (snapshot.scan_id, item.stable_id, item.oid, item.group_link_dn),
             )
 
     def _insert_templates(self, snapshot: CollectionSnapshot) -> None:
@@ -861,9 +884,13 @@ class WorkspaceDatabase:
     def _load_pki_objects(self, scan_id: str) -> tuple[PKIObject, ...]:
         rows = self._connection.execute(
             """
-            SELECT stable_id, name, distinguished_name, object_class, security_descriptor_json
-            FROM pki_objects
-            WHERE scan_id = ? ORDER BY lower(distinguished_name), stable_id
+            SELECT o.stable_id, o.name, o.distinguished_name, o.object_class,
+                   o.security_descriptor_json, COALESCE(d.oid, ''),
+                   COALESCE(d.group_link_dn, '')
+            FROM pki_objects o
+            LEFT JOIN pki_object_details d
+              ON d.scan_id = o.scan_id AND d.stable_id = o.stable_id
+            WHERE o.scan_id = ? ORDER BY lower(o.distinguished_name), o.stable_id
             """,
             (scan_id,),
         ).fetchall()
@@ -874,6 +901,8 @@ class WorkspaceDatabase:
                 distinguished_name=row[2],
                 object_class=row[3],
                 security_descriptor=_descriptor_from_json(row[4]),
+                oid=row[5],
+                group_link_dn=row[6],
             )
             for row in rows
         )

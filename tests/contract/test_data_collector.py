@@ -218,6 +218,63 @@ def test_missing_security_descriptor_marks_snapshot_incomplete(monkeypatch) -> N
     )
 
 
+def test_issuance_policy_group_link_is_collected_and_resolved(monkeypatch) -> None:
+    directory = FakeDirectory()
+    monkeypatch.setattr(
+        "ce2t.enumeration.certificate_services.parse_security_descriptor",
+        lambda _: SecurityDescriptor(owner_sid="S-1-5-32-544", dacl=()),
+    )
+    original_search = directory.search
+    policy_dn = (
+        "CN=1.ABCDEF,CN=OID,CN=Public Key Services,CN=Services,"
+        "CN=Configuration,DC=example,DC=test"
+    )
+    group_dn = "CN=ESC13 Group,CN=Users,DC=example,DC=test"
+
+    def search(base, ldap_filter, attributes, **kwargs):
+        if kwargs.get("scope") == "BASE" and base == group_dn:
+            return [
+                RawDirectoryEntry(
+                    dn=group_dn,
+                    attributes={
+                        "cn": "ESC13 Group",
+                        "objectSid": "S-1-5-21-111-222-333-1201",
+                        "objectClass": ["top", "group"],
+                        "sAMAccountName": "ESC13 Group",
+                    },
+                    raw_attributes={"objectGUID": [bytes(range(64, 80))], "tokenGroups": []},
+                )
+            ]
+        entries = original_search(base, ldap_filter, attributes, **kwargs)
+        if base.startswith("CN=Public Key Services,"):
+            assert "msDS-OIDToGroupLink" in attributes
+            entries.append(
+                RawDirectoryEntry(
+                    dn=policy_dn,
+                    attributes={
+                        "cn": "1.ABCDEF",
+                        "objectClass": ["top", "msPKI-Enterprise-Oid"],
+                        "msPKI-Cert-Template-OID": "1.3.6.1.4.1.311.21.8.1.2",
+                        "msDS-OIDToGroupLink": group_dn,
+                    },
+                    raw_attributes={
+                        "objectGUID": [bytes(range(80, 96))],
+                        "nTSecurityDescriptor": [b"fixture"],
+                    },
+                )
+            )
+        return entries
+
+    directory.search = search  # type: ignore[method-assign]
+    snapshot = DataCollector(directory, "example.test", "operator@example.test").collect_all()
+
+    policy = next(item for item in snapshot.pki_objects if item.distinguished_name == policy_dn)
+    assert policy.oid == "1.3.6.1.4.1.311.21.8.1.2"
+    assert policy.group_link_dn == group_dn
+    group = next(p for p in snapshot.principals if p.distinguished_name == group_dn)
+    assert group.sid == "S-1-5-21-111-222-333-1201"
+    assert snapshot.complete
+
 def test_esc4_raw_directory_to_analysis_to_workspace(tmp_path):
     descriptor = ldaptypes.SR_SECURITY_DESCRIPTOR()
     descriptor["Revision"] = b"\x01"

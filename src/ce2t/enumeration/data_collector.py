@@ -12,6 +12,7 @@ from ce2t.enumeration.certificate_services import (
 from ce2t.enumeration.endpoint_detector import EnrollmentEndpointDetector
 from ce2t.enumeration.environment_detector import EnvironmentDetector
 from ce2t.enumeration.principal_resolver import PrincipalResolver
+from ce2t.exceptions import CollectionError, TransportError
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,
@@ -61,9 +62,11 @@ class DataCollector:
         resolved_principals, resolution_errors = principal_resolver.resolve_many(acl_sids)
         errors.extend(resolution_errors)
         membership_principals = principal_resolver.expand_group_membership(current_principal)
+        link_principals, link_errors = self._resolve_group_links(principal_resolver, pki_objects)
+        errors.extend(link_errors)
         errors.extend(principal_resolver.collection_errors)
         principals = self._unique_principals(
-            current_principal, resolved_principals + membership_principals
+            current_principal, resolved_principals + membership_principals + link_principals
         )
         authorities, templates, pki_objects = self._enrich_acl_principal_names(
             authorities, templates, pki_objects, principals
@@ -120,6 +123,26 @@ class DataCollector:
                 sids.add(descriptor.owner_sid)
             sids.update(ace.principal_sid for ace in descriptor.dacl)
         return sids
+
+    @staticmethod
+    def _resolve_group_links(
+        resolver: PrincipalResolver, pki_objects: tuple[PKIObject, ...]
+    ) -> tuple[tuple[Principal, ...], tuple[str, ...]]:
+        """Resolve groups linked to issuance policies through msDS-OIDToGroupLink."""
+        principals: list[Principal] = []
+        errors: list[str] = []
+        links = {item.group_link_dn for item in pki_objects if item.group_link_dn}
+        for distinguished_name in sorted(links, key=str.casefold):
+            try:
+                principal = resolver.resolve_dn(distinguished_name)
+            except (CollectionError, TransportError):
+                errors.append(
+                    f"Issuance policy linked group could not be resolved: {distinguished_name}"
+                )
+                continue
+            if principal is not None:
+                principals.append(principal)
+        return tuple(principals), tuple(errors)
 
     @staticmethod
     def _unique_principals(
