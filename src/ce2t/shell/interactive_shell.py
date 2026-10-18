@@ -22,11 +22,12 @@ class InteractiveShell:
         context: RuntimeContext,
         renderer: ConsoleRenderer,
         secret_reader: Callable[[str], str] = getpass.getpass,
+        confirm_reader: Callable[[str], str] = input,
     ) -> None:
         self.context = context
         self.renderer = renderer
         self.registry: CommandRegistry = build_command_registry(
-            context, renderer, secret_reader
+            context, renderer, secret_reader, confirm_reader
         )
         self.session: PromptSession[str] = PromptSession(
             history=InMemoryHistory(),

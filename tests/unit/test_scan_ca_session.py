@@ -261,3 +261,70 @@ def test_ca_overrides_reject_mismatched_or_unknown_hosts(ca_server, ca_address, 
             ca_server=ca_server,
             ca_address=ca_address,
         )
+
+
+@pytest.mark.parametrize(
+    ("previous_domain", "answer", "asked", "scanned"),
+    [
+        ("other.test", "n", True, False),
+        ("other.test", "", True, False),
+        ("other.test", "yes", True, True),
+        ("EXAMPLE.TEST.", "", False, True),
+    ],
+)
+def test_run_asks_before_mixing_domains_in_one_workspace(
+    monkeypatch, tmp_path, previous_domain, answer, asked, scanned
+):
+    snapshot = verified_snapshot()
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    collections = []
+
+    def collect_all(_):
+        collections.append(True)
+        return snapshot
+
+    monkeypatch.setattr("ce2t.application.scan_service.DataCollector.collect_all", collect_all)
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
+    monkeypatch.setattr(CAPolicyReader, "collect", lambda self, ca, *a, **k: ca.service_policy)
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    context.workspace.save_assessment(
+        replace(
+            snapshot,
+            scan_id="earlier-scan",
+            domain=replace(snapshot.domain, dns_name=previous_domain),
+        ),
+        [],
+        "scan/all",
+    )
+    questions = []
+
+    def confirm_reader(prompt):
+        questions.append(prompt)
+        return answer
+
+    output = StringIO()
+    shell = InteractiveShell(
+        context,
+        ConsoleRenderer(Console(file=output, width=180)),
+        secret_reader=lambda _: "temporary-secret",
+        confirm_reader=confirm_reader,
+    )
+    context.connection_values.update(
+        DC_IP="192.0.2.10",
+        DC_HOST_NAME="dc.example.test",
+        DOMAIN="example.test",
+        USERNAME=snapshot.current_principal.name,
+    )
+    try:
+        shell.dispatch("connect")
+        shell.dispatch("use scan/all")
+        shell.dispatch("run")
+        assert bool(questions) is asked
+        assert bool(collections) is scanned
+        assert ("Run cancelled" in output.getvalue()) is not scanned
+        expected = snapshot.domain.dns_name if scanned else previous_domain
+        assert context.workspace.last_scan_domain() == expected
+    finally:
+        context.close()

@@ -105,6 +105,15 @@ class RunCommand(Command):
     name = "run"
     description = "Run the selected module"
 
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        confirm_reader: Callable[[str], str],
+    ) -> None:
+        super().__init__(context, renderer)
+        self._confirm_reader = confirm_reader
+
     def execute(self, args: list[str]) -> bool:
         if args:
             raise ConfigurationError("Usage: run")
@@ -116,7 +125,12 @@ class RunCommand(Command):
         missing = module.validate(self.context.module_values)
         if missing:
             raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
-        self.context.validate_session_identity()
+        domain = self.context.validate_session_identity()
+        if not self._confirm_workspace_domain(domain):
+            self.renderer.message(
+                "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
+            )
+            return True
         credentials = self.context.session_manager.credentials_copy()
         try:
             result = module.run(
@@ -145,6 +159,20 @@ class RunCommand(Command):
                     )
         self.renderer.print_findings(result.findings)
         return True
+
+    def _confirm_workspace_domain(self, domain: str) -> bool:
+        """Ask before mixing domains: a complete scan supersedes the other domain's findings."""
+        previous = self.context.workspace.last_scan_domain()
+        if previous is None or previous.casefold().rstrip(".") == domain.casefold().rstrip("."):
+            return True
+        self.renderer.message(
+            f"[WARNING]: Workspace '{self.context.workspace_name}' holds scans of {previous}, "
+            f"but this session is connected to {domain}. Continuing replaces the active "
+            f"findings of {previous}.",
+            "yellow",
+        )
+        answer = self._confirm_reader("Continue in this workspace? [y/N] ")
+        return answer.strip().casefold() in {"y", "yes"}
 
 
 class FindingsCommand(Command):
@@ -268,13 +296,14 @@ def build_command_registry(
     context: RuntimeContext,
     renderer: ConsoleRenderer,
     secret_reader: Callable[[str], str],
+    confirm_reader: Callable[[str], str] = input,
 ) -> CommandRegistry:
     registry = CommandRegistry()
     registry.register(UseCommand(context, renderer))
     registry.register(SetCommand(context, renderer))
     registry.register(UnsetCommand(context, renderer))
     registry.register(ConnectCommand(context, renderer, secret_reader))
-    registry.register(RunCommand(context, renderer))
+    registry.register(RunCommand(context, renderer, confirm_reader))
     registry.register(FindingsCommand(context, renderer))
     registry.register(ShowCommand(context, renderer))
     registry.register(WorkspaceCommand(context, renderer))

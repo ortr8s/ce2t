@@ -694,6 +694,12 @@ class WorkspaceDatabase:
             )
         return findings
 
+    def last_scan_domain(self) -> str | None:
+        row = self._connection.execute(
+            "SELECT domain_name FROM scan_runs ORDER BY captured_at DESC, rowid DESC LIMIT 1"
+        ).fetchone()
+        return str(row[0]) if row is not None else None
+
     def latest_snapshot(self) -> CollectionSnapshot | None:
         scan = self._connection.execute(
             """
