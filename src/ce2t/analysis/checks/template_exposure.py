@@ -13,7 +13,10 @@ from ce2t.models import (
 from ce2t.models.constants import (
     AUTHENTICATED_USERS_SID,
     BUILTIN_USERS_SID,
+    DOMAIN_COMPUTERS_RID,
+    DOMAIN_USERS_RID,
     EVERYONE_SID,
+    WELL_KNOWN_PRINCIPAL_NAMES,
 )
 
 
@@ -30,13 +33,12 @@ def low_privileged_enrollment_sids(
 def low_privileged_principals(snapshot: CollectionSnapshot) -> tuple[Principal, ...]:
     """Known principals plus representative authenticated members of broad groups."""
     broad = {
-        EVERYONE_SID: "Everyone",
-        AUTHENTICATED_USERS_SID: "Authenticated Users",
-        BUILTIN_USERS_SID: "BUILTIN\\Users",
+        sid: WELL_KNOWN_PRINCIPAL_NAMES[sid]
+        for sid in (EVERYONE_SID, AUTHENTICATED_USERS_SID, BUILTIN_USERS_SID)
     }
     if snapshot.domain.domain_sid:
-        broad[f"{snapshot.domain.domain_sid}-513"] = "Domain Users"
-        broad[f"{snapshot.domain.domain_sid}-515"] = "Domain Computers"
+        broad[f"{snapshot.domain.domain_sid}-{DOMAIN_USERS_RID}"] = "Domain Users"
+        broad[f"{snapshot.domain.domain_sid}-{DOMAIN_COMPUTERS_RID}"] = "Domain Computers"
     principals = {
         sid: Principal(
             sid=sid,

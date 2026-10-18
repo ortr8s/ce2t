@@ -4,6 +4,42 @@ PKINIT_CLIENT_AUTH_OID = "1.3.6.1.5.2.3.4"
 SMARTCARD_LOGON_OID = "1.3.6.1.4.1.311.20.2.2"
 ANY_PURPOSE_OID = "2.5.29.37.0"
 CERTIFICATE_REQUEST_AGENT_OID = "1.3.6.1.4.1.311.20.2.1"
+CODE_SIGNING_OID = "1.3.6.1.5.5.7.3.3"
+SECURE_EMAIL_OID = "1.3.6.1.5.5.7.3.4"
+TIME_STAMPING_OID = "1.3.6.1.5.5.7.3.8"
+OCSP_SIGNING_OID = "1.3.6.1.5.5.7.3.9"
+IPSEC_IKE_INTERMEDIATE_OID = "1.3.6.1.5.5.8.2.2"
+KDC_AUTH_OID = "1.3.6.1.5.2.3.5"
+TRUST_LIST_SIGNING_OID = "1.3.6.1.4.1.311.10.3.1"
+EFS_OID = "1.3.6.1.4.1.311.10.3.4"
+EFS_RECOVERY_OID = "1.3.6.1.4.1.311.10.3.4.1"
+DOCUMENT_SIGNING_OID = "1.3.6.1.4.1.311.10.3.12"
+PRIVATE_KEY_ARCHIVAL_OID = "1.3.6.1.4.1.311.21.5"
+KEY_RECOVERY_AGENT_OID = "1.3.6.1.4.1.311.21.6"
+DS_EMAIL_REPLICATION_OID = "1.3.6.1.4.1.311.21.19"
+
+# Windows display names of the application policies used by the built-in templates.
+APPLICATION_POLICY_NAMES = {
+    SERVER_AUTH_OID: "Server Authentication",
+    CLIENT_AUTH_OID: "Client Authentication",
+    CODE_SIGNING_OID: "Code Signing",
+    SECURE_EMAIL_OID: "Secure Email",
+    TIME_STAMPING_OID: "Time Stamping",
+    OCSP_SIGNING_OID: "OCSP Signing",
+    IPSEC_IKE_INTERMEDIATE_OID: "IP security IKE intermediate",
+    PKINIT_CLIENT_AUTH_OID: "PKINIT Client Authentication",
+    KDC_AUTH_OID: "KDC Authentication",
+    CERTIFICATE_REQUEST_AGENT_OID: "Certificate Request Agent",
+    SMARTCARD_LOGON_OID: "Smart Card Logon",
+    TRUST_LIST_SIGNING_OID: "Microsoft Trust List Signing",
+    EFS_OID: "Encrypting File System",
+    EFS_RECOVERY_OID: "File Recovery",
+    DOCUMENT_SIGNING_OID: "Document Signing",
+    PRIVATE_KEY_ARCHIVAL_OID: "Private Key Archival",
+    KEY_RECOVERY_AGENT_OID: "Key Recovery Agent",
+    DS_EMAIL_REPLICATION_OID: "Directory Service Email Replication",
+    ANY_PURPOSE_OID: "Any Purpose",
+}
 
 CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT = 0x00000001
 CT_FLAG_USE_LEGACY_PROVIDER = 0x00000100
@@ -65,7 +101,18 @@ EVERYONE_SID = "S-1-1-0"
 AUTHENTICATED_USERS_SID = "S-1-5-11"
 BUILTIN_USERS_SID = "S-1-5-32-545"
 BUILTIN_ADMINISTRATORS_SID = "S-1-5-32-544"
+ENTERPRISE_DOMAIN_CONTROLLERS_SID = "S-1-5-9"
+
+WELL_KNOWN_PRINCIPAL_NAMES = {
+    EVERYONE_SID: "Everyone",
+    AUTHENTICATED_USERS_SID: "Authenticated Users",
+    BUILTIN_USERS_SID: "BUILTIN\\Users",
+    BUILTIN_ADMINISTRATORS_SID: "BUILTIN\\Administrators",
+}
 
 PRIVILEGED_DOMAIN_RIDS = frozenset({512, 518, 519})
 # Cert Publishers: domain-local group holding CA computer accounts; writes PKI objects by default.
 CERT_PUBLISHERS_RID = 517
+DOMAIN_USERS_RID = 513
+DOMAIN_COMPUTERS_RID = 515
+DOMAIN_CONTROLLERS_RID = 516

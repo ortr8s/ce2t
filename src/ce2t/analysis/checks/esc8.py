@@ -15,12 +15,14 @@ from ce2t.models import (
     ExploitabilityStatus,
     Finding,
 )
-from ce2t.models.constants import AUTHENTICATED_USERS_SID, EVERYONE_SID
-
-ENTERPRISE_DOMAIN_CONTROLLERS_SID = "S-1-5-9"
-DOMAIN_COMPUTERS_RID = 515
-DOMAIN_CONTROLLERS_RID = 516
-DOMAIN_USERS_RID = 513
+from ce2t.models.constants import (
+    AUTHENTICATED_USERS_SID,
+    DOMAIN_COMPUTERS_RID,
+    DOMAIN_CONTROLLERS_RID,
+    DOMAIN_USERS_RID,
+    ENTERPRISE_DOMAIN_CONTROLLERS_SID,
+    EVERYONE_SID,
+)
 
 
 class ESC8Check(BaseCheck):

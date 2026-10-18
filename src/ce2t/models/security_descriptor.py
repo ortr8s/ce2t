@@ -10,6 +10,7 @@ from ce2t.models.constants import (
     DS_GENERIC_EXECUTE,
     DS_GENERIC_READ,
     DS_GENERIC_WRITE,
+    EVERYONE_SID,
     GENERIC_ALL,
     GENERIC_EXECUTE,
     GENERIC_READ,
@@ -76,7 +77,7 @@ class SecurityDescriptor:
         if not self.access_evidence_complete:
             return frozenset()
         if self.null_dacl:
-            return frozenset({"S-1-1-0"})
+            return frozenset({EVERYONE_SID})
         denied: set[str] = set()
         allowed: set[str] = set()
         for ace in self.dacl:

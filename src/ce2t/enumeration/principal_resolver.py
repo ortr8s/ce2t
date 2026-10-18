@@ -11,17 +11,12 @@ from ce2t.models.constants import (
     AUTHENTICATED_USERS_SID,
     BUILTIN_ADMINISTRATORS_SID,
     BUILTIN_USERS_SID,
+    DOMAIN_USERS_RID,
     EVERYONE_SID,
     PRIVILEGED_DOMAIN_RIDS,
+    WELL_KNOWN_PRINCIPAL_NAMES,
 )
 from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
-
-WELL_KNOWN_PRINCIPALS = {
-    EVERYONE_SID: "Everyone",
-    AUTHENTICATED_USERS_SID: "Authenticated Users",
-    BUILTIN_USERS_SID: "BUILTIN\\Users",
-    BUILTIN_ADMINISTRATORS_SID: "BUILTIN\\Administrators",
-}
 
 
 class PrincipalResolver:
@@ -57,10 +52,10 @@ class PrincipalResolver:
         cached = self.sid_cache.get(normalized)
         if cached is not None:
             return cached
-        if normalized in WELL_KNOWN_PRINCIPALS:
+        if normalized in WELL_KNOWN_PRINCIPAL_NAMES:
             principal = Principal(
                 sid=normalized,
-                name=WELL_KNOWN_PRINCIPALS[normalized],
+                name=WELL_KNOWN_PRINCIPAL_NAMES[normalized],
                 distinguished_name="",
                 principal_type=PrincipalType.BUILTIN,
                 token_sids=frozenset({normalized}),
@@ -152,7 +147,7 @@ class PrincipalResolver:
             EVERYONE_SID,
             AUTHENTICATED_USERS_SID,
             BUILTIN_USERS_SID,
-            f"{self._domain.domain_sid}-513",
+            f"{self._domain.domain_sid}-{DOMAIN_USERS_RID}",
         }
 
     def _principal_from_entry(

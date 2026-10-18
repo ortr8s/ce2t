@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ce2t.codecs.ca_policy import parse_policy_acl
-from ce2t.models.constants import CA_ACCESS_ENROLL
+from ce2t.models.constants import AUTHENTICATED_USERS_SID, CA_ACCESS_ENROLL, EVERYONE_SID
 from ce2t.models.finding import ExploitabilityStatus as Status
 
 
@@ -78,7 +78,7 @@ def agent_template_access(
             if _unresolved_membership(ace.sid, agent_token):
                 return None
             continue
-        if set(ace.subjects) & {"S-1-1-0", "S-1-5-11"}:
+        if set(ace.subjects) & {EVERYONE_SID, AUTHENTICATED_USERS_SID}:
             return ace.allow
         # Empty/subject-specific scopes cannot establish universal permission
         # or a universal block without resolving represented users.
