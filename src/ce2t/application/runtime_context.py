@@ -55,12 +55,13 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     ),
     "CA_HOST_NAME": (
         "no",
-        "CA dNSHostName whose address CA_IP overrides; must match exactly. Set with CA_IP.",
+        "CA dNSHostName(s) whose address CA_IP overrides; comma-separate several CAs. "
+        "Set with CA_IP.",
     ),
     "CA_IP": (
         "no",
-        "Address used to reach CA_HOST_NAME for CA policy and enrollment endpoint "
-        "checks. Set with CA_HOST_NAME.",
+        "Address(es) used to reach CA_HOST_NAME for CA policy and enrollment endpoint "
+        "checks, paired with CA_HOST_NAME entries by position.",
     ),
     "ESC3_TARGET": (
         "no",

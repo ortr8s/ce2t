@@ -195,3 +195,69 @@ def test_scan_rejects_separate_ca_credentials_before_collection(monkeypatch):
     with pytest.raises(ConfigurationError, match="must match the connected assessment account"):
         ScanService().run(None, "example.test", "actor", None, "scan/all", credentials=credentials)
     assert credentials.secret == ""
+
+
+def _two_ca_snapshot():
+    snapshot = verified_snapshot()
+    first = snapshot.certificate_authorities[0]
+    second = replace(
+        first,
+        stable_id="ca-2",
+        name="SECOND-CA",
+        dns_host_name="ca02.example.test",
+        distinguished_name=first.distinguished_name.replace(first.name, "SECOND-CA"),
+    )
+    return replace(snapshot, certificate_authorities=(first, second))
+
+
+def test_ca_overrides_pair_hosts_and_addresses_by_position(monkeypatch):
+    snapshot = _two_ca_snapshot()
+    first, second = snapshot.certificate_authorities
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
+    probed = []
+
+    def probe(self, collected, domain, credentials, addresses, progress):
+        probed.append(addresses)
+        return collected
+
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", probe)
+    reads = {}
+
+    class Reader:
+        def collect(self, ca, domain, credentials, **kwargs):
+            reads[ca.name] = kwargs["address"]
+            return CAServicePolicy()
+
+    CAAssessmentCollector(reader=Reader()).enrich(
+        snapshot,
+        None,
+        "example.test",
+        CredentialMaterial("operator", "secret"),
+        ca_server=f"{second.dns_host_name.upper()}, {first.dns_host_name}",
+        ca_address="192.0.2.60, 192.0.2.50",
+    )
+
+    assert reads == {first.name: "192.0.2.50", second.name: "192.0.2.60"}
+    assert probed == [
+        {first.dns_host_name: "192.0.2.50", second.dns_host_name: "192.0.2.60"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("ca_server", "ca_address", "message"),
+    [
+        ("ca02.example.test", "", "same number of entries"),
+        ("ca02.example.test,ca02.example.test", "192.0.2.60", "same number of entries"),
+        ("ca02.example.test,ca09.example.test", "192.0.2.60,192.0.2.69", "ca09.example.test"),
+    ],
+)
+def test_ca_overrides_reject_mismatched_or_unknown_hosts(ca_server, ca_address, message):
+    with pytest.raises(ConfigurationError, match=message):
+        CAAssessmentCollector(reader=None).enrich(
+            _two_ca_snapshot(),
+            None,
+            "example.test",
+            CredentialMaterial("operator", "secret"),
+            ca_server=ca_server,
+            ca_address=ca_address,
+        )

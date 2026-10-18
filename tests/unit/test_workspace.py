@@ -17,6 +17,7 @@ from ce2t.models import (
     PKIObject,
     SecurityDescriptor,
 )
+from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import AUTHENTICATED_USERS_SID, WRITE_DACL
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
@@ -175,6 +176,43 @@ def test_incomplete_rescan_does_not_erase_last_confirmed_finding(
         )
         database.save_assessment(incomplete, [], "scan/all")
         assert database.active_findings() == findings
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize(
+    ("rescan_policy", "still_active"),
+    [
+        (CAServicePolicy(errors=("CA policy connection unavailable (gaierror)",)), True),
+        (CAServicePolicy(edit_flags=0, field_sources=(("edit_flags", "MS-CSRA"),)), False),
+    ],
+)
+def test_rescan_keeps_findings_of_a_ca_whose_policy_could_not_be_read(
+    tmp_path: Path, vulnerable_snapshot, rescan_policy, still_active
+) -> None:
+    ca = replace(
+        vulnerable_snapshot.certificate_authorities[0],
+        service_policy=CAServicePolicy(edit_flags=0x40000, field_sources=(("edit_flags", "RRP"),)),
+    )
+    first = replace(vulnerable_snapshot, certificate_authorities=(ca,))
+    template_finding = ESC1Check().evaluate(first)[0]
+    ca_finding = replace(
+        template_finding,
+        id="scan-0001-ca",
+        fingerprint="ca-fingerprint",
+        esc_id="ESC6",
+        affected_reference=ca.distinguished_name,
+    )
+    database = WorkspaceStore(tmp_path).open("lab")
+    try:
+        database.save_assessment(first, [template_finding, ca_finding], "scan/all")
+        rescan = replace(
+            first,
+            scan_id="scan-0002",
+            certificate_authorities=(replace(ca, service_policy=rescan_policy),),
+        )
+        database.save_assessment(rescan, [], "scan/all")
+        assert database.active_findings() == ([ca_finding] if still_active else [])
     finally:
         database.close()
 

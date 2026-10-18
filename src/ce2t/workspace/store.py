@@ -305,8 +305,19 @@ class WorkspaceDatabase:
         try:
             with self._connection:
                 if snapshot.complete:
+                    # A CA that could not be read keeps its last findings: unknown is not safe.
+                    unread = [
+                        ca.distinguished_name
+                        for ca in snapshot.certificate_authorities
+                        if not ca.service_policy_collected()
+                    ]
                     self._connection.execute(
-                        "UPDATE findings SET lifecycle = 'superseded' WHERE lifecycle = 'active'"
+                        """
+                        UPDATE findings SET lifecycle = 'superseded'
+                        WHERE lifecycle = 'active'
+                        AND affected_reference NOT IN (SELECT value FROM json_each(?))
+                        """,
+                        (json.dumps(unread),),
                     )
                 self._insert_scan(snapshot)
                 self._insert_domain(snapshot)

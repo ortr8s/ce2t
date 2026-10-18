@@ -37,19 +37,13 @@ class CAAssessmentCollector:
         ca_address: str = "",
         progress: Callable[[str], None] = lambda _: None,
     ) -> CollectionSnapshot:
-        if bool(ca_server) != bool(ca_address):
-            raise ConfigurationError("Set both CA_HOST_NAME and CA_IP, or neither")
-        if ca_server and not any(
-            ca.dns_host_name.casefold() == ca_server.casefold()
-            for ca in snapshot.certificate_authorities
-        ):
-            raise ConfigurationError("CA_HOST_NAME does not match a collected CA")
+        addresses = _ca_addresses(snapshot, ca_server, ca_address)
         if target_user:
             snapshot = self._resolve_target(snapshot, directory, target_user)
         authorities = []
         for ca in snapshot.certificate_authorities:
             progress(f"Reading CA policy: {ca.name} ({ca.dns_host_name}); RPC with RRP recovery")
-            address = ca_address if ca.dns_host_name.casefold() == ca_server.casefold() else ""
+            address = addresses.get(ca.dns_host_name.casefold(), "")
             policy = self.reader.collect(
                 ca, domain, credentials, address=address, progress=progress
             )
@@ -63,9 +57,7 @@ class CAAssessmentCollector:
                 )
             )
         snapshot = replace(snapshot, certificate_authorities=tuple(authorities))
-        snapshot = self._probe_endpoints(
-            snapshot, domain, credentials, ca_server, ca_address, progress
-        )
+        snapshot = self._probe_endpoints(snapshot, domain, credentials, addresses, progress)
         return self._resolve_ca_trustees(snapshot, directory)
 
     def _probe_endpoints(
@@ -73,8 +65,7 @@ class CAAssessmentCollector:
         snapshot: CollectionSnapshot,
         domain: str,
         credentials: CredentialMaterial,
-        ca_server: str,
-        ca_address: str,
+        addresses: dict[str, str],
         progress: Callable[[str], None],
     ) -> CollectionSnapshot:
         """Observe NTLM relay conditions on published CES URLs and each CA's /certsrv."""
@@ -101,7 +92,7 @@ class CAAssessmentCollector:
                 observed.append(endpoint)
                 continue
             host = urlsplit(endpoint.url).hostname or ""
-            address = ca_address if ca_server and host.casefold() == ca_server.casefold() else ""
+            address = addresses.get(host.casefold(), "")
             progress(f"Probing enrollment endpoint: {endpoint.url}")
             observation = self.prober.observe(endpoint.url, domain, credentials, address=address)
             for error in observation.errors:
@@ -183,3 +174,20 @@ class CAAssessmentCollector:
             ),
             esc3_verification_errors=tuple(errors),
         )
+
+
+def _ca_addresses(
+    snapshot: CollectionSnapshot, ca_server: str, ca_address: str
+) -> dict[str, str]:
+    """Pair comma-separated CA_HOST_NAME and CA_IP entries by position."""
+    hosts = [item.strip() for item in ca_server.split(",") if item.strip()]
+    addresses = [item.strip() for item in ca_address.split(",") if item.strip()]
+    if len(hosts) != len(addresses):
+        raise ConfigurationError("CA_HOST_NAME and CA_IP need the same number of entries")
+    collected = {ca.dns_host_name.casefold() for ca in snapshot.certificate_authorities}
+    unknown = [host for host in hosts if host.casefold() not in collected]
+    if unknown:
+        raise ConfigurationError(
+            f"CA_HOST_NAME does not match a collected CA: {', '.join(unknown)}"
+        )
+    return {host.casefold(): address for host, address in zip(hosts, addresses, strict=True)}

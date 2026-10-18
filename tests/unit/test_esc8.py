@@ -339,8 +339,7 @@ def test_collector_probes_published_and_web_enrollment_urls() -> None:
         snapshot,
         "example.test",
         CredentialMaterial("operator", "secret"),
-        "ca01.example.test",
-        "192.0.2.50",
+        {"ca01.example.test": "192.0.2.50"},
         progress.append,
     )
 
@@ -364,8 +363,7 @@ def test_collector_keeps_unanswered_web_enrollment_as_unknown() -> None:
         snapshot_factory(),
         "example.test",
         CredentialMaterial("operator", "s"),
-        "",
-        "",
+        {},
         progress.append,
     )
 

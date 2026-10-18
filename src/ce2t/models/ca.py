@@ -18,6 +18,10 @@ class CertificateAuthority:
     security_descriptor: SecurityDescriptor | None = None
     service_policy: CAServicePolicy | None = None
 
+    def service_policy_collected(self) -> bool:
+        """False when no CA service evidence was read, e.g. the CA host was unreachable."""
+        return self.service_policy is not None and bool(self.service_policy.field_sources)
+
 
 @dataclass(frozen=True, slots=True)
 class TemplatePublication:
