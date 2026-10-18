@@ -21,16 +21,32 @@ from ce2t.models import (
     EnrollmentEndpoint,
     Evidence,
     ExploitabilityStatus,
+    ExploitPath,
     Finding,
+    ObjectReference,
     PKIObject,
     Principal,
     PrincipalType,
+    ReferenceRole,
     SecurityDescriptor,
     TemplatePublication,
 )
 from ce2t.models.ca_policy import policy_from_dict, policy_to_dict
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS finding_references (
+    finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    path_ordinal INTEGER NOT NULL,
+    ordinal INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    distinguished_name TEXT NOT NULL,
+    PRIMARY KEY (finding_id, path_ordinal, ordinal)
+);
+"""
 
 SCHEMA_V5 = """
 CREATE TABLE IF NOT EXISTS pki_object_details (
@@ -291,6 +307,10 @@ class WorkspaceDatabase:
                 self._connection.executescript(SCHEMA_V5)
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (5)"
+                )
+                self._connection.executescript(SCHEMA_V6)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (6)"
                 )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
@@ -632,6 +652,25 @@ class WorkspaceDatabase:
                 finding.exploit_module,
             ),
         )
+        for path_ordinal, path in enumerate(finding.related):
+            for ordinal, reference in enumerate(path.references):
+                self._connection.execute(
+                    """
+                    INSERT INTO finding_references(
+                        finding_id, path_ordinal, ordinal, role, stable_id, name,
+                        distinguished_name
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        finding.id,
+                        path_ordinal,
+                        ordinal,
+                        reference.role.value,
+                        reference.stable_id,
+                        reference.name,
+                        reference.distinguished_name,
+                    ),
+                )
         for ordinal, evidence in enumerate(finding.evidence):
             self._connection.execute(
                 """
@@ -690,9 +729,39 @@ class WorkspaceDatabase:
                     evidence=tuple(Evidence(*evidence) for evidence in evidence_rows),
                     prerequisites=tuple(json.loads(row[13])),
                     exploit_module=row[14],
+                    related=self._load_related(row[0]),
                 )
             )
         return findings
+
+    def _load_related(self, finding_id: str) -> tuple[ExploitPath, ...]:
+        rows = self._connection.execute(
+            """
+            SELECT path_ordinal, role, stable_id, name, distinguished_name
+            FROM finding_references WHERE finding_id = ? ORDER BY path_ordinal, ordinal
+            """,
+            (finding_id,),
+        ).fetchall()
+        paths: dict[int, list[ObjectReference]] = {}
+        for path_ordinal, role, stable_id, name, distinguished_name in rows:
+            paths.setdefault(int(path_ordinal), []).append(
+                ObjectReference(
+                    role=ReferenceRole(role),
+                    stable_id=stable_id,
+                    name=name,
+                    distinguished_name=distinguished_name,
+                )
+            )
+        return tuple(
+            ExploitPath(references=tuple(paths[key])) for key in sorted(paths)
+        )
+
+    def finding_fingerprint(self, finding_id: str) -> str | None:
+        """Fingerprint of a finding in any lifecycle, including superseded ones."""
+        row = self._connection.execute(
+            "SELECT fingerprint FROM findings WHERE id = ?", (finding_id,)
+        ).fetchone()
+        return str(row[0]) if row is not None else None
 
     def last_scan_domain(self) -> str | None:
         row = self._connection.execute(

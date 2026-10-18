@@ -1,0 +1,103 @@
+"""PKCS#10 request building and PKCS#12 packaging; no network or directory access."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs12
+from cryptography.x509.oid import NameOID
+
+# szOID_NT_PRINCIPAL_NAME: the otherName form a DC maps to an account (MS-WCCE 3.2.2.6.2.1.4.5.2).
+UPN_OID = x509.ObjectIdentifier("1.3.6.1.4.1.311.20.2.3")
+KEY_SIZE = 2048
+
+
+def build_request(common_name: str, upn: str = "") -> tuple[bytes, rsa.RSAPrivateKey]:
+    """Return a DER PKCS#10 request and its private key, optionally naming a UPN in the SAN."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
+    builder = x509.CertificateSigningRequestBuilder().subject_name(
+        x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    )
+    if upn:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName(
+                [x509.OtherName(UPN_OID, _der_utf8_string(upn))]
+            ),
+            critical=False,
+        )
+    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER), key
+
+
+def build_pfx(certificate: bytes, key: rsa.RSAPrivateKey, password: str) -> bytes:
+    """Package a DER certificate and its key as PKCS#12."""
+    encryption: serialization.KeySerializationEncryption = (
+        serialization.BestAvailableEncryption(password.encode())
+        if password
+        else serialization.NoEncryption()
+    )
+    return pkcs12.serialize_key_and_certificates(
+        name=None,
+        key=key,
+        cert=x509.load_der_x509_certificate(certificate),
+        cas=None,
+        encryption_algorithm=encryption,
+    )
+
+
+def load_pfx(data: bytes, password: str) -> tuple[bytes, bytes]:
+    """Return (PEM certificate, PEM private key) from a PKCS#12 file."""
+    key, certificate, _ = pkcs12.load_key_and_certificates(
+        data, password.encode() if password else None
+    )
+    if key is None or certificate is None:
+        raise ValueError("PKCS#12 file holds no certificate and private key pair")
+    return (
+        certificate.public_bytes(serialization.Encoding.PEM),
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+    )
+
+
+def describe(certificate: bytes) -> tuple[str, datetime, str]:
+    """Return (subject, notAfter, UPN) of a DER certificate; UPN is empty when absent."""
+    parsed = x509.load_der_x509_certificate(certificate)
+    return parsed.subject.rfc4514_string(), parsed.not_valid_after_utc, _upn(parsed)
+
+
+def _upn(certificate: x509.Certificate) -> str:
+    try:
+        extension = certificate.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName
+        )
+    except x509.ExtensionNotFound:
+        return ""
+    for name in extension.value.get_values_for_type(x509.OtherName):
+        if name.type_id == UPN_OID:
+            # The value is a DER UTF8String: tag, length header, then the text.
+            return _decode_der_utf8_string(name.value)
+    return ""
+
+
+def _der_utf8_string(value: str) -> bytes:
+    raw = value.encode()
+    if len(raw) < 0x80:
+        return bytes((0x0C, len(raw))) + raw
+    length = len(raw).to_bytes((len(raw).bit_length() + 7) // 8, "big")
+    return bytes((0x0C, 0x80 | len(length))) + length + raw
+
+
+def _decode_der_utf8_string(value: bytes) -> str:
+    if len(value) < 2 or value[0] != 0x0C:
+        return ""
+    length = value[1]
+    offset = 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(value[2 : 2 + count], "big")
+        offset = 2 + count
+    return value[offset : offset + length].decode(errors="replace")

@@ -1,0 +1,262 @@
+from __future__ import annotations
+
+import stat
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from conftest import snapshot_factory
+from test_certificate_codec import self_sign
+
+from ce2t.application.cert_auth import CertAuthService
+from ce2t.application.cert_request import CertRequestService
+from ce2t.codecs.certificate import build_pfx, build_request, load_pfx
+from ce2t.exceptions import ConfigurationError
+from ce2t.models.certificate import Disposition, EnrollmentOutcome
+from ce2t.modules.base import ModuleRunContext
+from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
+from ce2t.transport.cert_auth import CertificateIdentity
+from ce2t.workspace.store import WorkspaceStore
+
+SETTINGS = ConnectionSettings(
+    dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
+)
+
+
+class FakeEnroller:
+    """Signs the request it is given, so the issued certificate matches the service's key."""
+
+    def __init__(self, outcome: EnrollmentOutcome) -> None:
+        self.outcome = outcome
+        self.calls: list[dict] = []
+
+    def request(self, **kwargs) -> EnrollmentOutcome:
+        self.calls.append(kwargs)
+        if self.outcome.disposition is not Disposition.ISSUED:
+            return self.outcome
+        return replace(self.outcome, certificate=self_sign(kwargs["csr"]))
+
+
+def _context(tmp_path: Path, values: dict[str, str], **kwargs) -> ModuleRunContext:
+    workspace = WorkspaceStore(tmp_path / "ws").open("lab")
+    workspace.save_assessment(snapshot_factory(), [], "scan/all")
+    return ModuleRunContext(
+        directory=None,
+        domain="example.test",
+        username="operator@example.test",
+        workspace=workspace,
+        values=values,
+        connection=SETTINGS,
+        credentials=CredentialMaterial("operator@example.test", "secret"),
+        **kwargs,
+    )
+
+
+def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
+    context = _context(
+        tmp_path,
+        {"CA": "test-ca", "TEMPLATE": "ESC1", "UPN": "administrator@example.test",
+         "OUTPUT": str(output), "PFX_PASSWORD": "pass"},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    assert stat.S_IMODE(output.stat().st_mode) == 0o600
+    assert load_pfx(output.read_bytes(), "pass")[0].startswith(b"-----BEGIN CERTIFICATE-----")
+    assert result.artifacts[0].kind == "PFX"
+    assert "administrator@example.test" in " ".join(result.messages)
+    assert "until" in " ".join(result.messages)
+    assert enroller.calls[0]["ca_name"] == "TEST-CA"
+    assert enroller.calls[0]["upn"] == "administrator@example.test"
+
+
+@pytest.mark.parametrize(
+    "disposition", [Disposition.DENIED, Disposition.PENDING, Disposition.FAILED]
+)
+def test_unissued_request_reports_an_error_and_writes_nothing(
+    tmp_path: Path, disposition
+) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=disposition, request_id=7))
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert disposition.value in " ".join(result.messages)
+    assert not output.exists()
+
+
+def test_request_refuses_a_ca_absent_from_the_workspace(tmp_path: Path) -> None:
+    context = _context(
+        tmp_path, {"CA": "OTHER-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "x.pfx")}
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="collected: TEST-CA"):
+            CertRequestService(FakeEnroller(EnrollmentOutcome(Disposition.ISSUED))).run(context)
+    finally:
+        context.workspace.close()
+
+
+def test_request_applies_the_matching_ca_address_override(tmp_path: Path) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "out.pfx")},
+        ca_server="other.example.test,ca01.example.test",
+        ca_address="192.0.2.60,192.0.2.50",
+    )
+    try:
+        CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls[0]["address"] == "192.0.2.50"
+    assert enroller.calls[0]["ca_host"] == "ca01.example.test"
+
+
+class FakeAuthenticator:
+    def __init__(self, identity: CertificateIdentity) -> None:
+        self.identity = identity
+
+    def authenticate(self, settings, certificate_pem, key_pem) -> CertificateIdentity:
+        assert certificate_pem.startswith(b"-----BEGIN CERTIFICATE-----")
+        assert key_pem.startswith(b"-----BEGIN PRIVATE KEY-----")
+        return self.identity
+
+
+def _pfx(tmp_path: Path, password: str = "") -> Path:
+    csr, key = build_request("operator", "administrator@example.test")
+    path = tmp_path / "cert.pfx"
+    path.write_bytes(build_pfx(self_sign(csr), key, password))
+    return path
+
+
+def test_schannel_authentication_reports_the_mapped_identity(tmp_path: Path) -> None:
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
+    service = CertAuthService(
+        FakeAuthenticator(
+            CertificateIdentity(authenticated=True, identity="u:EXAMPLE\\administrator")
+        )
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    assert "u:EXAMPLE\\administrator" in result.messages[0]
+    assert "no credential material was recovered" in result.messages[1]
+
+
+def test_rejected_certificate_reports_an_error(tmp_path: Path) -> None:
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
+    service = CertAuthService(
+        FakeAuthenticator(CertificateIdentity(authenticated=False, errors=("rejected",)))
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert "rejected" in result.messages[0]
+
+
+def test_pkinit_names_the_missing_component_instead_of_failing_obscurely(
+    tmp_path: Path,
+) -> None:
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path)), "METHOD": "pkinit"})
+    try:
+        with pytest.raises(ConfigurationError, match="not implemented"):
+            CertAuthService(FakeAuthenticator(CertificateIdentity(True))).run(context)
+    finally:
+        context.workspace.close()
+
+
+def test_encrypted_pfx_without_a_passphrase_says_so(tmp_path: Path) -> None:
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path, "secret"))})
+    try:
+        with pytest.raises(ConfigurationError, match="set PFX_PASSWORD"):
+            CertAuthService(FakeAuthenticator(CertificateIdentity(True))).run(context)
+    finally:
+        context.workspace.close()
+
+
+def _request_values(output: Path, **overrides: str) -> dict[str, str]:
+    return {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), **overrides}
+
+
+@pytest.mark.parametrize("kind", ["existing", "symlink", "missing-directory"])
+def test_unusable_output_is_refused_before_anything_is_requested(
+    tmp_path: Path, kind: str
+) -> None:
+    output = tmp_path / "loot.pfx"
+    if kind == "existing":
+        output.write_bytes(b"keep me")
+        output.chmod(0o644)
+    elif kind == "symlink":
+        output.symlink_to(tmp_path / "elsewhere.pfx")
+    else:
+        output = tmp_path / "missing" / "loot.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(tmp_path, _request_values(output))
+    try:
+        with pytest.raises(ConfigurationError, match="OUTPUT"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    if kind == "existing":
+        assert output.read_bytes() == b"keep me"
+        assert stat.S_IMODE(output.stat().st_mode) == 0o644
+    if kind == "symlink":
+        assert not (tmp_path / "elsewhere.pfx").exists()
+
+
+@pytest.mark.parametrize("option", ["TEMPLATE", "UPN"])
+def test_values_joined_into_request_attributes_must_be_single_line(
+    tmp_path: Path, option: str
+) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    values = _request_values(output, **{option: "ESC1\nextra:value"})
+    context = _context(tmp_path, values)
+    try:
+        with pytest.raises(ConfigurationError, match=f"{option} must not contain control"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+
+
+def test_failed_write_after_issuance_names_the_issued_request(
+    tmp_path: Path, monkeypatch
+) -> None:
+    class FullDisk:
+        def write(self, data: bytes) -> int:
+            raise OSError(28, "No space left on device")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr("ce2t.application.cert_request._create_private", lambda _: FullDisk())
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
+    context = _context(tmp_path, _request_values(tmp_path / "loot.pfx"))
+    try:
+        with pytest.raises(ConfigurationError, match="Request 42 was issued"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()

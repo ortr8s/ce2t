@@ -14,6 +14,7 @@ class SessionManager:
         self._directory: DirectoryTransport | None = None
         self._identity: tuple[str, str] | None = None
         self._credentials: CredentialMaterial | None = None
+        self._settings: ConnectionSettings | None = None
 
     def credentials_copy(self) -> CredentialMaterial:
         """Return a short-lived copy that the caller must clear after use."""
@@ -25,6 +26,11 @@ class SessionManager:
     def identity(self) -> tuple[str, str] | None:
         """Non-secret (domain, username) bound to the current directory session."""
         return self._identity
+
+    @property
+    def settings(self) -> ConnectionSettings | None:
+        """Settings the session connected with, including values resolved at connect."""
+        return self._settings
 
     @property
     def connected(self) -> bool:
@@ -46,12 +52,14 @@ class SessionManager:
             self._directory = directory
             self._identity = (settings.domain, credentials.username)
             self._credentials = replace(credentials)
+            self._settings = settings
             return directory
         finally:
             credentials.clear()
 
     def disconnect(self) -> None:
         self._identity = None
+        self._settings = None
         if self._credentials is not None:
             self._credentials.clear()
             self._credentials = None

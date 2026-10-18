@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 from ce2t.models import (
+    CertificateAuthority,
     CertificateTemplate,
     CollectionSnapshot,
     PKIObject,
@@ -86,6 +87,19 @@ def pki_directory_objects(snapshot: CollectionSnapshot) -> tuple[PKIObject, ...]
         for authority in snapshot.certificate_authorities
     )
     return snapshot.pki_objects + authorities
+
+
+def publishing_authorities(
+    snapshot: CollectionSnapshot, template_id: str
+) -> tuple[CertificateAuthority, ...]:
+    """Enterprise CAs that publish the template, in the order their names sort."""
+    published = published_ca_ids(snapshot, template_id)
+    return tuple(
+        sorted(
+            (ca for ca in snapshot.certificate_authorities if ca.stable_id in published),
+            key=lambda ca: ca.name,
+        )
+    )
 
 
 def published_ca_names(snapshot: CollectionSnapshot, template_id: str) -> tuple[str, ...]:

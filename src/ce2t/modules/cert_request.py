@@ -1,0 +1,56 @@
+from __future__ import annotations
+
+from ce2t.application.cert_request import CertRequestService
+from ce2t.models import ExploitPath, Finding, ReferenceRole
+from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunContext
+
+
+class CertRequestModule(BaseModule):
+    name = "cert/request"
+    description = "Request a certificate from an enterprise CA over MS-ICPR"
+    preset_esc_ids = frozenset({"ESC1"})
+    options = (
+        ModuleOption(
+            name="FINDING_ID",
+            description="Bind CA and TEMPLATE from a stored finding's references.",
+        ),
+        ModuleOption(
+            name="FINDING_PATH",
+            description="Which of the finding's exploit paths to bind, starting at 1.",
+        ),
+        ModuleOption(name="CA", required=True, description="CA common name."),
+        ModuleOption(
+            name="TEMPLATE", required=True, description="Certificate template cn, not displayName."
+        ),
+        ModuleOption(
+            name="SUBJECT",
+            description="Subject common name; defaults to the authenticated account.",
+        ),
+        ModuleOption(
+            name="UPN",
+            description="UPN to request in the subject alternative name (ESC1/ESC6 paths).",
+        ),
+        ModuleOption(name="OUTPUT", required=True, description="Path for the issued PFX."),
+        ModuleOption(
+            name="PFX_PASSWORD",
+            sensitive=True,
+            description="Passphrase for the PFX; unencrypted when unset.",
+        ),
+    )
+
+    def __init__(self, service: CertRequestService | None = None) -> None:
+        self._service = service or CertRequestService()
+
+    def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:
+        """CA and template come from the finding; the UPN to impersonate stays the operator's."""
+        values = {}
+        template = path.first(ReferenceRole.TEMPLATE)
+        authority = path.first(ReferenceRole.ISSUING_CA)
+        if template is not None:
+            values["TEMPLATE"] = template.name
+        if authority is not None:
+            values["CA"] = authority.name
+        return values
+
+    def run(self, context: ModuleRunContext) -> ModuleResult:
+        return self._service.run(context)

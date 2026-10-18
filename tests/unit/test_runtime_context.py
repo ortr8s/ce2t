@@ -75,3 +75,32 @@ def test_session_domain_derived_at_connect_is_used_until_domain_is_changed(
             context.validate_session_identity()
     finally:
         context.close()
+
+
+def test_modules_receive_the_settings_resolved_at_connect(tmp_path: Path, monkeypatch) -> None:
+    from test_session_manager import FakeDirectory
+
+    from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
+
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    # The operator gave only a host name; connect derived the address and the domain.
+    context.connection_values.update(DC_HOST_NAME="dc.example.test", USERNAME="operator")
+    resolved = ConnectionSettings(
+        dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
+    )
+    try:
+        context.session_manager.connect(
+            resolved, CredentialMaterial("operator", "temporary-secret")
+        )
+        credentials = context.session_manager.credentials_copy()
+        try:
+            module_context = context.module_run_context(credentials)
+        finally:
+            credentials.clear()
+
+        assert module_context.connection == resolved
+        context.session_manager.disconnect()
+        assert context.session_manager.settings is None
+    finally:
+        context.close()

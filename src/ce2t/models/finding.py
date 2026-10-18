@@ -10,6 +10,33 @@ class ExploitabilityStatus(StrEnum):
     UNKNOWN = "unknown"
 
 
+class ReferenceRole(StrEnum):
+    """Role an object plays in one exploitable combination. Extended per exploit module."""
+
+    TEMPLATE = "template"
+    ISSUING_CA = "issuing_ca"
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectReference:
+    """Link to an object the workspace already stores; never a copy of it."""
+
+    role: ReferenceRole
+    stable_id: str
+    name: str
+    distinguished_name: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class ExploitPath:
+    """One coherent, independently exploitable combination of referenced objects."""
+
+    references: tuple[ObjectReference, ...]
+
+    def first(self, role: ReferenceRole) -> ObjectReference | None:
+        return next((item for item in self.references if item.role is role), None)
+
+
 @dataclass(frozen=True, slots=True)
 class Evidence:
     source_dn: str
@@ -37,3 +64,4 @@ class Finding:
     evidence: tuple[Evidence, ...]
     prerequisites: tuple[str, ...]
     exploit_module: str | None
+    related: tuple[ExploitPath, ...] = ()

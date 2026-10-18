@@ -3,12 +3,18 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ce2t.modules.base import BaseModule
+from ce2t.modules.cert_auth import CertAuthModule
+from ce2t.modules.cert_request import CertRequestModule
 from ce2t.modules.scan_all import ScanAllModule
 
 
 class ModuleRegistry:
     def __init__(self, modules: Iterable[BaseModule] | None = None) -> None:
-        selected = tuple(modules) if modules is not None else (ScanAllModule(),)
+        selected = (
+            tuple(modules)
+            if modules is not None
+            else (ScanAllModule(), CertRequestModule(), CertAuthModule())
+        )
         self._modules = {module.name: module for module in selected}
 
     def get(self, name: str) -> BaseModule | None:

@@ -182,3 +182,57 @@ def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkey
         assert context.connection_values["DOMAIN"] == ""
     finally:
         context.close()
+
+
+def test_module_without_a_snapshot_keeps_the_active_findings(tmp_path: Path) -> None:
+    from ce2t.application.module_registry import ModuleRegistry
+    from ce2t.modules.base import Artifact, BaseModule, ModuleResult
+    from ce2t.transport.auth import CredentialMaterial
+
+    class ConnectedSession(DisconnectedSession):
+        connected = True
+        directory = None
+        settings = None
+        identity = ("example.test", "operator@example.test")
+
+        def credentials_copy(self) -> CredentialMaterial:
+            return CredentialMaterial("operator@example.test", "secret")
+
+    class CertModule(BaseModule):
+        name = "cert/fake"
+        description = "Produces an artifact, not an assessment"
+
+        def run(self, context: object) -> ModuleResult:
+            return ModuleResult(
+                status="ok",
+                messages=("Issued to CN=operator",),
+                artifacts=(
+                    Artifact(kind="PFX", path=str(tmp_path / "loot.pfx"), detail="expires 2027"),
+                ),
+            )
+
+    output = StringIO()
+    context = RuntimeContext(
+        Settings(workspace_root=tmp_path),
+        session_manager=ConnectedSession(),
+        module_registry=ModuleRegistry([CertModule()]),
+    )
+    renderer = ConsoleRenderer(
+        Console(file=output, force_terminal=False, color_system=None, width=200)
+    )
+    shell = InteractiveShell(context, renderer, secret_reader=lambda _: "temporary-secret")
+    sentinel: list[object] = [object()]
+    try:
+        context.connection_values.update(
+            DOMAIN="example.test", USERNAME="operator@example.test", DC_IP="192.0.2.10"
+        )
+        shell.dispatch("use cert/fake")
+        context.latest_findings = sentinel
+        shell.dispatch("run")
+
+        assert context.latest_findings is sentinel
+        assert "Issued to CN=operator" in output.getvalue()
+        assert f"PFX written to {tmp_path / 'loot.pfx'}" in output.getvalue()
+        assert "Collected" not in output.getvalue()
+    finally:
+        context.close()

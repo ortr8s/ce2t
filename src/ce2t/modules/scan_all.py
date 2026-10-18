@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from ce2t.application.scan_service import AssessmentResult, ScanService
-from ce2t.modules.base import BaseModule, ModuleRunContext
+from ce2t.application.scan_service import ScanService
+from ce2t.modules.base import BaseModule, ModuleResult, ModuleRunContext
 
 
 class ScanAllModule(BaseModule):
@@ -11,8 +11,8 @@ class ScanAllModule(BaseModule):
     def __init__(self, service: ScanService | None = None) -> None:
         self._service = service or ScanService()
 
-    def run(self, context: ModuleRunContext) -> AssessmentResult:
-        return self._service.run(
+    def run(self, context: ModuleRunContext) -> ModuleResult:
+        result = self._service.run(
             context.directory,
             context.domain,
             context.username,
@@ -23,4 +23,7 @@ class ScanAllModule(BaseModule):
             ca_server=context.ca_server,
             ca_address=context.ca_address,
             progress=context.progress,
+        )
+        return ModuleResult(
+            status="ok", findings=result.findings, snapshot=result.snapshot
         )

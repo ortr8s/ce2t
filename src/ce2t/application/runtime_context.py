@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ce2t.application.module_registry import ModuleRegistry
@@ -13,6 +13,10 @@ from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.workspace.store import WorkspaceStore
 
 SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", "CCACHE"})
+# Options that select which finding a preset binds; setting them re-derives the rest.
+PRESET_OPTIONS = frozenset({"FINDING_ID", "FINDING_PATH"})
+OPERATOR_SOURCE = "operator"
+FINDING_SOURCE = "finding"
 
 
 DEFAULT_CONNECTION_VALUES: dict[str, str] = {
@@ -86,6 +90,8 @@ class RuntimeContext:
         self.workspace_name = workspace_name
         self.current_module: BaseModule | None = None
         self.module_values: dict[str, str] = {}
+        # Provenance per option: OPERATOR beats FINDING beats the module default.
+        self.module_value_sources: dict[str, str] = {}
         self.connection_values = DEFAULT_CONNECTION_VALUES.copy()
         self.latest_findings: list[Finding] = self.workspace.active_findings()
 
@@ -103,7 +109,16 @@ class RuntimeContext:
         known = {option.name for option in self.current_module.options}
         if key not in known:
             raise ConfigurationError(f"Unknown module option: {key}")
+        # Work the binding out first, so a refused value leaves every option untouched.
+        derived = (
+            self._derive_finding_options({**self.module_values, key: value})
+            if key in PRESET_OPTIONS
+            else None
+        )
         self.module_values[key] = value
+        self.module_value_sources[key] = OPERATOR_SOURCE
+        if derived is not None:
+            self._apply_finding_options(derived)
 
     def unset_option(self, name: str) -> None:
         key = name.upper()
@@ -118,7 +133,59 @@ class RuntimeContext:
             raise ConfigurationError(f"Unknown connection option: {key}")
         if key not in {option.name for option in self.current_module.options}:
             raise ConfigurationError(f"Unknown module option: {key}")
+        derived = self._derive_finding_options(
+            {name: value for name, value in self.module_values.items() if name != key}
+        )
         self.module_values.pop(key, None)
+        self.module_value_sources.pop(key, None)
+        # Dropping an override falls back to the finding-derived value, not the default.
+        self._apply_finding_options(derived)
+
+    def bind_finding_options(self) -> None:
+        """Re-derive option values from FINDING_ID, refusing a finding no longer active."""
+        self._apply_finding_options(self._derive_finding_options(self.module_values))
+
+    def _derive_finding_options(self, values: Mapping[str, str]) -> dict[str, str]:
+        module = self.current_module
+        finding_id = values.get("FINDING_ID", "").strip()
+        if module is None or not finding_id:
+            return {}
+        findings = self.workspace.active_findings()
+        finding = next((item for item in findings if item.id == finding_id), None)
+        if finding is None:
+            raise ConfigurationError(self._inactive_finding_message(finding_id, findings))
+        if finding.esc_id not in module.preset_esc_ids:
+            raise ConfigurationError(f"{module.name} has no preset for {finding.esc_id} findings")
+        if not finding.related:
+            raise ConfigurationError(
+                f"{finding.id} holds no structured references; re-run scan/all to collect them"
+            )
+        index = _selected_path(finding, values.get("FINDING_PATH", ""))
+        return module.bind_finding(finding, finding.related[index])
+
+    def _apply_finding_options(self, derived: Mapping[str, str]) -> None:
+        for key, source in list(self.module_value_sources.items()):
+            if source == FINDING_SOURCE:
+                self.module_values.pop(key, None)
+                self.module_value_sources.pop(key, None)
+        for key, value in derived.items():
+            if self.module_value_sources.get(key) == OPERATOR_SOURCE:
+                continue
+            self.module_values[key] = value
+            self.module_value_sources[key] = FINDING_SOURCE
+
+    def _inactive_finding_message(self, finding_id: str, active: list[Finding]) -> str:
+        """Finding IDs are scan-scoped; point at the same finding in the latest scan."""
+        fingerprint = self.workspace.finding_fingerprint(finding_id)
+        if fingerprint is None:
+            return f"Active finding not found: {finding_id}"
+        current = next((item for item in active if item.fingerprint == fingerprint), None)
+        if current is None:
+            return f"{finding_id} is no longer reported by the latest scan of this workspace"
+        return (
+            f"{finding_id} was superseded by a later scan; the same finding is now "
+            f"{current.id}. Set FINDING_ID {current.id}"
+        )
 
     def connection_settings(self) -> ConnectionSettings:
         use_ldaps = _boolean_option("USE_LDAPS", self.connection_values["USE_LDAPS"])
@@ -141,14 +208,23 @@ class RuntimeContext:
             raise ConfigurationError(f"Unknown module: {name}")
         self.current_module = module
         self.module_values = {}
+        self.module_value_sources = {}
         return module
 
-    def switch_workspace(self, name: str) -> None:
+    def switch_workspace(self, name: str) -> bool:
+        """Open another workspace; True when a finding binding had to be dropped."""
         replacement = self.workspace_store.open(name)
         self.workspace.close()
         self.workspace = replacement
         self.workspace_name = name
         self.latest_findings = replacement.active_findings()
+        # A bound finding, and everything derived from it, belongs to the previous workspace.
+        bound = bool(self.module_values.get("FINDING_ID", "").strip())
+        for key in PRESET_OPTIONS:
+            self.module_values.pop(key, None)
+            self.module_value_sources.pop(key, None)
+        self._apply_finding_options({})
+        return bound
 
     def validate_session_identity(self) -> str:
         """Return the session's domain, which may have been derived at connect."""
@@ -174,6 +250,9 @@ class RuntimeContext:
             domain=domain,
             username=self.connection_values["USERNAME"],
             workspace=self.workspace,
+            values=dict(self.module_values),
+            # Resolved at connect: DC_IP, DC_HOST_NAME and DOMAIN may have been derived.
+            connection=self.session_manager.settings,
             credentials=credentials,
             target_user=self.connection_values["ESC3_TARGET"].strip(),
             ca_server=self.connection_values["CA_HOST_NAME"].strip(),
@@ -191,3 +270,15 @@ def _boolean_option(name: str, value: str) -> bool:
     if normalized not in {"true", "false"}:
         raise ConfigurationError(f"{name} must be true or false")
     return normalized == "true"
+
+
+def _selected_path(finding: Finding, raw: str) -> int:
+    raw = raw.strip()
+    if not raw:
+        return 0
+    # isdecimal, not isdigit: superscripts pass isdigit but int() rejects them.
+    if not raw.isdecimal() or not 1 <= int(raw) <= len(finding.related):
+        raise ConfigurationError(
+            f"FINDING_PATH must be between 1 and {len(finding.related)} for {finding.id}"
+        )
+    return int(raw) - 1

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.exceptions import ConfigurationError
+from ce2t.models import CollectionSnapshot
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.transport.auth import AuthMethod, CredentialMaterial
@@ -122,6 +123,8 @@ class RunCommand(Command):
             raise ConfigurationError("No module selected")
         if not self.context.session_manager.connected:
             raise ConfigurationError("Not connected; run connect first")
+        # Recheck the bound finding: a rescan since binding may have superseded it.
+        self.context.bind_finding_options()
         missing = module.validate(self.context.module_values)
         if missing:
             raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
@@ -138,16 +141,30 @@ class RunCommand(Command):
             )
         finally:
             credentials.clear()
-        self.context.latest_findings = list(result.findings)
+        # Only an assessment replaces the active finding list; other modules leave it alone.
+        if result.snapshot is not None:
+            self.context.latest_findings = list(result.findings)
+            self._render_collection(result.snapshot, len(result.findings))
+        for message in result.messages:
+            self.renderer.message(message, None if result.status == "ok" else "yellow")
+        for artifact in result.artifacts:
+            detail = f" ({artifact.detail})" if artifact.detail else ""
+            self.renderer.message(f"{artifact.kind} written to {artifact.path}{detail}", "green")
+        # An assessment always shows its table, even an empty one, as it did before.
+        if result.snapshot is not None or result.findings:
+            self.renderer.print_findings(result.findings)
+        return True
+
+    def _render_collection(self, snapshot: CollectionSnapshot, finding_count: int) -> None:
         self.renderer.message(
-            f"Collected {len(result.snapshot.certificate_authorities)} CA(s), "
-            f"{len(result.snapshot.certificate_templates)} template(s), "
-            f"{len(result.findings)} finding(s)."
+            f"Collected {len(snapshot.certificate_authorities)} CA(s), "
+            f"{len(snapshot.certificate_templates)} template(s), "
+            f"{finding_count} finding(s)."
         )
-        for error in result.snapshot.collection_errors + result.snapshot.esc3_verification_errors:
+        for error in snapshot.collection_errors + snapshot.esc3_verification_errors:
             self.renderer.message(
                 f"[WARNING]: An issue with data collection has occured : {error}", "yellow")
-        for ca in result.snapshot.certificate_authorities:
+        for ca in snapshot.certificate_authorities:
             if ca.service_policy is not None:
                 for error in ca.service_policy.errors:
                     indent = " " * len("[WARNING]: ")
@@ -157,8 +174,6 @@ class RunCommand(Command):
                         f"{indent}Details: ({ca.name}): {error}",
                         "yellow",
                     )
-        self.renderer.print_findings(result.findings)
-        return True
 
     def _confirm_workspace_domain(self, domain: str) -> bool:
         """Ask before mixing domains: a complete scan supersedes the other domain's findings."""
@@ -223,7 +238,8 @@ class ShowCommand(Command):
                 value = self.context.module_values.get(option.name, option.default or "-")
                 if option.sensitive and value != "-":
                     value = "<redacted>"
-                self.renderer.message(f"{option.name:<14} {value}")
+                source = self.context.module_value_sources.get(option.name, "default")
+                self.renderer.message(f"{option.name:<14} {value:<28} from {source}")
 
     def _show_finding(self, finding_id: str) -> None:
         findings = self.context.workspace.active_findings()
@@ -243,8 +259,14 @@ class WorkspaceCommand(Command):
             self.renderer.message(", ".join(names) if names else "No workspaces")
             return True
         if len(args) == 2 and args[0] in {"new", "load"}:
-            self.context.switch_workspace(args[1])
+            dropped = self.context.switch_workspace(args[1])
             self.renderer.message(f"Workspace loaded: {args[1]}")
+            if dropped:
+                self.renderer.message(
+                    "FINDING_ID and the values bound from it were cleared: "
+                    "findings belong to the workspace they came from.",
+                    "yellow",
+                )
             return True
         raise ConfigurationError("Usage: workspace new|load <name> | workspace list")
 
