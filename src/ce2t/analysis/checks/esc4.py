@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+from textwrap import indent
 
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_principals,
     published_ca_names,
@@ -44,19 +46,24 @@ class ESC4Check(BaseCheck):
                 )
                 for principal, rights in paths
             ]
+            policies = policy_labels(template.effective_application_policy_oids()) or "<none>"
             evidence.extend(
                 (
                     Evidence(
                         source_dn=template.distinguished_name,
                         attribute_name="nTSecurityDescriptor.Owner",
-                        observed_value=descriptor.owner_sid or "<none>",
+                        observed_value=(
+                            principal_labels(snapshot, (descriptor.owner_sid,))
+                            if descriptor.owner_sid
+                            else "<none>"
+                        ),
                         expected_secure_value="Trusted owner with appropriately restricted rights",
                         explanation="Ownership can permit changing the template DACL.",
                     ),
                     Evidence(
                         source_dn=template.distinguished_name,
                         attribute_name="certificateTemplates",
-                        observed_value=", ".join(publications) or "<unpublished>",
+                        observed_value=",\n".join(publications) or "<unpublished>",
                         expected_secure_value="Unsafe templates unpublished until remediated",
                         explanation=(
                             "Publication is an escalation prerequisite; unsafe object control "
@@ -67,11 +74,10 @@ class ESC4Check(BaseCheck):
                         source_dn=template.distinguished_name,
                         attribute_name="template issuance configuration",
                         observed_value=(
-                            f"name_flags=0x{template.name_flags:08x}; "
-                            f"enrollment_flags=0x{template.enrollment_flags:08x}; "
-                            f"signatures={template.authorized_signatures_required}; "
-                            "policies="
-                            f"{','.join(template.effective_application_policy_oids()) or '<none>'}"
+                            f"name_flags=0x{template.name_flags:08x}\n"
+                            f"enrollment_flags=0x{template.enrollment_flags:08x}\n"
+                            f"signatures={template.authorized_signatures_required}\n"
+                            f"policies:\n{indent(policies, '  ')}"
                         ),
                         expected_secure_value="Issuance changes restricted to administrators",
                         explanation=(

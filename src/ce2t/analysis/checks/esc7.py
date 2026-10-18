@@ -71,7 +71,7 @@ class ESC7Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name="certificateTemplates (manager-issuable authentication)",
-                    observed_value=", ".join(template.name for template in templates) or "<none>",
+                    observed_value=",\n".join(template.name for template in templates) or "<none>",
                     expected_secure_value="No published requester-subject authentication template",
                     explanation=(
                         "Published templates on which the requester supplies the subject of an "

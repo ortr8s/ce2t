@@ -152,8 +152,8 @@ def evaluate_esc4_path(
             Evidence(
                 source_dn=ca.distinguished_name,
                 attribute_name="ESC4 downstream CA policy",
-                observed_value=f"{status.value}; actor={actor.sid}; template={template.name}; "
-                f"security_source={source}",
+                observed_value=f"{status.value}; actor={actor.name} ({actor.sid}); "
+                f"template={template.name}; security_source={source}",
                 expected_secure_value="CA enrollment or issuance policy blocks the path",
                 explanation=reason,
             )

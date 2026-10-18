@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_enrollment_sids,
     published_ca_names,
@@ -45,7 +46,7 @@ class ESC1Check(BaseCheck):
                 Evidence(
                     source_dn=template.distinguished_name,
                     attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
-                    observed_value=", ".join(template.effective_application_policy_oids()),
+                    observed_value=policy_labels(template.effective_application_policy_oids()),
                     expected_secure_value="No authentication-capable policy for this use case",
                     explanation="The issued certificate is usable for authentication.",
                 ),
@@ -66,14 +67,14 @@ class ESC1Check(BaseCheck):
                 Evidence(
                     source_dn=template.distinguished_name,
                     attribute_name="nTSecurityDescriptor",
-                    observed_value=", ".join(exposed_sids),
+                    observed_value=principal_labels(snapshot, exposed_sids),
                     expected_secure_value="Enrollment limited to trusted principals",
                     explanation="A low-privileged principal or group can enroll.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
                     attribute_name="certificateTemplates",
-                    observed_value=", ".join(publication_names),
+                    observed_value=",\n".join(publication_names),
                     expected_secure_value="Template not published while unsafe",
                     explanation="At least one enterprise CA publishes the template.",
                 ),

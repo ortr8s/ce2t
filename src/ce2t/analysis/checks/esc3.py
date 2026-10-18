@@ -4,6 +4,7 @@ import hashlib
 from typing import cast
 
 from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_enrollment_sids,
     published_ca_ids,
@@ -101,7 +102,7 @@ def _finding(
     fingerprint = hashlib.sha256(f"ESC3|{source.stable_id}|{target.stable_id}".encode()).hexdigest()
     finding_id = f"{snapshot.scan_id}-{fingerprint[:12]}"
     target_policy = target.effective_application_policy_oids()
-    target_policy_evidence = ", ".join(target_policy) if target_policy else "<none>"
+    target_policy_evidence = policy_labels(target_policy) if target_policy else "<none>"
     return Finding(
         id=finding_id,
         fingerprint=fingerprint,
@@ -129,7 +130,7 @@ def _finding(
             Evidence(
                 source_dn=source.distinguished_name,
                 attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
-                observed_value=", ".join(source.effective_application_policy_oids()),
+                observed_value=policy_labels(source.effective_application_policy_oids()),
                 expected_secure_value="Certificate Request Agent policy absent",
                 explanation="The source template issues enrollment-agent certificates.",
             ),
@@ -150,7 +151,7 @@ def _finding(
             Evidence(
                 source_dn=source.distinguished_name,
                 attribute_name="nTSecurityDescriptor",
-                observed_value=", ".join(source_enrollment_sids),
+                observed_value=principal_labels(snapshot, source_enrollment_sids),
                 expected_secure_value="Enrollment limited to trusted enrollment agents",
                 explanation="A low-privileged principal or group can enroll in the source.",
             ),
@@ -182,7 +183,7 @@ def _finding(
                 source_dn=target.distinguished_name,
                 attribute_name="msPKI-RA-Application-Policies",
                 observed_value=(
-                    ", ".join(target.ra_application_policy_oids)
+                    policy_labels(target.ra_application_policy_oids)
                     if target.ra_application_policy_oids
                     else "<not applicable to schema version 1>"
                 ),
@@ -203,21 +204,21 @@ def _finding(
             Evidence(
                 source_dn=target.distinguished_name,
                 attribute_name="nTSecurityDescriptor",
-                observed_value=", ".join(target_enrollment_sids),
+                observed_value=principal_labels(snapshot, target_enrollment_sids),
                 expected_secure_value="Enrollment limited to trusted principals",
                 explanation="A low-privileged principal or group can enroll in the target.",
             ),
             Evidence(
                 source_dn=source.distinguished_name,
                 attribute_name="certificateTemplates (shared CA publication)",
-                observed_value=", ".join(common_ca_names),
+                observed_value=",\n".join(common_ca_names),
                 expected_secure_value="Source and target not published by the same CA",
                 explanation="At least one enterprise CA publishes both templates.",
             ),
             Evidence(
                 source_dn=source.distinguished_name,
                 attribute_name="effective low-privileged enrollers",
-                observed_value=", ".join(enroller_names),
+                observed_value=",\n".join(enroller_names),
                 expected_secure_value="No low-privileged principal can enroll in both templates",
                 explanation="A known low-privileged principal has both template enrollment paths.",
             ),

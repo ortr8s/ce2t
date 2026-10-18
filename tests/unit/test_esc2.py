@@ -78,7 +78,7 @@ def test_any_purpose_application_policy_is_also_detected() -> None:
     )
 
     assert len(findings) == 1
-    assert findings[0].evidence[0].observed_value == ANY_PURPOSE_OID
+    assert findings[0].evidence[0].observed_value == f"Any Purpose ({ANY_PURPOSE_OID})"
 
 
 @pytest.mark.parametrize(

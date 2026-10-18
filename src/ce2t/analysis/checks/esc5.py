@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
+from ce2t.analysis.checks.evidence_labels import principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_principals,
     pki_directory_objects,
@@ -93,7 +94,11 @@ class ESC5Check(BaseCheck):
                     Evidence(
                         source_dn=item.distinguished_name,
                         attribute_name="nTSecurityDescriptor.Owner",
-                        observed_value=descriptor.owner_sid or "<none>",
+                        observed_value=(
+                            principal_labels(snapshot, (descriptor.owner_sid,))
+                            if descriptor.owner_sid
+                            else "<none>"
+                        ),
                         expected_secure_value="Trusted owner with appropriately restricted rights",
                         explanation="Ownership can permit changing the object's DACL.",
                     ),
@@ -116,7 +121,7 @@ class ESC5Check(BaseCheck):
                     Evidence(
                         source_dn=item.distinguished_name,
                         attribute_name="certificateTemplates (dangling publications)",
-                        observed_value="; ".join(
+                        observed_value=",\n".join(
                             f"{ca}: {', '.join(names)}" for ca, names in dangling
                         ),
                         expected_secure_value="Every published name has a template object",

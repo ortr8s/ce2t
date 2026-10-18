@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+from textwrap import indent
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_enrollment_access
+from ce2t.analysis.checks.evidence_labels import principal_labels
 from ce2t.analysis.checks.template_exposure import low_privileged_principals, published_ca_ids
 from ce2t.models import (
     CertificateAuthority,
@@ -68,10 +70,10 @@ class ESC6Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name="certificateTemplates (low-privileged authentication paths)",
-                    observed_value="; ".join(
+                    observed_value="\n".join(
                         f"{template.name}"
-                        f"{' [no SID extension]' if template.no_security_extension() else ''}: "
-                        f"{', '.join(sids)}"
+                        f"{' [no SID extension]' if template.no_security_extension() else ''}:\n"
+                        f"{indent(principal_labels(snapshot, sids), '  ')}"
                         for template, sids in exposed
                     )
                     or "<none>",

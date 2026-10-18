@@ -231,12 +231,15 @@ def verify_ca_paths(
             ", ".join(f"{name}={transport}" for name, transport in policy.field_sources)
             if policy is not None else ""
         )
+        actor = f"{snapshot.current_principal.name} ({snapshot.current_principal.sid})"
+        subject_label = (
+            f"{subject.name} ({subject.sid})" if subject is not None else "<not selected>"
+        )
         evidence.append(
             Evidence(
                 source_dn=ca.distinguished_name,
                 attribute_name="CA policy ESC3 configuration assessment",
-                observed_value=f"{status.value}; actor={snapshot.current_principal.sid}; "
-                f"subject={subject.sid if subject is not None else '<not selected>'}; "
+                observed_value=f"{status.value}; actor={actor}; subject={subject_label}; "
                 f"template={target.name}; sources={sources or '<unspecified>'}",
                 expected_secure_value="CA service or enrollment-agent policy blocks the path",
                 explanation=reason,

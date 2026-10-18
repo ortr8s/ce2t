@@ -42,7 +42,7 @@ class ESC11Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name="certificateTemplates (relay victim authentication)",
-                    observed_value=", ".join(
+                    observed_value=",\n".join(
                         f"{template.name} ({', '.join(victims)})" for template, victims in templates
                     )
                     or "<none>",
@@ -58,7 +58,7 @@ class ESC11Check(BaseCheck):
                     Evidence(
                         source_dn=authority.distinguished_name,
                         attribute_name="nTSecurityDescriptor (relay victim templates)",
-                        observed_value=", ".join(template.name for template in unresolved),
+                        observed_value=",\n".join(template.name for template in unresolved),
                         expected_secure_value="Complete template enrollment ACL evidence",
                         explanation="Missing or incomplete ACLs leave enrollment rights unknown.",
                     )

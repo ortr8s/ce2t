@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
+from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_enrollment_sids,
     published_ca_names,
@@ -34,7 +35,7 @@ class ESC2Check(BaseCheck):
                 continue
 
             policies = template.effective_application_policy_oids()
-            policy_evidence = ", ".join(policies) if policies else "<none>"
+            policy_evidence = policy_labels(policies) if policies else "<none>"
             policy_explanation = (
                 "The Any Purpose policy permits unrestricted certificate use."
                 if template.any_purpose_eku()
@@ -95,14 +96,14 @@ class ESC2Check(BaseCheck):
                         Evidence(
                             source_dn=template.distinguished_name,
                             attribute_name="nTSecurityDescriptor",
-                            observed_value=", ".join(exposed_sids),
+                            observed_value=principal_labels(snapshot, exposed_sids),
                             expected_secure_value="Enrollment limited to trusted principals",
                             explanation="A low-privileged principal or group can enroll.",
                         ),
                         Evidence(
                             source_dn=template.distinguished_name,
                             attribute_name="certificateTemplates",
-                            observed_value=", ".join(publication_names),
+                            observed_value=",\n".join(publication_names),
                             expected_secure_value="Template not published while unsafe",
                             explanation="At least one enterprise CA publishes the template.",
                         ),

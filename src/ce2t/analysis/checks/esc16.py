@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+from textwrap import indent
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc6 import ca_admits, san_templates
 from ce2t.analysis.checks.esc9 import UNVERIFIED_BINDING_REASON
+from ce2t.analysis.checks.evidence_labels import principal_labels
 from ce2t.analysis.checks.template_exposure import low_privileged_principals
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
 from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT
@@ -56,8 +58,9 @@ class ESC16Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name="certificateTemplates (low-privileged authentication paths)",
-                    observed_value="; ".join(
-                        f"{template.name}: {', '.join(sids)}" for template, sids in exposed
+                    observed_value="\n".join(
+                        f"{template.name}:\n{indent(principal_labels(snapshot, sids), '  ')}"
+                        for template, sids in exposed
                     )
                     or "<none>",
                     expected_secure_value="No low-privileged authentication-template enrollment",
