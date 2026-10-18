@@ -6,7 +6,7 @@ from typing import cast
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
-    low_privileged_enrollment_sids,
+    low_privileged_enrollers,
     published_ca_ids,
     shared_low_privileged_enrollers,
 )
@@ -90,10 +90,10 @@ def _finding(
     common_ca_names: tuple[str, ...],
     shared_enrollers: tuple[Principal, ...],
 ) -> Finding:
-    source_enrollment_sids = low_privileged_enrollment_sids(
+    source_enrollers = low_privileged_enrollers(
         snapshot, cast(SecurityDescriptor, source.security_descriptor)
     )
-    target_enrollment_sids = low_privileged_enrollment_sids(
+    target_enrollers = low_privileged_enrollers(
         snapshot, cast(SecurityDescriptor, target.security_descriptor)
     )
     enroller_names = tuple(
@@ -151,7 +151,7 @@ def _finding(
             Evidence(
                 source_dn=source.distinguished_name,
                 attribute_name="nTSecurityDescriptor",
-                observed_value=principal_labels(snapshot, source_enrollment_sids),
+                observed_value=principal_labels(source_enrollers),
                 expected_secure_value="Enrollment limited to trusted enrollment agents",
                 explanation="A low-privileged principal or group can enroll in the source.",
             ),
@@ -204,7 +204,7 @@ def _finding(
             Evidence(
                 source_dn=target.distinguished_name,
                 attribute_name="nTSecurityDescriptor",
-                observed_value=principal_labels(snapshot, target_enrollment_sids),
+                observed_value=principal_labels(target_enrollers),
                 expected_secure_value="Enrollment limited to trusted principals",
                 explanation="A low-privileged principal or group can enroll in the target.",
             ),

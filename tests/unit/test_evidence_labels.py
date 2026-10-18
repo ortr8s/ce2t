@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 from conftest import DOMAIN_SID, DOMAIN_USERS_SID, USER_SID, snapshot_factory
 
 from ce2t.analysis.checks.esc1 import ESC1Check
-from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
-from ce2t.models.constants import CLIENT_AUTH_OID, EVERYONE_SID
+from ce2t.analysis.checks.evidence_labels import (
+    owner_label,
+    policy_labels,
+    principal_labels,
+)
+from ce2t.models.constants import CLIENT_AUTH_OID
 
 
 def test_policy_labels_name_known_oids_and_keep_unknown_ones() -> None:
@@ -13,14 +19,20 @@ def test_policy_labels_name_known_oids_and_keep_unknown_ones() -> None:
     )
 
 
-def test_principal_labels_use_snapshot_and_broad_group_names() -> None:
-    unknown = f"{DOMAIN_SID}-4242"
+def test_principal_labels_name_each_principal_and_fall_back_to_sid() -> None:
+    operator = snapshot_factory().current_principal
+    unnamed = replace(operator, sid=f"{DOMAIN_SID}-4242", name="")
 
-    labels = principal_labels(snapshot_factory(), (EVERYONE_SID, USER_SID, unknown))
-
-    assert labels == (
-        f"Everyone ({EVERYONE_SID}),\noperator@example.test ({USER_SID}),\n{unknown}"
+    assert principal_labels((operator, unnamed)) == (
+        f"operator@example.test ({USER_SID}),\n{DOMAIN_SID}-4242"
     )
+
+
+def test_owner_label_uses_snapshot_principals() -> None:
+    snapshot = snapshot_factory()
+
+    assert owner_label(snapshot, USER_SID.lower()) == f"operator@example.test ({USER_SID})"
+    assert owner_label(snapshot, f"{DOMAIN_SID}-512") == f"{DOMAIN_SID}-512"
 
 
 def test_esc1_evidence_names_policies_and_enrollers() -> None:

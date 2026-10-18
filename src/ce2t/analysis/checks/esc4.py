@@ -5,7 +5,7 @@ from textwrap import indent
 
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
-from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
+from ce2t.analysis.checks.evidence_labels import owner_label, policy_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_principals,
     published_ca_names,
@@ -53,7 +53,7 @@ class ESC4Check(BaseCheck):
                         source_dn=template.distinguished_name,
                         attribute_name="nTSecurityDescriptor.Owner",
                         observed_value=(
-                            principal_labels(snapshot, (descriptor.owner_sid,))
+                            owner_label(snapshot, descriptor.owner_sid)
                             if descriptor.owner_sid
                             else "<none>"
                         ),

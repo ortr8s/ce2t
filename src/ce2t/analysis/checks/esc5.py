@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
-from ce2t.analysis.checks.evidence_labels import principal_labels
+from ce2t.analysis.checks.evidence_labels import owner_label
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_principals,
     pki_directory_objects,
@@ -95,7 +95,7 @@ class ESC5Check(BaseCheck):
                         source_dn=item.distinguished_name,
                         attribute_name="nTSecurityDescriptor.Owner",
                         observed_value=(
-                            principal_labels(snapshot, (descriptor.owner_sid,))
+                            owner_label(snapshot, descriptor.owner_sid)
                             if descriptor.owner_sid
                             else "<none>"
                         ),

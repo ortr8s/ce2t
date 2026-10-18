@@ -37,15 +37,15 @@ class ESC6Check(BaseCheck):
             exposed = []
             for template in san_templates(snapshot, authority):
                 descriptor = template.security_descriptor
-                sids = tuple(
-                    principal.sid
+                enrollers = tuple(
+                    principal
                     for principal in principals
                     if descriptor is not None
                     and descriptor.can_enroll(principal.token_sids)
                     and ca_admits(authority, principal.token_sids) is not False
                 )
-                if sids:
-                    exposed.append((template, sids))
+                if enrollers:
+                    exposed.append((template, enrollers))
             escalates = bool(exposed) and not policy.requires_pending_approval()
             sources = dict(policy.field_sources)
             fingerprint = hashlib.sha256(f"ESC6|{authority.stable_id}".encode()).hexdigest()
@@ -73,8 +73,8 @@ class ESC6Check(BaseCheck):
                     observed_value="\n".join(
                         f"{template.name}"
                         f"{' [no SID extension]' if template.no_security_extension() else ''}:\n"
-                        f"{indent(principal_labels(snapshot, sids), '  ')}"
-                        for template, sids in exposed
+                        f"{indent(principal_labels(enrollers), '  ')}"
+                        for template, enrollers in exposed
                     )
                     or "<none>",
                     expected_secure_value="No low-privileged authentication-template enrollment",

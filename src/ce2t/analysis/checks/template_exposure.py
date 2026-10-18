@@ -20,11 +20,11 @@ from ce2t.models.constants import (
 )
 
 
-def low_privileged_enrollment_sids(
+def low_privileged_enrollers(
     snapshot: CollectionSnapshot, descriptor: SecurityDescriptor
-) -> tuple[str, ...]:
+) -> tuple[Principal, ...]:
     return tuple(
-        principal.sid
+        principal
         for principal in low_privileged_principals(snapshot)
         if descriptor.can_enroll(principal.token_sids)
     )

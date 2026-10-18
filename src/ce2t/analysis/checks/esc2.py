@@ -5,7 +5,7 @@ import hashlib
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
-    low_privileged_enrollment_sids,
+    low_privileged_enrollers,
     published_ca_names,
 )
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
@@ -23,13 +23,13 @@ class ESC2Check(BaseCheck):
             if descriptor is None or not publication_names:
                 continue
 
-            exposed_sids = low_privileged_enrollment_sids(snapshot, descriptor)
+            enrollers = low_privileged_enrollers(snapshot, descriptor)
             unrestricted_purpose = template.any_purpose_eku() or template.has_no_eku()
             conditions = (
                 unrestricted_purpose,
                 not template.requires_manager_approval(),
                 not template.requires_authorized_signatures(),
-                bool(exposed_sids),
+                bool(enrollers),
             )
             if not all(conditions):
                 continue
@@ -96,7 +96,7 @@ class ESC2Check(BaseCheck):
                         Evidence(
                             source_dn=template.distinguished_name,
                             attribute_name="nTSecurityDescriptor",
-                            observed_value=principal_labels(snapshot, exposed_sids),
+                            observed_value=principal_labels(enrollers),
                             expected_secure_value="Enrollment limited to trusted principals",
                             explanation="A low-privileged principal or group can enroll.",
                         ),
