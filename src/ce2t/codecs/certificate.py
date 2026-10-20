@@ -63,6 +63,32 @@ def load_pfx(data: bytes, password: str) -> tuple[bytes, bytes]:
     )
 
 
+def load_pfx_der(data: bytes, password: str) -> tuple[bytes, bytes]:
+    """Return (DER certificate, DER PKCS#8 private key) from a PKCS#12 file."""
+    key, certificate, _ = pkcs12.load_key_and_certificates(
+        data, password.encode() if password else None
+    )
+    if key is None or certificate is None:
+        raise ValueError("PKCS#12 file holds no certificate and private key pair")
+    return (
+        certificate.public_bytes(serialization.Encoding.DER),
+        key.private_bytes(
+            serialization.Encoding.DER,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ),
+    )
+
+
+def load_certificate_der(data: bytes) -> bytes:
+    """Return the DER of a certificate given as PEM or DER; raises ValueError if it is neither."""
+    if data.lstrip().startswith(b"-----BEGIN"):
+        certificate = x509.load_pem_x509_certificate(data)
+    else:
+        certificate = x509.load_der_x509_certificate(data)
+    return certificate.public_bytes(serialization.Encoding.DER)
+
+
 def describe(certificate: bytes) -> tuple[str, datetime, str]:
     """Return (subject, notAfter, UPN) of a DER certificate; UPN is empty when absent."""
     parsed = x509.load_der_x509_certificate(certificate)

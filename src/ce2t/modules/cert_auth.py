@@ -15,7 +15,23 @@ class CertAuthModule(BaseModule):
         ModuleOption(
             name="METHOD",
             default="schannel",
-            description="schannel (LDAPS client certificate), or pkinit, which is not built.",
+            description="schannel (LDAPS client certificate) or pkinit (Kerberos TGT).",
+        ),
+        ModuleOption(
+            name="OUTPUT", description="pkinit: path for the obtained TGT (ccache)."
+        ),
+        ModuleOption(
+            name="KDC_CERT",
+            description="pkinit: optional KDC certificate (PEM or DER) to authenticate the reply.",
+        ),
+        ModuleOption(
+            name="RECOVER_NT_HASH",
+            default="false",
+            description="pkinit: also recover the NT hash by UnPAC-the-hash (true/false).",
+        ),
+        ModuleOption(
+            name="CREDENTIAL_OUTPUT",
+            description="pkinit: path for the recovered NT hash when RECOVER_NT_HASH is set.",
         ),
     )
 

@@ -1,10 +1,9 @@
 """Requests a certificate from an enterprise CA. Reads the directory, never modifies it."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import BinaryIO
 
+from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import build_pfx, build_request, describe
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
@@ -30,7 +29,7 @@ class CertRequestService:
 
         # Claim the output before enrolling: if the key could not be saved afterwards it
         # would be lost, while the CA keeps the issuance on record.
-        handle = _create_private(output)
+        handle = create_private(output)
         saved = False
         try:
             context.progress(f"Building request for {template} on {authority.name}")
@@ -102,20 +101,6 @@ class CertRequestService:
         addresses = [item.strip() for item in context.ca_address.split(",") if item.strip()]
         overrides = dict(zip(hosts, addresses, strict=False))
         return overrides.get(authority.dns_host_name.casefold(), "")
-
-
-def _create_private(path: Path) -> BinaryIO:
-    """Create a new file only the operator can read.
-
-    O_EXCL never reuses an existing file, whose mode would survive, and never follows a link.
-    """
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError as exc:
-        raise ConfigurationError(f"OUTPUT {path} already exists; choose a new path") from exc
-    except OSError as exc:
-        raise ConfigurationError(f"OUTPUT {path} cannot be created ({exc.strerror})") from exc
-    return os.fdopen(descriptor, "wb")
 
 
 def _single_line(name: str, value: str) -> str:

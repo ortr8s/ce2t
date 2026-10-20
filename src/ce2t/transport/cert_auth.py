@@ -1,17 +1,23 @@
-"""Authenticates with a client certificate over LDAPS (Schannel) and reports the mapping."""
+"""Authenticates with a client certificate: Schannel over LDAPS, or PKINIT against the KDC."""
 from __future__ import annotations
 
+import json
 import os
 import ssl
+import subprocess
+import sys
 import tempfile
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from ldap3 import EXTERNAL, NONE, SASL, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
 
 from ce2t.transport.auth import ConnectionSettings
+
+PKINIT_WORKER_MODULE = "ce2t.transport.pkinit_worker"
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +27,81 @@ class CertificateIdentity:
     authenticated: bool
     identity: str = ""
     errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class PkinitResult:
+    """A PKINIT exchange outcome. ccache and nt_hash are credential material, kept out of repr."""
+
+    authenticated: bool
+    identity: str = ""
+    realm: str = ""
+    ccache: bytes = b""
+    nt_hash: str = ""
+    errors: tuple[str, ...] = ()
+
+    def __repr__(self) -> str:  # Never let key material reach a traceback or log.
+        return f"PkinitResult(authenticated={self.authenticated}, identity={self.identity!r})"
+
+
+class PkinitAuthenticator:
+    """Drives the isolated PKINIT worker, as the enrollment driver drives the ICPR worker."""
+
+    def authenticate(
+        self,
+        settings: ConnectionSettings,
+        certificate_der: bytes,
+        key_der: bytes,
+        username: str,
+        kdc_certificate_der: bytes = b"",
+        *,
+        address: str = "",
+        want_nt_hash: bool = False,
+        timeout: float = 60,
+    ) -> PkinitResult:
+        payload = json.dumps(
+            {
+                "dc_host": settings.dc_host_name,
+                "address": address,
+                "domain": settings.domain,
+                "username": username,
+                "certificate": certificate_der.hex(),
+                "key": key_der.hex(),
+                "kdc_certificate": kdc_certificate_der.hex(),
+                "want_nthash": want_nt_hash,
+            }
+        )
+        try:
+            result = subprocess.run(  # noqa: S603 - fixed argv, this interpreter and package
+                [sys.executable, "-m", PKINIT_WORKER_MODULE],
+                input=payload,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                check=False,
+            )
+            if result.returncode:
+                return PkinitResult(False, errors=("PKINIT worker failed; details redacted",))
+            return _pkinit_result(json.loads(result.stdout))
+        except subprocess.TimeoutExpired:
+            return PkinitResult(False, errors=("PKINIT timed out",))
+        except (OSError, ValueError, TypeError, KeyError):
+            return PkinitResult(False, errors=("PKINIT response unavailable or malformed",))
+
+
+def _pkinit_result(value: dict[str, Any]) -> PkinitResult:
+    if not value.get("authenticated"):
+        return PkinitResult(False, errors=tuple(value.get("errors", ())))
+    ccache = value.get("ccache") or ""
+    nt_hash = value.get("nthash") or ""
+    return PkinitResult(
+        authenticated=True,
+        identity=str(value.get("identity", "")),
+        realm=str(value.get("realm", "")),
+        ccache=bytes.fromhex(ccache),
+        nt_hash=str(nt_hash),
+        errors=tuple(value.get("errors", ())),
+    )
 
 
 class SchannelAuthenticator:

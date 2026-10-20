@@ -52,5 +52,5 @@ strict = true
 files = ["src/ce2t"]
 
 [[tool.mypy.overrides]]
-module = ["impacket.*", "ldap3.*"]
+module = ["impacket.*", "ldap3.*", "pyasn1.*", "pyasn1_modules.*"]
 ignore_missing_imports = true

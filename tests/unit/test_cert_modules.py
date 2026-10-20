@@ -15,7 +15,7 @@ from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
-from ce2t.transport.cert_auth import CertificateIdentity
+from ce2t.transport.cert_auth import CertificateIdentity, PkinitResult
 from ce2t.workspace.store import WorkspaceStore
 
 SETTINGS = ConnectionSettings(
@@ -172,12 +172,186 @@ def test_rejected_certificate_reports_an_error(tmp_path: Path) -> None:
     assert "rejected" in result.messages[0]
 
 
-def test_pkinit_names_the_missing_component_instead_of_failing_obscurely(
-    tmp_path: Path,
-) -> None:
-    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path)), "METHOD": "pkinit"})
+class FakePkinit:
+    def __init__(self, result: PkinitResult) -> None:
+        self.result = result
+        self.calls: list[dict] = []
+
+    def authenticate(
+        self, settings, certificate_der, key_der, username, kdc_certificate_der=b"", **kwargs
+    ) -> PkinitResult:
+        assert certificate_der[:1] == b"\x30"  # DER, not PEM
+        self.calls.append({"username": username, "kdc": kdc_certificate_der, **kwargs})
+        return self.result
+
+
+def _pkinit_service(result: PkinitResult) -> tuple[CertAuthService, FakePkinit]:
+    fake = FakePkinit(result)
+    return CertAuthService(FakeAuthenticator(CertificateIdentity(True)), fake), fake
+
+
+def _kdc_cert(tmp_path: Path) -> Path:
+    path = tmp_path / "kdc.crt"
+    path.write_bytes(self_sign(build_request("dc")[0]))
+    return path
+
+
+def _pkinit_values(tmp_path: Path, **overrides: str) -> dict[str, str]:
+    values = {"PFX": str(_pfx(tmp_path)), "METHOD": "pkinit"}
+    values.update(overrides)
+    return values
+
+
+def test_pkinit_writes_the_tgt_as_a_private_ccache(tmp_path: Path) -> None:
+    ccache = tmp_path / "tgt.ccache"
+    service, fake = _pkinit_service(
+        PkinitResult(True, identity="administrator@EXAMPLE.TEST", ccache=b"CCACHE-BYTES")
+    )
+    context = _context(tmp_path, _pkinit_values(tmp_path, OUTPUT=str(ccache)))
     try:
-        with pytest.raises(ConfigurationError, match="not implemented"):
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    assert ccache.read_bytes() == b"CCACHE-BYTES"
+    assert stat.S_IMODE(ccache.stat().st_mode) == 0o600
+    assert result.artifacts[0].kind == "ccache"
+    # The authenticated principal is the certificate's UPN local part, not the operator.
+    assert fake.calls[0]["username"] == "administrator"
+    assert fake.calls[0]["want_nt_hash"] is False
+    # No KDC certificate pinned by default: the reply is not authenticated against one.
+    assert fake.calls[0]["kdc"] == b""
+    # The KDC is reached by address, so PKINIT does not depend on resolving the DC name.
+    assert fake.calls[0]["address"] == SETTINGS.dc_ip
+
+
+def test_pkinit_requires_an_output_path(tmp_path: Path) -> None:
+    service, _ = _pkinit_service(PkinitResult(True, ccache=b"x"))
+    context = _context(tmp_path, _pkinit_values(tmp_path))
+    try:
+        with pytest.raises(ConfigurationError, match="requires OUTPUT"):
+            service.run(context)
+    finally:
+        context.workspace.close()
+
+
+def test_pkinit_pins_the_kdc_certificate_when_provided(tmp_path: Path) -> None:
+    service, fake = _pkinit_service(PkinitResult(True, identity="u@E", ccache=b"c"))
+    context = _context(
+        tmp_path,
+        _pkinit_values(
+            tmp_path, OUTPUT=str(tmp_path / "tgt.ccache"), KDC_CERT=str(_kdc_cert(tmp_path))
+        ),
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    assert fake.calls[0]["kdc"][:1] == b"\x30"  # the pinned certificate, passed as DER
+
+
+def test_pkinit_nt_hash_is_written_to_the_credential_output(tmp_path: Path) -> None:
+    ccache = tmp_path / "tgt.ccache"
+    hash_file = tmp_path / "nt.hash"
+    service, fake = _pkinit_service(
+        PkinitResult(True, identity="u@EXAMPLE.TEST", ccache=b"c", nt_hash="a" * 32)
+    )
+    context = _context(
+        tmp_path,
+        _pkinit_values(
+            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true", CREDENTIAL_OUTPUT=str(hash_file)
+        ),
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    assert hash_file.read_text().strip() == "a" * 32
+    assert stat.S_IMODE(hash_file.stat().st_mode) == 0o600
+    assert fake.calls[0]["want_nt_hash"] is True
+    # The hash never appears in the rendered result.
+    assert "a" * 32 not in " ".join(result.messages)
+
+
+def test_pkinit_keeps_the_tgt_when_only_the_hash_recovery_fails(tmp_path: Path) -> None:
+    # The two acts are separately selectable, so a ticket that arrived is not thrown away
+    # because the PAC carried no credential buffer.
+    ccache = tmp_path / "tgt.ccache"
+    hash_file = tmp_path / "nt.hash"
+    service, _ = _pkinit_service(
+        PkinitResult(True, identity="u@EXAMPLE.TEST", ccache=b"CCACHE-BYTES", nt_hash="")
+    )
+    context = _context(
+        tmp_path,
+        _pkinit_values(
+            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true", CREDENTIAL_OUTPUT=str(hash_file)
+        ),
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert "no NT hash" in result.messages[-1]
+    assert ccache.read_bytes() == b"CCACHE-BYTES"
+    assert [artifact.kind for artifact in result.artifacts] == ["ccache"]
+    assert not hash_file.exists()
+
+
+def test_pkinit_reports_why_the_hash_step_failed(tmp_path: Path) -> None:
+    # The worker says which step failed and why; the module surfaces that instead of guessing.
+    service, _ = _pkinit_service(
+        PkinitResult(
+            True,
+            identity="u@EXAMPLE.TEST",
+            ccache=b"c",
+            nt_hash="",
+            errors=("UnPAC-the-hash failed: the KDC returned KDC_ERR_ETYPE_NOSUPP",),
+        )
+    )
+    context = _context(
+        tmp_path,
+        _pkinit_values(
+            tmp_path,
+            OUTPUT=str(tmp_path / "tgt.ccache"),
+            RECOVER_NT_HASH="true",
+            CREDENTIAL_OUTPUT=str(tmp_path / "nt.hash"),
+        ),
+    )
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert "UnPAC-the-hash failed" in result.messages[-1]
+    assert "KDC_ERR_ETYPE_NOSUPP" in result.messages[-1]
+
+
+def test_pkinit_failure_writes_nothing(tmp_path: Path) -> None:
+    ccache = tmp_path / "tgt.ccache"
+    service, _ = _pkinit_service(PkinitResult(False, errors=("KDC rejected PKINIT: KDC_ERR_X",)))
+    context = _context(tmp_path, _pkinit_values(tmp_path, OUTPUT=str(ccache)))
+    try:
+        result = service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert "KDC_ERR_X" in result.messages[0]
+    assert not ccache.exists()
+
+
+def test_unknown_method_is_rejected(tmp_path: Path) -> None:
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path)), "METHOD": "nonsense"})
+    try:
+        with pytest.raises(ConfigurationError, match="METHOD must be"):
             CertAuthService(FakeAuthenticator(CertificateIdentity(True))).run(context)
     finally:
         context.workspace.close()
@@ -252,7 +426,9 @@ def test_failed_write_after_issuance_names_the_issued_request(
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("ce2t.application.cert_request._create_private", lambda _: FullDisk())
+    monkeypatch.setattr(
+        "ce2t.application.cert_request.create_private", lambda _path, _label="OUTPUT": FullDisk()
+    )
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
     context = _context(tmp_path, _request_values(tmp_path / "loot.pfx"))
     try:
