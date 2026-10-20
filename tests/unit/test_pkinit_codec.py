@@ -14,6 +14,15 @@ from pyasn1.type import univ
 from pyasn1_modules import rfc5652
 
 from ce2t.codecs import pkinit
+from ce2t.models.constants import (
+    CMS_CONTENT_TYPE_OID,
+    CMS_MESSAGE_DIGEST_OID,
+    CMS_SIGNED_DATA_OID,
+    PKINIT_AUTHDATA_OID,
+    PKINIT_DHKEYDATA_OID,
+    SHA256_OID,
+    SHA256_WITH_RSA_OID,
+)
 
 
 def _cert_and_key() -> tuple[bytes, rsa.RSAPrivateKey]:
@@ -51,9 +60,15 @@ def _kdc_cert_and_key() -> tuple[bytes, rsa.RSAPrivateKey]:
         .not_valid_after(now + datetime.timedelta(days=3650))
         .add_extension(
             x509.KeyUsage(
-                digital_signature=True, content_commitment=False, key_encipherment=False,
-                data_encipherment=False, key_agreement=False, key_cert_sign=False,
-                crl_sign=False, encipher_only=False, decipher_only=False,
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
             ),
             critical=True,
         )
@@ -76,33 +91,36 @@ def _signed_dh_reply(
 
     signed_attrs = rfc5652.SignedAttributes()
     signed_attrs.setComponentByPosition(
-        0, pkinit._attribute(pkinit._ID_CONTENT_TYPE, der_encode(pkinit._ID_PKINIT_DHKEYDATA))
+        0,
+        pkinit._attribute(
+            CMS_CONTENT_TYPE_OID, der_encode(univ.ObjectIdentifier(PKINIT_DHKEYDATA_OID))
+        ),
     )
     digest = univ.OctetString(hashlib.sha256(econtent).digest())
     signed_attrs.setComponentByPosition(
-        1, pkinit._attribute(pkinit._ID_MESSAGE_DIGEST, der_encode(digest))
+        1, pkinit._attribute(CMS_MESSAGE_DIGEST_OID, der_encode(digest))
     )
     signature = kdc_key.sign(der_encode(signed_attrs), padding.PKCS1v15(), hashes.SHA256())
 
     signer = rfc5652.SignerInfo()
     signer["version"] = 1
     signer["sid"]["issuerAndSerialNumber"] = pkinit._issuer_and_serial(kdc_cert_der)
-    signer["digestAlgorithm"] = pkinit._algorithm(pkinit._ID_SHA256)
+    signer["digestAlgorithm"] = pkinit._algorithm(SHA256_OID)
     signer["signedAttrs"] = signed_attrs.subtype(implicitTag=pkinit._ctx(0), cloneValueFlag=True)
-    signer["signatureAlgorithm"] = pkinit._algorithm(pkinit._ID_SHA256_WITH_RSA)
+    signer["signatureAlgorithm"] = pkinit._algorithm(SHA256_WITH_RSA_OID)
     signer["signature"] = signature
 
     encap = rfc5652.EncapsulatedContentInfo()
-    encap["eContentType"] = pkinit._ID_PKINIT_DHKEYDATA
+    encap["eContentType"] = PKINIT_DHKEYDATA_OID
     encap["eContent"] = econtent
     signed = rfc5652.SignedData()
     signed["version"] = 3
-    signed["digestAlgorithms"].setComponentByPosition(0, pkinit._algorithm(pkinit._ID_SHA256))
+    signed["digestAlgorithms"].setComponentByPosition(0, pkinit._algorithm(SHA256_OID))
     signed["encapContentInfo"] = encap
     signed["signerInfos"].setComponentByPosition(0, signer)
 
     content = rfc5652.ContentInfo()
-    content["contentType"] = pkinit._ID_SIGNED_DATA
+    content["contentType"] = CMS_SIGNED_DATA_OID
     content["content"] = univ.Any(der_encode(signed))
     dh_rep = pkinit._DhRepInfo()
     dh_rep["dhSignedData"] = der_encode(content)
@@ -119,9 +137,9 @@ def test_request_is_a_cms_signed_authpack_the_key_can_verify() -> None:
 
     request, _ = der_decode(padata, asn1Spec=pkinit._PaPkAsReq())
     content, _ = der_decode(bytes(request["signedAuthPack"]), asn1Spec=rfc5652.ContentInfo())
-    assert content["contentType"] == pkinit._ID_SIGNED_DATA
+    assert str(content["contentType"]) == CMS_SIGNED_DATA_OID
     signed, _ = der_decode(bytes(content["content"]), asn1Spec=rfc5652.SignedData())
-    assert signed["encapContentInfo"]["eContentType"] == pkinit._ID_PKINIT_AUTHDATA
+    assert str(signed["encapContentInfo"]["eContentType"]) == PKINIT_AUTHDATA_OID
 
     signer = signed["signerInfos"][0]
     attributes = rfc5652.SignedAttributes()
@@ -150,7 +168,7 @@ def test_pachecksum_covers_the_request_body_and_digest_covers_the_authpack() -> 
     digest = next(
         bytes(der_decode(bytes(a["attrValues"][0]), asn1Spec=univ.OctetString())[0])
         for a in signed["signerInfos"][0]["signedAttrs"]
-        if a["attrType"] == pkinit._ID_MESSAGE_DIGEST
+        if str(a["attrType"]) == CMS_MESSAGE_DIGEST_OID
     )
     assert digest == hashlib.sha256(econtent).digest()
 
@@ -244,9 +262,7 @@ def test_reply_parse_rejects_the_rsa_transport_form() -> None:
     reply = pkinit._PaPkAsRep()
     reply["encKeyPack"] = b"\x00\x01"
     with pytest.raises(ValueError, match="Diffie-Hellman"):
-        pkinit.parse_pa_pk_as_rep(
-            der_encode(reply), expected_nonce=1, kdc_certificate_der=kdc_cert
-        )
+        pkinit.parse_pa_pk_as_rep(der_encode(reply), expected_nonce=1, kdc_certificate_der=kdc_cert)
 
 
 def test_octetstring2key_length_and_determinism() -> None:

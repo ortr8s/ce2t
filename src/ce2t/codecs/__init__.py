@@ -1,1 +1,1 @@
-"""Protocol decoders shared across layers; no dependencies on other ce2t layers."""
+"""Protocol codecs using shared models/constants; no application or transport dependencies."""

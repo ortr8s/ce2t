@@ -5,6 +5,7 @@ PKINIT pre-authentication machinery, so this module supplies it: the PA-PK-AS-RE
 SignedData over an AuthPack, with an ephemeral Diffie-Hellman public value), the PA-PK-AS-REP
 parser, and the RFC 4556 key derivation that turns the shared DH secret into the AS reply key.
 """
+
 from __future__ import annotations
 
 import datetime
@@ -22,28 +23,29 @@ from pyasn1.codec.der.encoder import encode as der_encode
 from pyasn1.type import namedtype, tag, univ, useful
 from pyasn1_modules import rfc5280, rfc5652
 
-# RFC 2409 Second Oakley Group (1024-bit MODP); g = 2, q = (p - 1) / 2. Windows KDCs accept it,
-# and plain modular exponentiation avoids cryptography's deprecated finite-field DH.
-_MODP_1024_P = int(
-    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74"
-    "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437"
-    "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
-    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE65381FFFFFFFFFFFFFFFF",
-    16,
+from ce2t.models.constants import (
+    CMS_CONTENT_TYPE_OID,
+    CMS_MESSAGE_DIGEST_OID,
+    CMS_SIGNED_DATA_OID,
+    DH_PUBLIC_NUMBER_OID,
+    KDC_AUTH_OID,
+    MODP_1024_BYTES,
+    MODP_1024_G,
+    MODP_1024_P,
+    MODP_1024_Q,
+    PKINIT_AUTHDATA_OID,
+    PKINIT_DHKEYDATA_OID,
+    RSA_ENCRYPTION_OID,
+    SERVER_AUTH_OID,
+    SHA1_OID,
+    SHA1_WITH_RSA_OID,
+    SHA256_OID,
+    SHA256_WITH_RSA_OID,
+    SHA384_OID,
+    SHA384_WITH_RSA_OID,
+    SHA512_OID,
+    SHA512_WITH_RSA_OID,
 )
-_MODP_1024_G = 2
-_MODP_1024_Q = (_MODP_1024_P - 1) // 2
-_P_BYTES = (_MODP_1024_P.bit_length() + 7) // 8
-
-# OIDs (RFC 4556 §3.2.1, RFC 5652, RFC 3279).
-_ID_PKINIT_AUTHDATA = univ.ObjectIdentifier("1.3.6.1.5.2.3.1")
-_ID_PKINIT_DHKEYDATA = univ.ObjectIdentifier("1.3.6.1.5.2.3.2")
-_ID_SIGNED_DATA = univ.ObjectIdentifier("1.2.840.113549.1.7.2")
-_ID_SHA256 = univ.ObjectIdentifier("2.16.840.1.101.3.4.2.1")
-_ID_SHA256_WITH_RSA = univ.ObjectIdentifier("1.2.840.113549.1.1.11")
-_ID_DH_PUBLIC_NUMBER = univ.ObjectIdentifier("1.2.840.10046.2.1")
-_ID_CONTENT_TYPE = univ.ObjectIdentifier("1.2.840.113549.1.9.3")
-_ID_MESSAGE_DIGEST = univ.ObjectIdentifier("1.2.840.113549.1.9.4")
 
 
 def _ctx(number: int, constructed: bool = True) -> tag.Tag:
@@ -56,17 +58,13 @@ class _PKAuthenticator(univ.Sequence):  # type: ignore[misc]
         namedtype.NamedType("cusec", univ.Integer().subtype(explicitTag=_ctx(0))),
         namedtype.NamedType("ctime", useful.GeneralizedTime().subtype(explicitTag=_ctx(1))),
         namedtype.NamedType("nonce", univ.Integer().subtype(explicitTag=_ctx(2))),
-        namedtype.OptionalNamedType(
-            "paChecksum", univ.OctetString().subtype(explicitTag=_ctx(3))
-        ),
+        namedtype.OptionalNamedType("paChecksum", univ.OctetString().subtype(explicitTag=_ctx(3))),
     )
 
 
 class _AuthPack(univ.Sequence):  # type: ignore[misc]
     componentType = namedtype.NamedTypes(
-        namedtype.NamedType(
-            "pkAuthenticator", _PKAuthenticator().subtype(explicitTag=_ctx(0))
-        ),
+        namedtype.NamedType("pkAuthenticator", _PKAuthenticator().subtype(explicitTag=_ctx(0))),
         namedtype.OptionalNamedType(
             "clientPublicValue",
             rfc5280.SubjectPublicKeyInfo().subtype(explicitTag=_ctx(1)),
@@ -102,9 +100,7 @@ class _KdcDhKeyInfo(univ.Sequence):  # type: ignore[misc]
 
 class _DhRepInfo(univ.Sequence):  # type: ignore[misc]
     componentType = namedtype.NamedTypes(
-        namedtype.NamedType(
-            "dhSignedData", univ.OctetString().subtype(implicitTag=_ctx(0, False))
-        ),
+        namedtype.NamedType("dhSignedData", univ.OctetString().subtype(implicitTag=_ctx(0, False))),
         namedtype.OptionalNamedType(
             "serverDHNonce", univ.OctetString().subtype(explicitTag=_ctx(1))
         ),
@@ -114,9 +110,7 @@ class _DhRepInfo(univ.Sequence):  # type: ignore[misc]
 class _PaPkAsRep(univ.Choice):  # type: ignore[misc]
     componentType = namedtype.NamedTypes(
         namedtype.NamedType("dhInfo", _DhRepInfo().subtype(explicitTag=_ctx(0))),
-        namedtype.NamedType(
-            "encKeyPack", univ.OctetString().subtype(implicitTag=_ctx(1, False))
-        ),
+        namedtype.NamedType("encKeyPack", univ.OctetString().subtype(implicitTag=_ctx(1, False))),
     )
 
 
@@ -132,9 +126,9 @@ class DiffieHellman:
     """An ephemeral DH key over the MODP-1024 group, used only for one AS exchange."""
 
     def __init__(self, private: int | None = None) -> None:
-        self.p = _MODP_1024_P
-        self.g = _MODP_1024_G
-        self.q = _MODP_1024_Q
+        self.p = MODP_1024_P
+        self.g = MODP_1024_G
+        self.q = MODP_1024_Q
         # A private value in [2, q - 1]; the default draws fresh randomness for each exchange.
         if private is None:
             private = int.from_bytes(os.urandom(32), "big") % (self.q - 2) + 2
@@ -147,7 +141,7 @@ class DiffieHellman:
         """ZZ: the shared secret, left-padded to the modulus length (RFC 4556 §3.2.3.1)."""
         if not 2 <= server_public <= self.p - 2 or pow(server_public, self.q, self.p) != 1:
             raise ValueError("Invalid KDC DH public value")
-        return pow(server_public, self.private, self.p).to_bytes(_P_BYTES, "big")
+        return pow(server_public, self.private, self.p).to_bytes(MODP_1024_BYTES, "big")
 
 
 def build_pa_pk_as_req(
@@ -178,7 +172,7 @@ def build_pa_pk_as_req(
 
     signed_data = _sign(auth_pack_der, certificate_der, private_key)
     content_info = rfc5652.ContentInfo()
-    content_info["contentType"] = _ID_SIGNED_DATA
+    content_info["contentType"] = CMS_SIGNED_DATA_OID
     content_info["content"] = univ.Any(der_encode(signed_data))
 
     request = _PaPkAsReq()
@@ -203,8 +197,12 @@ def validate_kdc_certificate(certificate_der: bytes) -> rsa.RSAPublicKey:
     now = datetime.datetime.now(datetime.UTC)
     if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
         raise ValueError("Pinned KDC certificate is outside its validity period")
-    supported_critical = (x509.BasicConstraints, x509.KeyUsage, x509.ExtendedKeyUsage,
-                          x509.SubjectAlternativeName)
+    supported_critical = (
+        x509.BasicConstraints,
+        x509.KeyUsage,
+        x509.ExtendedKeyUsage,
+        x509.SubjectAlternativeName,
+    )
     for extension in cert.extensions:
         if extension.critical and not isinstance(extension.value, supported_critical):
             raise ValueError("Unsupported critical KDC certificate extension")
@@ -218,8 +216,7 @@ def validate_kdc_certificate(certificate_der: bytes) -> rsa.RSAPublicKey:
     except x509.ExtensionNotFound as exc:
         raise ValueError("KDC certificate has no extended key usage") from exc
     # RFC 4556 KDC authentication; Windows also uses Server Authentication (Appendix C).
-    if not any(x509.ObjectIdentifier(oid) in eku for oid in
-               ("1.3.6.1.5.2.3.5", "1.3.6.1.5.5.7.3.1")):
+    if not any(x509.ObjectIdentifier(oid) in eku for oid in (KDC_AUTH_OID, SERVER_AUTH_OID)):
         raise ValueError("Certificate is not suitable for KDC authentication")
     public_key = cert.public_key()
     if not isinstance(public_key, rsa.RSAPublicKey):
@@ -230,7 +227,7 @@ def validate_kdc_certificate(certificate_der: bytes) -> rsa.RSAPublicKey:
 def _verify_kdc_signed_data(signed_data, certificate_der: bytes) -> bytes:  # type: ignore[no-untyped-def]
     public_key = validate_kdc_certificate(certificate_der)
     encap = signed_data["encapContentInfo"]
-    if encap["eContentType"] != _ID_PKINIT_DHKEYDATA:
+    if str(encap["eContentType"]) != PKINIT_DHKEYDATA_OID:
         raise ValueError("PA-PK-AS-REP does not carry DH key data")
     content = bytes(encap["eContent"])
     if len(signed_data["signerInfos"]) != 1:
@@ -242,18 +239,16 @@ def _verify_kdc_signed_data(signed_data, certificate_der: bytes) -> bytes:  # ty
     ):
         raise ValueError("KDC signer does not match the pinned certificate")
     algorithms = {
-        "1.3.14.3.2.26": (hashes.SHA1(), "1.2.840.113549.1.1.5"),  # noqa: S303 - verify legacy KDC sigs
-        "2.16.840.1.101.3.4.2.1": (hashes.SHA256(), "1.2.840.113549.1.1.11"),
-        "2.16.840.1.101.3.4.2.2": (hashes.SHA384(), "1.2.840.113549.1.1.12"),
-        "2.16.840.1.101.3.4.2.3": (hashes.SHA512(), "1.2.840.113549.1.1.13"),
+        SHA1_OID: (hashes.SHA1(), SHA1_WITH_RSA_OID),  # noqa: S303 - verify legacy KDC sigs
+        SHA256_OID: (hashes.SHA256(), SHA256_WITH_RSA_OID),
+        SHA384_OID: (hashes.SHA384(), SHA384_WITH_RSA_OID),
+        SHA512_OID: (hashes.SHA512(), SHA512_WITH_RSA_OID),
     }
     digest_oid = str(signer["digestAlgorithm"]["algorithm"])
     if digest_oid not in algorithms:
         raise ValueError("Unsupported KDC digest algorithm")
     algorithm, signature_oid = algorithms[digest_oid]
-    if str(signer["signatureAlgorithm"]["algorithm"]) not in (
-        "1.2.840.113549.1.1.1", signature_oid
-    ):
+    if str(signer["signatureAlgorithm"]["algorithm"]) not in (RSA_ENCRYPTION_OID, signature_oid):
         raise ValueError("Unsupported KDC signature algorithm")
     if digest_oid not in {str(a["algorithm"]) for a in signed_data["digestAlgorithms"]}:
         raise ValueError("KDC digest algorithm is absent from SignedData")
@@ -265,19 +260,20 @@ def _verify_kdc_signed_data(signed_data, certificate_der: bytes) -> bytes:  # ty
             raise ValueError("Duplicate or multi-valued KDC signed attribute")
         values[oid] = bytes(attribute["attrValues"][0])
         attributes.setComponentByPosition(index, attribute)
-    if str(_ID_CONTENT_TYPE) not in values or str(_ID_MESSAGE_DIGEST) not in values:
+    if CMS_CONTENT_TYPE_OID not in values or CMS_MESSAGE_DIGEST_OID not in values:
         raise ValueError("Missing KDC signed attributes")
-    content_type = _decode_complete(values[str(_ID_CONTENT_TYPE)], univ.ObjectIdentifier())
-    digest = _decode_complete(values[str(_ID_MESSAGE_DIGEST)], univ.OctetString())
+    content_type = _decode_complete(values[CMS_CONTENT_TYPE_OID], univ.ObjectIdentifier())
+    digest = _decode_complete(values[CMS_MESSAGE_DIGEST_OID], univ.OctetString())
     hasher = hashes.Hash(algorithm)
     hasher.update(content)
-    if content_type != _ID_PKINIT_DHKEYDATA or not hmac.compare_digest(
+    if str(content_type) != PKINIT_DHKEYDATA_OID or not hmac.compare_digest(
         bytes(digest), hasher.finalize()
     ):
         raise ValueError("KDC signed content digest or type does not match")
     try:
-        public_key.verify(bytes(signer["signature"]), der_encode(attributes),
-                          padding.PKCS1v15(), algorithm)
+        public_key.verify(
+            bytes(signer["signature"]), der_encode(attributes), padding.PKCS1v15(), algorithm
+        )
     except InvalidSignature as exc:
         raise ValueError("KDC signature verification failed") from exc
     return content
@@ -286,7 +282,7 @@ def _verify_kdc_signed_data(signed_data, certificate_der: bytes) -> bytes:  # ty
 def _dh_key_content(signed_data) -> bytes:  # type: ignore[no-untyped-def]
     """The KDCDHKeyInfo bytes from a SignedData, without authenticating the signer."""
     encap = signed_data["encapContentInfo"]
-    if encap["eContentType"] != _ID_PKINIT_DHKEYDATA:
+    if str(encap["eContentType"]) != PKINIT_DHKEYDATA_OID:
         raise ValueError("PA-PK-AS-REP does not carry DH key data")
     return bytes(encap["eContent"])
 
@@ -308,7 +304,7 @@ def parse_pa_pk_as_rep(
     if dh_info["serverDHNonce"].hasValue():
         raise ValueError("Unsolicited KDC DH key reuse")
     content_info = _decode_complete(bytes(dh_info["dhSignedData"]), rfc5652.ContentInfo())
-    if content_info["contentType"] != _ID_SIGNED_DATA:
+    if str(content_info["contentType"]) != CMS_SIGNED_DATA_OID:
         raise ValueError("Expected KDC CMS SignedData")
     signed_data = _decode_complete(bytes(content_info["content"]), rfc5652.SignedData())
     if kdc_certificate_der:
@@ -332,7 +328,6 @@ def octetstring2key(shared_secret: bytes, key_size: int) -> bytes:
     return bytes(output[:key_size])
 
 
-
 def _sign(
     content_der: bytes, certificate_der: bytes, private_key: rsa.RSAPrivateKey
 ) -> rfc5652.SignedData:
@@ -340,10 +335,10 @@ def _sign(
 
     signed_attrs = rfc5652.SignedAttributes()
     signed_attrs.setComponentByPosition(
-        0, _attribute(_ID_CONTENT_TYPE, der_encode(_ID_PKINIT_AUTHDATA))
+        0, _attribute(CMS_CONTENT_TYPE_OID, der_encode(univ.ObjectIdentifier(PKINIT_AUTHDATA_OID)))
     )
     signed_attrs.setComponentByPosition(
-        1, _attribute(_ID_MESSAGE_DIGEST, der_encode(univ.OctetString(digest)))
+        1, _attribute(CMS_MESSAGE_DIGEST_OID, der_encode(univ.OctetString(digest)))
     )
     # The signature covers the attributes DER-encoded as an explicit SET OF (RFC 5652 §5.4).
     signature = private_key.sign(der_encode(signed_attrs), padding.PKCS1v15(), hashes.SHA256())
@@ -351,20 +346,18 @@ def _sign(
     signer_info = rfc5652.SignerInfo()
     signer_info["version"] = 1
     signer_info["sid"]["issuerAndSerialNumber"] = _issuer_and_serial(certificate_der)
-    signer_info["digestAlgorithm"] = _algorithm(_ID_SHA256)
-    signer_info["signedAttrs"] = signed_attrs.subtype(
-        implicitTag=_ctx(0), cloneValueFlag=True
-    )
-    signer_info["signatureAlgorithm"] = _algorithm(_ID_SHA256_WITH_RSA)
+    signer_info["digestAlgorithm"] = _algorithm(SHA256_OID)
+    signer_info["signedAttrs"] = signed_attrs.subtype(implicitTag=_ctx(0), cloneValueFlag=True)
+    signer_info["signatureAlgorithm"] = _algorithm(SHA256_WITH_RSA_OID)
     signer_info["signature"] = signature
 
     encap = rfc5652.EncapsulatedContentInfo()
-    encap["eContentType"] = _ID_PKINIT_AUTHDATA
+    encap["eContentType"] = PKINIT_AUTHDATA_OID
     encap["eContent"] = content_der
 
     signed_data = rfc5652.SignedData()
     signed_data["version"] = 3
-    signed_data["digestAlgorithms"].setComponentByPosition(0, _algorithm(_ID_SHA256))
+    signed_data["digestAlgorithms"].setComponentByPosition(0, _algorithm(SHA256_OID))
     signed_data["encapContentInfo"] = encap
     certificates = rfc5652.CertificateSet().subtype(implicitTag=_ctx(0))
     certificate, _ = der_decode(certificate_der, asn1Spec=rfc5280.Certificate())
@@ -374,14 +367,14 @@ def _sign(
     return signed_data
 
 
-def _attribute(oid: univ.ObjectIdentifier, value_der: bytes) -> rfc5652.Attribute:
+def _attribute(oid: str, value_der: bytes) -> rfc5652.Attribute:
     attribute = rfc5652.Attribute()
     attribute["attrType"] = oid
     attribute["attrValues"].setComponentByPosition(0, univ.Any(value_der))
     return attribute
 
 
-def _algorithm(oid: univ.ObjectIdentifier) -> rfc5280.AlgorithmIdentifier:
+def _algorithm(oid: str) -> rfc5280.AlgorithmIdentifier:
     algorithm = rfc5280.AlgorithmIdentifier()
     algorithm["algorithm"] = oid
     return algorithm
@@ -409,7 +402,7 @@ def _client_public_value(diffie_hellman: DiffieHellman) -> rfc5280.SubjectPublic
     parameters["q"] = diffie_hellman.q
 
     algorithm = rfc5280.AlgorithmIdentifier()
-    algorithm["algorithm"] = _ID_DH_PUBLIC_NUMBER
+    algorithm["algorithm"] = DH_PUBLIC_NUMBER_OID
     algorithm["parameters"] = univ.Any(der_encode(parameters))
 
     info = rfc5280.SubjectPublicKeyInfo()

@@ -8,40 +8,16 @@ import subprocess
 import sys
 import tempfile
 from contextlib import suppress
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from ldap3 import EXTERNAL, NONE, SASL, Connection, Server, Tls
 from ldap3.core.exceptions import LDAPException
 
+from ce2t.models.certificate import CertificateIdentity, PkinitResult
 from ce2t.transport.auth import ConnectionSettings
 
 PKINIT_WORKER_MODULE = "ce2t.transport.pkinit_worker"
-
-
-@dataclass(frozen=True, slots=True)
-class CertificateIdentity:
-    """Who the domain controller says the certificate is, if it accepted it at all."""
-
-    authenticated: bool
-    identity: str = ""
-    errors: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class PkinitResult:
-    """A PKINIT exchange outcome. ccache and nt_hash are credential material, kept out of repr."""
-
-    authenticated: bool
-    identity: str = ""
-    realm: str = ""
-    ccache: bytes = b""
-    nt_hash: str = ""
-    errors: tuple[str, ...] = ()
-
-    def __repr__(self) -> str:  # Never let key material reach a traceback or log.
-        return f"PkinitResult(authenticated={self.authenticated}, identity={self.identity!r})"
 
 
 class PkinitAuthenticator:

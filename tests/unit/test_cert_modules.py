@@ -12,10 +12,14 @@ from ce2t.application.cert_auth import CertAuthService
 from ce2t.application.cert_request import CertRequestService
 from ce2t.codecs.certificate import build_pfx, build_request, load_pfx
 from ce2t.exceptions import ConfigurationError
-from ce2t.models.certificate import Disposition, EnrollmentOutcome
+from ce2t.models.certificate import (
+    CertificateIdentity,
+    Disposition,
+    EnrollmentOutcome,
+    PkinitResult,
+)
 from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
-from ce2t.transport.cert_auth import CertificateIdentity, PkinitResult
 from ce2t.workspace.store import WorkspaceStore
 
 SETTINGS = ConnectionSettings(

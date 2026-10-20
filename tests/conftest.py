@@ -23,6 +23,8 @@ from ce2t.models.constants import (
     CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
 )
 
+pytest_plugins = ("pkinit_fixtures",)
+
 DOMAIN_SID = "S-1-5-21-111-222-333"
 USER_SID = f"{DOMAIN_SID}-1105"
 DOMAIN_USERS_SID = f"{DOMAIN_SID}-513"
