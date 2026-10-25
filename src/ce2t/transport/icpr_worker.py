@@ -1,9 +1,9 @@
-"""Isolated MS-ICPR enrollment worker: JSON payload on stdin, JSON outcome on stdout."""
 from __future__ import annotations
 
 import json
 import logging
 import sys
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
@@ -27,70 +27,78 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
         _, dce = smb_rpc(payload, CERT_PIPE)
         dce.connect()
         dce.bind(icpr.MSRPC_UUID_ICPR)
-        attributes = [f"CertificateTemplate:{payload['template']}"]
-        if payload.get("upn"):
-            # san: is honoured only by a CA that accepts requester-supplied names (ESC6).
-            attributes.append(f"san:upn={payload['upn']}")
         request = icpr.CertServerRequest()
         request["dwFlags"] = 0
         request["pwszAuthority"] = icpr.checkNullString(payload["ca_name"])
         request["pdwRequestId"] = 0
-        request["pctbAttribs"] = _blob(
-            icpr.checkNullString("\n".join(attributes)).encode("utf-16le")
+        request["pctbAttribs"] = blob(
+            icpr.checkNullString(attributes(payload)).encode("utf-16le")
         )
-        request["pctbRequest"] = _blob(bytes.fromhex(payload["csr"]))
-        response = dce.request(request)
-        certificate = b"".join(response["pctbEncodedCert"]["pb"])
-        return {
-            "disposition": DISPOSITIONS.get(
-                int(response["pdwDisposition"]), Disposition.FAILED
-            ).value,
-            "request_id": int(response["pdwRequestId"]),
-            "message": _text(response["pctbDispositionMessage"]),
-            "certificate": certificate.hex() if certificate else None,
-            "errors": [],
-        }
+        request["pctbRequest"] = blob(bytes.fromhex(payload["csr"]))
+        return outcome(dce.request(request))
     except Exception as exc:
-        return {
-            "disposition": Disposition.FAILED.value,
-            "request_id": 0,
-            "message": "",
-            "certificate": None,
-            "errors": [error_text("Certificate enrollment", exc)],
-        }
+        return failure(error_text("Certificate enrollment", exc))
     finally:
         if dce is not None:
             with suppress(Exception):
                 dce.disconnect()
 
 
-def _blob(data: bytes) -> Any:
-    blob = icpr.CERTTRANSBLOB()
-    blob["cb"] = len(data)
-    blob["pb"] = data
-    return blob
+def attributes(payload: dict[str, Any]) -> str:
+    """Newline-separated request attributes, shared by MS-ICPR and MS-WCCE."""
+    values = [f"CertificateTemplate:{payload['template']}"]
+    if payload.get("upn"):
+        # san: is honoured only by a CA that accepts requester-supplied names (ESC6).
+        values.append(f"san:upn={payload['upn']}")
+    return "\n".join(values)
 
 
-def _text(blob: Any) -> str:
+def outcome(response: Any) -> dict[str, Any]:
+    """Map a CertServerRequest or ICertRequestD::Request reply; both name the fields alike."""
+    certificate = b"".join(response["pctbEncodedCert"]["pb"])
+    return {
+        "disposition": DISPOSITIONS.get(
+            int(response["pdwDisposition"]), Disposition.FAILED
+        ).value,
+        "request_id": int(response["pdwRequestId"]),
+        "message": _text(response["pctbDispositionMessage"]),
+        "certificate": certificate.hex() if certificate else None,
+        "errors": [],
+    }
+
+
+def failure(error: str) -> dict[str, Any]:
+    return {
+        "disposition": Disposition.FAILED.value,
+        "request_id": 0,
+        "message": "",
+        "certificate": None,
+        "errors": [error],
+    }
+
+
+def blob(data: bytes) -> Any:
+    value = icpr.CERTTRANSBLOB()
+    value["cb"] = len(data)
+    value["pb"] = data
+    return value
+
+
+def _text(value: Any) -> str:
     try:
-        return b"".join(blob["pb"]).decode("utf-16le").rstrip("\x00")
+        return b"".join(value["pb"]).decode("utf-16le").rstrip("\x00")
     except (UnicodeDecodeError, TypeError, KeyError):
         return ""
 
 
-if __name__ == "__main__":
+def run(enroll: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    """Worker entry point: JSON payload on stdin, redacted outcome JSON on stdout."""
     logging.disable(logging.CRITICAL)
     try:
-        print(json.dumps(request_certificate(json.load(sys.stdin))))
+        print(json.dumps(enroll(json.load(sys.stdin))))
     except Exception:
-        print(
-            json.dumps(
-                {
-                    "disposition": Disposition.FAILED.value,
-                    "request_id": 0,
-                    "message": "",
-                    "certificate": None,
-                    "errors": ["Certificate enrollment worker failed"],
-                }
-            )
-        )
+        print(json.dumps(failure("Certificate enrollment worker failed")))
+
+
+if __name__ == "__main__":
+    run(request_certificate)

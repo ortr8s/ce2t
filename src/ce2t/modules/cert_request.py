@@ -7,7 +7,7 @@ from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunC
 
 class CertRequestModule(BaseModule):
     name = "cert/request"
-    description = "Request a certificate from an enterprise CA over MS-ICPR"
+    description = "Request a certificate from an enterprise CA over MS-ICPR or MS-WCCE"
     preset_esc_ids = frozenset({"ESC1"})
     options = (
         ModuleOption(
@@ -29,6 +29,11 @@ class CertRequestModule(BaseModule):
         ModuleOption(
             name="UPN",
             description="UPN to request in the subject alternative name (ESC1/ESC6 paths).",
+        ),
+        ModuleOption(
+            name="PROTOCOL",
+            default="icpr",
+            description="icpr (RPC over the \\cert pipe, 445) or wcce (DCOM, 135 + dynamic port).",
         ),
         ModuleOption(name="OUTPUT", required=True, description="Path for the issued PFX."),
         ModuleOption(

@@ -111,6 +111,37 @@ def test_request_refuses_a_ca_absent_from_the_workspace(tmp_path: Path) -> None:
         context.workspace.close()
 
 
+def test_request_passes_the_chosen_protocol(tmp_path: Path) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "out.pfx"),
+         "PROTOCOL": " WCCE "},
+    )
+    try:
+        CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls[0]["protocol"] == "wcce"
+
+
+def test_request_refuses_an_unknown_protocol_before_claiming_the_output(tmp_path: Path) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), "PROTOCOL": "http"}
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="PROTOCOL must be one of icpr, wcce"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+
+
 def test_request_applies_the_matching_ca_address_override(tmp_path: Path) -> None:
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
     context = _context(

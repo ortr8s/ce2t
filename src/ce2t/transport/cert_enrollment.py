@@ -1,4 +1,3 @@
-"""Drives the MS-ICPR worker in an isolated subprocess, as the CA policy readers do."""
 from __future__ import annotations
 
 import json
@@ -9,7 +8,11 @@ from typing import Any
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.transport.auth import CredentialMaterial
 
-WORKER_MODULE = "ce2t.transport.icpr_worker"
+# MS-ICPR uses the \\cert named pipe (445); MS-WCCE uses DCOM (135 and a dynamic port).
+WORKER_MODULES = {
+    "icpr": "ce2t.transport.icpr_worker",
+    "wcce": "ce2t.transport.wcce_worker",
+}
 
 
 class CertificateEnroller:
@@ -24,6 +27,7 @@ class CertificateEnroller:
         domain: str,
         credentials: CredentialMaterial,
         upn: str = "",
+        protocol: str = "icpr",
         timeout: float = 60,
     ) -> EnrollmentOutcome:
         payload = json.dumps(
@@ -41,9 +45,8 @@ class CertificateEnroller:
             }
         )
         try:
-            # Fixed argv: this interpreter running a module of this package, payload on stdin.
-            result = subprocess.run(  # noqa: S603
-                [sys.executable, "-m", WORKER_MODULE],
+            result = subprocess.run(
+                [sys.executable, "-m", WORKER_MODULES[protocol]],
                 input=payload,
                 capture_output=True,
                 text=True,

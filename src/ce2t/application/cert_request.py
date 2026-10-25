@@ -1,4 +1,3 @@
-"""Requests a certificate from an enterprise CA. Reads the directory, never modifies it."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,7 +8,7 @@ from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
 from ce2t.models.certificate import Disposition
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
-from ce2t.transport.cert_enrollment import CertificateEnroller
+from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
 
 
 class CertRequestService:
@@ -24,6 +23,9 @@ class CertRequestService:
         # Both are joined into the newline-separated request attributes.
         template = _single_line("TEMPLATE", values["TEMPLATE"])
         upn = _single_line("UPN", values.get("UPN", ""))
+        protocol = values.get("PROTOCOL", "icpr").strip().casefold() or "icpr"
+        if protocol not in WORKER_MODULES:
+            raise ConfigurationError(f"PROTOCOL must be one of {', '.join(WORKER_MODULES)}")
         subject = values.get("SUBJECT", "").strip() or context.username.split("@")[0]
         output = Path(values["OUTPUT"].strip()).expanduser()
 
@@ -32,7 +34,7 @@ class CertRequestService:
         handle = create_private(output)
         saved = False
         try:
-            context.progress(f"Building request for {template} on {authority.name}")
+            context.progress(f"Requesting {template} from {authority.name} over {protocol.upper()}")
             csr, key = build_request(subject, upn)
             outcome = self._enroller.request(
                 ca_name=authority.name,
@@ -43,6 +45,7 @@ class CertRequestService:
                 domain=context.domain,
                 credentials=context.credentials,
                 upn=upn,
+                protocol=protocol,
             )
             messages = [f"[WARNING]: {error}" for error in outcome.errors]
             if outcome.disposition is not Disposition.ISSUED or outcome.certificate is None:

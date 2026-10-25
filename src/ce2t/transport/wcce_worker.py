@@ -1,0 +1,76 @@
+from __future__ import annotations
+
+from contextlib import suppress
+from typing import Any
+
+from impacket.dcerpc.v5.dcomrt import DCOMANSWER, DCOMCALL, DCOMConnection
+from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, ULONG
+from impacket.dcerpc.v5.icpr import CERTTRANSBLOB
+from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
+from impacket.uuid import string_to_bin, uuidtup_to_bin
+
+from ce2t.transport.icpr_worker import attributes, blob, failure, outcome, run
+from ce2t.transport.rpc_worker import account, error_text, split_secret
+
+DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
+REQUEST_CLASS = string_to_bin("d99e6e74-fc88-11d0-b498-00a0c90312f3")  # CCertRequestD
+REQUEST_INTERFACE = uuidtup_to_bin(("d99e6e70-fc88-11d0-b498-00a0c90312f3", "0.0"))
+
+
+class Request(DCOMCALL):  # type: ignore[misc]
+    # ICertRequestD::Request; unlike ICPR, the attributes travel as a string, not a blob.
+    opnum = 3
+    structure = (
+        ("dwFlags", DWORD),
+        ("pwszAuthority", LPWSTR),
+        ("pdwRequestId", DWORD),
+        ("pwszAttributes", LPWSTR),
+        ("pctbRequest", CERTTRANSBLOB),
+    )
+
+
+class RequestResponse(DCOMANSWER):  # type: ignore[misc]
+    structure = (
+        ("pdwRequestId", DWORD),
+        ("pdwDisposition", ULONG),
+        ("pctbCertChain", CERTTRANSBLOB),
+        ("pctbEncodedCert", CERTTRANSBLOB),
+        ("pctbDispositionMessage", CERTTRANSBLOB),
+        ("ErrorCode", ULONG),
+    )
+
+
+def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
+    connection = None
+    try:
+        username, domain = account(payload)
+        password, lmhash, nthash = split_secret(payload)
+        connection = DCOMConnection(
+            payload["address"],
+            username=username,
+            password=password,
+            domain=domain,
+            lmhash=lmhash,
+            nthash=nthash,
+            oxidResolver=False,
+            authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+        )
+        remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
+        remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
+        request = Request()
+        request["dwFlags"] = 0
+        request["pwszAuthority"] = payload["ca_name"] + "\0"
+        request["pdwRequestId"] = 0
+        request["pwszAttributes"] = attributes(payload) + "\0"
+        request["pctbRequest"] = blob(bytes.fromhex(payload["csr"]))
+        return outcome(remote.request(request, REQUEST_INTERFACE, remote.get_iPid()))
+    except Exception as exc:
+        return failure(error_text("Certificate enrollment", exc))
+    finally:
+        if connection is not None:
+            with suppress(Exception):
+                connection.disconnect()
+
+
+if __name__ == "__main__":
+    run(request_certificate)

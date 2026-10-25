@@ -142,3 +142,108 @@ def test_worker_never_echoes_the_exception_text(monkeypatch) -> None:
     assert result["errors"] == ["Certificate enrollment unavailable (RuntimeError)"]
     assert SECRET not in json.dumps(result)
     assert dce.disconnected
+
+
+def test_driver_runs_the_worker_of_the_chosen_protocol(monkeypatch) -> None:
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen["argv"] = argv
+        return _completed('{"disposition": "denied"}')
+
+    monkeypatch.setattr("ce2t.transport.cert_enrollment.subprocess.run", run)
+    CertificateEnroller().request(
+        ca_name="TEST-CA", ca_host="ca01.example.test", address="", template="ESC1",
+        csr=b"\x30\x00", domain="example.test", credentials=CredentialMaterial("op", SECRET),
+        protocol="wcce",
+    )
+
+    assert seen["argv"][-1] == "ce2t.transport.wcce_worker"
+
+
+class FakeRemote:
+    def __init__(self, response=None, error: Exception | None = None) -> None:
+        self.response, self.error = response, error
+        self.sent: list = []
+
+    def get_cinstance(self):
+        return self
+
+    def set_auth_level(self, level) -> None:
+        pass
+
+    def get_iPid(self) -> str:
+        return "ipid"
+
+    def request(self, request, iid, ipid):
+        self.sent.append((request, iid))
+        if self.error is not None:
+            raise self.error
+        return self.response
+
+
+class FakeConnection:
+    def __init__(self, remote: FakeRemote) -> None:
+        self.remote = remote
+        self.disconnected = False
+
+    def CoCreateInstanceEx(self, clsid, iid):  # noqa: N802 - impacket's name
+        return self.remote
+
+    def disconnect(self) -> None:
+        self.disconnected = True
+
+
+def _wcce(monkeypatch, remote: FakeRemote, **payload) -> tuple[dict, FakeConnection]:
+    from ce2t.transport import wcce_worker
+
+    connection = FakeConnection(remote)
+    monkeypatch.setattr(wcce_worker, "DCOMConnection", lambda address, **kw: connection)
+    result = wcce_worker.request_certificate(
+        {"address": "ca01.example.test", "ca_name": "TEST-CA", "template": "ESC1", "upn": "",
+         "csr": "3000", "domain": "example.test", "username": "operator", "secret": SECRET,
+         "method": "password", **payload}
+    )
+    return result, connection
+
+
+def test_wcce_worker_sends_attributes_as_a_string_and_maps_the_reply(monkeypatch) -> None:
+    from impacket.dcerpc.v5.ndr import NULL
+
+    from ce2t.transport import wcce_worker
+
+    reply = wcce_worker.RequestResponse()
+    reply["ORPCthat"]["flags"] = 0
+    reply["ORPCthat"]["extensions"] = NULL
+    reply["pdwRequestId"], reply["pdwDisposition"], reply["ErrorCode"] = 9, 3, 0
+    for name, data in (
+        ("pctbCertChain", b""),
+        ("pctbEncodedCert", b"\x30\x01"),
+        ("pctbDispositionMessage", "Issued\x00".encode("utf-16le")),
+    ):
+        reply[name]["cb"], reply[name]["pb"] = len(data), data
+    # Round-trip through NDR so the reply layout itself is exercised.
+    remote = FakeRemote(wcce_worker.RequestResponse(reply.getData()))
+
+    result, connection = _wcce(monkeypatch, remote, upn="administrator@example.test")
+
+    request, iid = remote.sent[0]
+    assert iid == wcce_worker.REQUEST_INTERFACE
+    assert request["pwszAttributes"] == (
+        "CertificateTemplate:ESC1\nsan:upn=administrator@example.test\0"
+    )
+    assert request["pwszAuthority"] == "TEST-CA\0"
+    assert result == {"disposition": "issued", "request_id": 9, "message": "Issued",
+                      "certificate": "3001", "errors": []}
+    assert connection.disconnected
+
+
+def test_wcce_worker_never_echoes_the_exception_text(monkeypatch) -> None:
+    remote = FakeRemote(error=RuntimeError(f"activation failed for operator:{SECRET}"))
+
+    result, connection = _wcce(monkeypatch, remote)
+
+    assert result["disposition"] == Disposition.FAILED.value
+    assert result["errors"] == ["Certificate enrollment unavailable (RuntimeError)"]
+    assert SECRET not in json.dumps(result)
+    assert connection.disconnected
