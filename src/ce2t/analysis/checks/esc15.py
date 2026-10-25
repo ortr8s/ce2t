@@ -6,9 +6,17 @@ from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_enrollers,
-    published_ca_names,
+    publishing_authorities,
 )
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    CollectionSnapshot,
+    Evidence,
+    ExploitabilityStatus,
+    ExploitPath,
+    Finding,
+    ObjectReference,
+    ReferenceRole,
+)
 
 UNVERIFIED_PATCH_REASON = (
     "The CA's CVE-2024-49019 patch level (November 2024 security update) is not collected; "
@@ -25,9 +33,10 @@ class ESC15Check(BaseCheck):
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
             descriptor = template.security_descriptor
-            publication_names = published_ca_names(snapshot, template.stable_id)
-            if not publication_names or descriptor is None:
+            authorities = publishing_authorities(snapshot, template.stable_id)
+            if not authorities or descriptor is None:
                 continue
+            publication_names = tuple(authority.name for authority in authorities)
             enrollers = low_privileged_enrollers(snapshot, descriptor)
             conditions = (
                 template.schema_version == 1,
@@ -119,6 +128,26 @@ class ESC15Check(BaseCheck):
                         "The publishing CA lacks the CVE-2024-49019 security update",
                     ),
                     exploit_module="exploit/esc15",
+                    # One path per publishing CA: each is independently requestable.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                            )
+                        )
+                        for authority in authorities
+                    ),
                 )
             )
         return findings

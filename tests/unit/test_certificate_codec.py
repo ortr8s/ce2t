@@ -8,10 +8,18 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 
-from ce2t.codecs.certificate import UPN_OID, build_pfx, build_request, describe, load_pfx
+from ce2t.codecs.certificate import (
+    UPN_OID,
+    build_pfx,
+    build_request,
+    describe,
+    issued_application_policies,
+    load_pfx,
+)
+from ce2t.models.constants import APPLICATION_POLICY_EXTENSION_OID, CLIENT_AUTH_OID
 
 
-def self_sign(csr_der: bytes) -> bytes:
+def self_sign(csr_der: bytes, *, drop_oids: tuple[str, ...] = ()) -> bytes:
     """Self-sign the request so the codec can be tested without a CA."""
     request = x509.load_der_x509_csr(csr_der)
     now = datetime.datetime.now(datetime.UTC)
@@ -25,6 +33,8 @@ def self_sign(csr_der: bytes) -> bytes:
         .not_valid_after(now + datetime.timedelta(days=30))
     )
     for extension in request.extensions:
+        if extension.oid.dotted_string in drop_oids:
+            continue
         builder = builder.add_extension(extension.value, critical=extension.critical)
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
@@ -73,3 +83,25 @@ def test_load_pfx_rejects_a_wrong_passphrase() -> None:
 
     with pytest.raises(ValueError):
         load_pfx(pfx, "wrong")
+
+
+def test_request_names_the_asked_for_application_policies() -> None:
+    csr_der, _ = build_request("operator", application_policies=(CLIENT_AUTH_OID,))
+
+    certificate = self_sign(csr_der)
+
+    assert issued_application_policies(certificate) == (CLIENT_AUTH_OID,)
+
+
+def test_no_application_policies_are_named_or_read_when_none_are_asked_for() -> None:
+    csr_der, _ = build_request("operator")
+
+    assert issued_application_policies(self_sign(csr_der)) == ()
+
+
+def test_a_dropped_application_policy_extension_reads_as_absent() -> None:
+    csr_der, _ = build_request("operator", application_policies=(CLIENT_AUTH_OID,))
+
+    certificate = self_sign(csr_der, drop_oids=(APPLICATION_POLICY_EXTENSION_OID,))
+
+    assert issued_application_policies(certificate) == ()

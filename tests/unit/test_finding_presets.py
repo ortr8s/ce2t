@@ -7,6 +7,7 @@ import pytest
 from conftest import snapshot_factory
 
 from ce2t.analysis.checks.esc1 import ESC1Check
+from ce2t.analysis.checks.esc15 import ESC15Check
 from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
@@ -249,5 +250,22 @@ def test_run_refuses_a_binding_superseded_since_it_was_set(tmp_path: Path) -> No
         shell.dispatch("run")
 
         assert f"same finding is now {replacement.id}" in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_binding_an_esc15_finding_fills_ca_and_template(tmp_path: Path) -> None:
+    snapshot = snapshot_factory()
+    template = replace(snapshot.certificate_templates[0], schema_version=1)
+    snapshot = replace(snapshot, certificate_templates=(template,))
+    findings = ESC15Check().evaluate(snapshot)
+    context = _context(tmp_path, snapshot=snapshot, findings=findings)
+    try:
+        context.set_option("FINDING_ID", context.workspace.active_findings()[0].id)
+
+        assert context.module_values["CA"] == "TEST-CA"
+        assert context.module_values["TEMPLATE"] == "ESC1"
+        # Which policy to name decides the ESC15 variant, so it stays the operator's choice.
+        assert "APPLICATION_POLICIES" not in context.module_values
     finally:
         context.close()

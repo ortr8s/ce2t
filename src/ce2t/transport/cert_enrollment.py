@@ -45,7 +45,7 @@ class CertificateEnroller:
             }
         )
         try:
-            result = subprocess.run(
+            result = subprocess.run(  # noqa: S603
                 [sys.executable, "-m", WORKER_MODULES[protocol]],
                 input=payload,
                 capture_output=True,

@@ -7,16 +7,27 @@ from pathlib import Path
 import pytest
 from conftest import snapshot_factory
 from test_certificate_codec import self_sign
+from test_pkcs7_codec import inner_request
 
 from ce2t.application.cert_auth import CertAuthService
 from ce2t.application.cert_request import CertRequestService
-from ce2t.codecs.certificate import build_pfx, build_request, load_pfx
+from ce2t.codecs.certificate import (
+    build_pfx,
+    build_request,
+    issued_application_policies,
+    load_pfx,
+)
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import (
     CertificateIdentity,
     Disposition,
     EnrollmentOutcome,
     PkinitResult,
+)
+from ce2t.models.constants import (
+    APPLICATION_POLICY_EXTENSION_OID,
+    CLIENT_AUTH_OID,
+    PKINIT_CLIENT_AUTH_OID,
 )
 from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
@@ -30,15 +41,20 @@ SETTINGS = ConnectionSettings(
 class FakeEnroller:
     """Signs the request it is given, so the issued certificate matches the service's key."""
 
-    def __init__(self, outcome: EnrollmentOutcome) -> None:
+    def __init__(self, outcome: EnrollmentOutcome, drop_oids: tuple[str, ...] = ()) -> None:
         self.outcome = outcome
+        self.drop_oids = drop_oids
         self.calls: list[dict] = []
 
     def request(self, **kwargs) -> EnrollmentOutcome:
         self.calls.append(kwargs)
         if self.outcome.disposition is not Disposition.ISSUED:
             return self.outcome
-        return replace(self.outcome, certificate=self_sign(kwargs["csr"]))
+        # An on-behalf-of request arrives wrapped in CMC, which the CA unwraps to enroll.
+        request = inner_request(kwargs["csr"]) or kwargs["csr"]
+        return replace(
+            self.outcome, certificate=self_sign(request, drop_oids=self.drop_oids)
+        )
 
 
 def _context(tmp_path: Path, values: dict[str, str], **kwargs) -> ModuleRunContext:
@@ -471,3 +487,138 @@ def test_failed_write_after_issuance_names_the_issued_request(
             CertRequestService(enroller).run(context)
     finally:
         context.workspace.close()
+
+
+def test_requested_application_policies_are_named_in_the_request(tmp_path: Path) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC15", "OUTPUT": str(tmp_path / "out.pfx"),
+         "APPLICATION_POLICIES": f"Client Authentication, {PKINIT_CLIENT_AUTH_OID}"},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    # Display names resolve to their OIDs, in the order they were given.
+    assert issued_application_policies(self_sign(enroller.calls[0]["csr"])) == (
+        CLIENT_AUTH_OID,
+        PKINIT_CLIENT_AUTH_OID,
+    )
+    assert [message for message in result.messages if "WARNING" in message] == []
+
+
+def test_a_ca_that_drops_the_requested_policy_is_reported(tmp_path: Path) -> None:
+    enroller = FakeEnroller(
+        EnrollmentOutcome(disposition=Disposition.ISSUED),
+        drop_oids=(APPLICATION_POLICY_EXTENSION_OID,),
+    )
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC15", "OUTPUT": str(tmp_path / "out.pfx"),
+         "APPLICATION_POLICIES": "Client Authentication"},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    # The certificate was still issued, so the run succeeds and keeps the PFX.
+    assert result.status == "ok"
+    messages = " ".join(result.messages)
+    assert "without the requested application policy" in messages
+    assert "Client Authentication (1.3.6.1.5.5.7.3.2)" in messages
+
+
+def test_request_refuses_an_unknown_application_policy(tmp_path: Path) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC15", "OUTPUT": str(output),
+         "APPLICATION_POLICIES": "Clint Authentication"},
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="neither a dotted OID"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+
+
+AGENT_PASSPHRASE = "agent-pass"
+
+
+def _agent_pfx(tmp_path: Path) -> Path:
+    csr, key = build_request("agent")
+    path = tmp_path / "agent.pfx"
+    path.write_bytes(build_pfx(self_sign(csr), key, AGENT_PASSPHRASE))
+    return path
+
+
+def test_on_behalf_of_submits_an_agent_signed_request(tmp_path: Path) -> None:
+    output = tmp_path / "target.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=11))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "User", "OUTPUT": str(output),
+         "ON_BEHALF_OF": "EXAMPLE\\administrator",
+         "AGENT_PFX": str(_agent_pfx(tmp_path)), "AGENT_PFX_PASSWORD": AGENT_PASSPHRASE},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    # What reached the CA is the CMC wrapper, not the bare PKCS#10 the service built.
+    assert inner_request(enroller.calls[0]["csr"]) is not None
+    assert output.exists()
+
+
+@pytest.mark.parametrize(
+    ("values", "error"),
+    [
+        ({"ON_BEHALF_OF": "EXAMPLE\\administrator"}, "needs AGENT_PFX"),
+        ({"AGENT_PFX": "/nonexistent.pfx"}, "only with ON_BEHALF_OF"),
+    ],
+)
+def test_on_behalf_of_and_agent_pfx_are_required_together(
+    tmp_path: Path, values: dict, error: str
+) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "User", "OUTPUT": str(output), **values}
+    )
+    try:
+        with pytest.raises(ConfigurationError, match=error):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+
+
+def test_an_unreadable_agent_pfx_is_refused_before_enrolling(tmp_path: Path) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "User", "OUTPUT": str(output),
+         "ON_BEHALF_OF": "EXAMPLE\\administrator",
+         "AGENT_PFX": str(_agent_pfx(tmp_path)), "AGENT_PFX_PASSWORD": "wrong"},
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="passphrase is wrong"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()

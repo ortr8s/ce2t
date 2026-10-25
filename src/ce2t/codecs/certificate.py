@@ -8,13 +8,19 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
+from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1_modules import rfc5280
+
+from ce2t.models.constants import APPLICATION_POLICY_EXTENSION_OID
 
 # szOID_NT_PRINCIPAL_NAME: the otherName form a DC maps to an account (MS-WCCE 3.2.2.6.2.1.4.5.2).
 UPN_OID = x509.ObjectIdentifier("1.3.6.1.4.1.311.20.2.3")
 KEY_SIZE = 2048
 
 
-def build_request(common_name: str, upn: str = "") -> tuple[bytes, rsa.RSAPrivateKey]:
+def build_request(
+    common_name: str, upn: str = "", application_policies: tuple[str, ...] = ()
+) -> tuple[bytes, rsa.RSAPrivateKey]:
     """Return a DER PKCS#10 request and its private key, optionally naming a UPN in the SAN."""
     key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
     builder = x509.CertificateSigningRequestBuilder().subject_name(
@@ -27,7 +33,46 @@ def build_request(common_name: str, upn: str = "") -> tuple[bytes, rsa.RSAPrivat
             ),
             critical=False,
         )
+    if application_policies:
+        # A CA that honours requester-supplied policies issues these in place of the
+        # template EKUs; a patched CA ignores the extension (CVE-2024-49019).
+        policies = x509.CertificatePolicies(
+            [
+                x509.PolicyInformation(x509.ObjectIdentifier(oid), None)
+                for oid in application_policies
+            ]
+        )
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                x509.ObjectIdentifier(APPLICATION_POLICY_EXTENSION_OID), policies.public_bytes()
+            ),
+            critical=False,
+        )
     return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER), key
+
+
+def issued_application_policies(certificate: bytes) -> tuple[str, ...]:
+    """The application policy OIDs a DER certificate carries; empty when the CA omitted them."""
+    try:
+        extension = x509.load_der_x509_certificate(certificate).extensions.get_extension_for_oid(
+            x509.ObjectIdentifier(APPLICATION_POLICY_EXTENSION_OID)
+        )
+    except x509.ExtensionNotFound:
+        return ()
+    if not isinstance(extension.value, x509.UnrecognizedExtension):
+        return ()
+    policies, _ = der_decode(extension.value.value, asn1Spec=rfc5280.CertificatePolicies())
+    return tuple(str(item["policyIdentifier"]) for item in policies)
+
+
+def load_agent_pfx(data: bytes, password: str) -> tuple[bytes, rsa.RSAPrivateKey]:
+    """Return (DER certificate, RSA key) from a PKCS#12, ready to sign a CMC request."""
+    key, certificate, _ = pkcs12.load_key_and_certificates(
+        data, password.encode() if password else None
+    )
+    if certificate is None or not isinstance(key, rsa.RSAPrivateKey):
+        raise ValueError("PKCS#12 file holds no certificate and RSA private key pair")
+    return certificate.public_bytes(serialization.Encoding.DER), key
 
 
 def build_pfx(certificate: bytes, key: rsa.RSAPrivateKey, password: str) -> bytes:

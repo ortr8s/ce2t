@@ -8,7 +8,7 @@ from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunC
 class CertRequestModule(BaseModule):
     name = "cert/request"
     description = "Request a certificate from an enterprise CA over MS-ICPR or MS-WCCE"
-    preset_esc_ids = frozenset({"ESC1"})
+    preset_esc_ids = frozenset({"ESC1", "ESC15"})
     options = (
         ModuleOption(
             name="FINDING_ID",
@@ -29,6 +29,29 @@ class CertRequestModule(BaseModule):
         ModuleOption(
             name="UPN",
             description="UPN to request in the subject alternative name (ESC1/ESC6 paths).",
+        ),
+        ModuleOption(
+            name="ON_BEHALF_OF",
+            description=(
+                "Account (DOMAIN\\user) to request for as an enrollment agent, which needs "
+                "AGENT_PFX (ESC3 and ESC15 agent paths)."
+            ),
+        ),
+        ModuleOption(
+            name="AGENT_PFX",
+            description="Enrollment agent PKCS#12 that signs an ON_BEHALF_OF request.",
+        ),
+        ModuleOption(
+            name="AGENT_PFX_PASSWORD",
+            sensitive=True,
+            description="Passphrase protecting AGENT_PFX.",
+        ),
+        ModuleOption(
+            name="APPLICATION_POLICIES",
+            description=(
+                "Application policy OIDs or names to name in the request (ESC15 paths); "
+                "only a CA without the CVE-2024-49019 fix honours them."
+            ),
         ),
         ModuleOption(
             name="PROTOCOL",
