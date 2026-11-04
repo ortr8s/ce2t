@@ -17,6 +17,12 @@ from ce2t.models import (
     ObjectReference,
     ReferenceRole,
 )
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
+)
 
 UNVERIFIED_PATCH_REASON = (
     "The CA's CVE-2024-49019 patch level (November 2024 security update) is not collected; "
@@ -52,7 +58,7 @@ class ESC15Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Template-Schema-Version",
+                    attribute_name=TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
                     observed_value=str(template.schema_version),
                     expected_secure_value="2 or higher",
                     explanation=(
@@ -62,14 +68,16 @@ class ESC15Check(BaseCheck):
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Certificate-Name-Flag",
+                    attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.name_flags:08x}",
                     expected_secure_value="CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT unset",
                     explanation="The requester can supply certificate subject information.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids())
                     or "<none>",
                     expected_secure_value="Template policies enforced by the CA",

@@ -19,7 +19,15 @@ from ce2t.models import (
     Principal,
     SecurityDescriptor,
 )
-from ce2t.models.constants import CERTIFICATE_REQUEST_AGENT_OID
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_REQUEST_AGENT_OID,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    RA_APPLICATION_POLICIES_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+    TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
+)
 
 ESC3_TARGET_ATTRIBUTE = "EnrollOnBehalfOf target template"
 
@@ -129,21 +137,21 @@ def _finding(
         evidence=(
             Evidence(
                 source_dn=source.distinguished_name,
-                attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                attribute_name=f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}",
                 observed_value=policy_labels(source.effective_application_policy_oids()),
                 expected_secure_value="Certificate Request Agent policy absent",
                 explanation="The source template issues enrollment-agent certificates.",
             ),
             Evidence(
                 source_dn=source.distinguished_name,
-                attribute_name="msPKI-Enrollment-Flag",
+                attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                 observed_value=f"0x{source.enrollment_flags:08x}",
                 expected_secure_value="Manager approval required",
                 explanation="Source-template requests do not require manager approval.",
             ),
             Evidence(
                 source_dn=source.distinguished_name,
-                attribute_name="msPKI-RA-Signature",
+                attribute_name=RA_SIGNATURE_ATTRIBUTE,
                 observed_value=str(source.authorized_signatures_required),
                 expected_secure_value="At least one authorized signature",
                 explanation="The source template requires no enrollment-agent signature.",
@@ -164,14 +172,14 @@ def _finding(
             ),
             Evidence(
                 source_dn=target.distinguished_name,
-                attribute_name="msPKI-Enrollment-Flag",
+                attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                 observed_value=f"0x{target.enrollment_flags:08x}",
                 expected_secure_value="Manager approval required",
                 explanation="Target-template requests do not require manager approval.",
             ),
             Evidence(
                 source_dn=target.distinguished_name,
-                attribute_name="msPKI-Template-Schema-Version / msPKI-RA-Signature",
+                attribute_name=f"{TEMPLATE_SCHEMA_VERSION_ATTRIBUTE} / {RA_SIGNATURE_ATTRIBUTE}",
                 observed_value=(
                     f"schema={target.schema_version}; "
                     f"signatures={target.authorized_signatures_required}"
@@ -181,7 +189,7 @@ def _finding(
             ),
             Evidence(
                 source_dn=target.distinguished_name,
-                attribute_name="msPKI-RA-Application-Policies",
+                attribute_name=RA_APPLICATION_POLICIES_ATTRIBUTE,
                 observed_value=(
                     policy_labels(target.ra_application_policy_oids)
                     if target.ra_application_policy_oids
@@ -192,7 +200,7 @@ def _finding(
             ),
             Evidence(
                 source_dn=target.distinguished_name,
-                attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                attribute_name=f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}",
                 observed_value=target_policy_evidence,
                 expected_secure_value="No authentication-capable certificate purpose",
                 explanation=(

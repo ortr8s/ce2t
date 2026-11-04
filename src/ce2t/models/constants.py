@@ -19,6 +19,17 @@ KEY_RECOVERY_AGENT_OID = "1.3.6.1.4.1.311.21.6"
 DS_EMAIL_REPLICATION_OID = "1.3.6.1.4.1.311.21.19"
 # szOID_APPLICATION_CERT_POLICY: application policies named in a request (MS-WCCE 2.2.2.7.7.3).
 APPLICATION_POLICY_EXTENSION_OID = "1.3.6.1.4.1.311.21.10"
+# szOID_NT_PRINCIPAL_NAME: otherName identifying an account (MS-WCCE 3.2.2.6.2.1.4.5.2).
+NT_PRINCIPAL_NAME_OID = "1.3.6.1.4.1.311.20.2.3"
+
+# LDAP certificate-template attributes shared by collection, analysis, and modification.
+CERTIFICATE_NAME_FLAG_ATTRIBUTE = "msPKI-Certificate-Name-Flag"
+ENROLLMENT_FLAG_ATTRIBUTE = "msPKI-Enrollment-Flag"
+RA_SIGNATURE_ATTRIBUTE = "msPKI-RA-Signature"
+APPLICATION_POLICY_ATTRIBUTE = "msPKI-Certificate-Application-Policy"
+EXTENDED_KEY_USAGE_ATTRIBUTE = "pKIExtendedKeyUsage"
+RA_APPLICATION_POLICIES_ATTRIBUTE = "msPKI-RA-Application-Policies"
+TEMPLATE_SCHEMA_VERSION_ATTRIBUTE = "msPKI-Template-Schema-Version"
 
 # Windows display names of the application policies used by the built-in templates.
 APPLICATION_POLICY_NAMES = {

@@ -9,6 +9,11 @@ from ce2t.analysis.checks.template_exposure import (
     published_ca_names,
 )
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+)
 
 UNVERIFIED_BINDING_REASON = (
     "Domain controller certificate binding (HKLM\\SYSTEM\\CurrentControlSet\\Services\\Kdc\\"
@@ -43,7 +48,7 @@ class ESC9Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Enrollment-Flag",
+                    attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.enrollment_flags:08x}",
                     expected_secure_value="CT_FLAG_NO_SECURITY_EXTENSION (0x00080000) unset",
                     explanation=(
@@ -53,7 +58,9 @@ class ESC9Check(BaseCheck):
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids())
                     or "<none>",
                     expected_secure_value="No authentication-capable policy for this use case",

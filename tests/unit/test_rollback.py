@@ -3,19 +3,21 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_exploit_esc4 import (  # noqa: F401 - _reset_writer is an autouse fixture
+from test_exploit_esc4 import (
     BASE_VALUES,
-    EXTENDED_KEY_USAGE,
-    NAME_FLAG,
     FakeWriter,
     _context,
-    _reset_writer,
+    _reset_writer,  # noqa: F401 - imported autouse fixture
     _service,
 )
 
 from ce2t.application.rollback import RollbackService
 from ce2t.exceptions import ConfigurationError
-from ce2t.models.constants import SERVER_AUTH_OID
+from ce2t.models.constants import (
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    SERVER_AUTH_OID,
+)
 from ce2t.modules.rollback import RollbackModule
 
 TEMPLATE_DN = (
@@ -57,7 +59,7 @@ def test_the_dry_run_lists_the_records_without_restoring(tmp_path: Path) -> None
     assert FakeWriter.last is None
     joined = "\n".join(result.messages)
     assert "1 unrestored directory modification(s)" in joined
-    assert f"{NAME_FLAG}=0" in joined
+    assert f"{CERTIFICATE_NAME_FLAG_ATTRIBUTE}=0" in joined
     assert result.messages[-1] == "Set DRY_RUN false to restore them."
 
 
@@ -71,7 +73,10 @@ def test_restoring_writes_the_recorded_values_and_closes_the_record(tmp_path: Pa
         context.workspace.close()
     writer = FakeWriter.last
     assert writer is not None and writer.opened and writer.closed
-    assert writer.writes == [{NAME_FLAG: ("0",), EXTENDED_KEY_USAGE: (SERVER_AUTH_OID,)}]
+    assert writer.writes == [{
+        CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("0",),
+        EXTENDED_KEY_USAGE_ATTRIBUTE: (SERVER_AUTH_OID,),
+    }]
     assert result.status == "ok"
     assert any("restored to its recorded values" in message for message in result.messages)
 
@@ -87,17 +92,21 @@ def test_restoring_does_not_need_the_object_to_be_in_the_last_scan(tmp_path: Pat
         context.workspace.close()
     assert result.status == "ok"
     assert FakeWriter.last is not None
-    assert FakeWriter.last.writes[0][NAME_FLAG] == ("0",)
+    assert FakeWriter.last.writes[0][CERTIFICATE_NAME_FLAG_ATTRIBUTE] == ("0",)
 
 
 def test_records_are_restored_newest_first(tmp_path: Path) -> None:
     context = _context(tmp_path, {"DRY_RUN": "false"})
     try:
         context.workspace.record_modification(
-            "exploit/esc4", TEMPLATE_DN, "ESC1", {NAME_FLAG: ("0",)}, {NAME_FLAG: ("1",)}
+            "exploit/esc4", TEMPLATE_DN, "ESC1",
+            {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("0",)},
+            {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("1",)},
         )
         context.workspace.record_modification(
-            "exploit/esc4", TEMPLATE_DN, "ESC1", {NAME_FLAG: ("1",)}, {NAME_FLAG: ("9",)}
+            "exploit/esc4", TEMPLATE_DN, "ESC1",
+            {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("1",)},
+            {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("9",)},
         )
         RollbackService(writer_factory=FakeWriter).run(context)
         assert context.workspace.open_modifications() == ()
@@ -106,7 +115,10 @@ def test_records_are_restored_newest_first(tmp_path: Path) -> None:
     writer = FakeWriter.last
     assert writer is not None
     # The second record is undone first, so the object ends at the original value.
-    assert writer.writes == [{NAME_FLAG: ("1",)}, {NAME_FLAG: ("0",)}]
+    assert writer.writes == [
+        {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("1",)},
+        {CERTIFICATE_NAME_FLAG_ATTRIBUTE: ("0",)},
+    ]
 
 
 def test_a_failed_restore_keeps_the_record_and_reports_the_values(tmp_path: Path) -> None:
@@ -124,7 +136,7 @@ def test_a_failed_restore_keeps_the_record_and_reports_the_values(tmp_path: Path
     assert result.status == "error"
     joined = "\n".join(result.messages)
     assert "could not be restored" in joined
-    assert f"{NAME_FLAG}=0" in joined
+    assert f"{CERTIFICATE_NAME_FLAG_ATTRIBUTE}=0" in joined
 
 
 def test_a_malformed_dry_run_option_is_refused(tmp_path: Path) -> None:

@@ -16,6 +16,7 @@ from ce2t.models import (
     PKIObject,
     Principal,
 )
+from ce2t.models.constants import APPLICATION_POLICY_ATTRIBUTE, EXTENDED_KEY_USAGE_ATTRIBUTE
 
 
 class ESC13Check(BaseCheck):
@@ -83,7 +84,9 @@ class ESC13Check(BaseCheck):
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids())
                     or "<none>",
                     expected_secure_value="No authentication-capable policy for this use case",

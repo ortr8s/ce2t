@@ -2,13 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ce2t.application.options import boolean_option
 from ce2t.exceptions import ConfigurationError, TransportError
 from ce2t.modules.base import ModuleResult, ModuleRunContext
 from ce2t.transport.ldap_write import AttributeValues, Ldap3DirectoryWriter
 from ce2t.workspace.store import DirectoryModification
-
-TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
-FALSE_VALUES = frozenset({"0", "false", "no", "off"})
 
 
 class RollbackService:
@@ -34,7 +32,7 @@ class RollbackService:
             f"{record.created_at} ({record.state}): {render_values(record.original)}"
             for record in records
         )
-        if _flag(context.values, "DRY_RUN", default=True):
+        if boolean_option(context.values, "DRY_RUN", default=True):
             messages.append("Set DRY_RUN false to restore them.")
             return ModuleResult(status="dry-run", messages=tuple(messages))
 
@@ -72,14 +70,3 @@ def render_values(values: Mapping[str, AttributeValues]) -> str:
         f"{name}={'<absent>' if value is None else ', '.join(value)}"
         for name, value in sorted(values.items())
     )
-
-
-def _flag(values: Mapping[str, str], name: str, *, default: bool) -> bool:
-    raw = values.get(name, "").strip().casefold()
-    if not raw:
-        return default
-    if raw in TRUE_VALUES:
-        return True
-    if raw in FALSE_VALUES:
-        return False
-    raise ConfigurationError(f"{name} must be true or false")

@@ -9,6 +9,12 @@ from ce2t.analysis.checks.template_exposure import (
     published_ca_names,
 )
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+)
 
 
 class ESC2Check(BaseCheck):
@@ -68,8 +74,7 @@ class ESC2Check(BaseCheck):
                         Evidence(
                             source_dn=template.distinguished_name,
                             attribute_name=(
-                                "pKIExtendedKeyUsage / "
-                                "msPKI-Certificate-Application-Policy"
+                                f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
                             ),
                             observed_value=policy_evidence,
                             expected_secure_value="Purpose-specific EKUs only",
@@ -77,7 +82,7 @@ class ESC2Check(BaseCheck):
                         ),
                         Evidence(
                             source_dn=template.distinguished_name,
-                            attribute_name="msPKI-Enrollment-Flag",
+                            attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                             observed_value=f"0x{template.enrollment_flags:08x}",
                             expected_secure_value="Manager approval required",
                             explanation=(
@@ -86,7 +91,7 @@ class ESC2Check(BaseCheck):
                         ),
                         Evidence(
                             source_dn=template.distinguished_name,
-                            attribute_name="msPKI-RA-Signature",
+                            attribute_name=RA_SIGNATURE_ATTRIBUTE,
                             observed_value=str(template.authorized_signatures_required),
                             expected_secure_value="At least one authorized signature",
                             explanation=(

@@ -11,10 +11,9 @@ from cryptography.x509.oid import NameOID
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1_modules import rfc5280
 
-from ce2t.models.constants import APPLICATION_POLICY_EXTENSION_OID
+from ce2t.models.constants import APPLICATION_POLICY_EXTENSION_OID, NT_PRINCIPAL_NAME_OID
 
-# szOID_NT_PRINCIPAL_NAME: the otherName form a DC maps to an account (MS-WCCE 3.2.2.6.2.1.4.5.2).
-UPN_OID = x509.ObjectIdentifier("1.3.6.1.4.1.311.20.2.3")
+UPN_OID = x509.ObjectIdentifier(NT_PRINCIPAL_NAME_OID)
 KEY_SIZE = 2048
 
 

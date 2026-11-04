@@ -17,6 +17,13 @@ from ce2t.models import (
     ObjectReference,
     ReferenceRole,
 )
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+)
 
 
 class ESC1Check(BaseCheck):
@@ -47,28 +54,30 @@ class ESC1Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Certificate-Name-Flag",
+                    attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.name_flags:08x}",
                     expected_secure_value="CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT unset",
                     explanation="The requester can supply certificate subject information.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids()),
                     expected_secure_value="No authentication-capable policy for this use case",
                     explanation="The issued certificate is usable for authentication.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Enrollment-Flag",
+                    attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.enrollment_flags:08x}",
                     expected_secure_value="Manager approval required",
                     explanation="Requests do not require certificate-manager approval.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-RA-Signature",
+                    attribute_name=RA_SIGNATURE_ATTRIBUTE,
                     observed_value=str(template.authorized_signatures_required),
                     expected_secure_value="At least one authorized signature",
                     explanation="No authorized enrollment-agent signature is required.",

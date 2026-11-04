@@ -5,10 +5,8 @@ from uuid import UUID
 
 from impacket.ldap.ldaptypes import LDAP_SID
 
-from ce2t.models.constants import CT_FLAG_USE_LEGACY_PROVIDER
+from ce2t.models.constants import CT_FLAG_USE_LEGACY_PROVIDER, RA_APPLICATION_POLICIES_ATTRIBUTE
 from ce2t.transport.interfaces import RawDirectoryEntry
-
-RA_APPLICATION_POLICIES_ATTRIBUTE = "msPKI-RA-Application-Policies"
 
 
 def string_value(value: Any) -> str:
