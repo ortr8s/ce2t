@@ -34,52 +34,7 @@ class Ldap3DirectoryTransport:
         return f"LDAPS ({verification} TLS)"
 
     def connect(self) -> None:
-        self._settings.validate()
-        tls = None
-        if self._settings.use_ldaps:
-            validation = ssl.CERT_REQUIRED if self._settings.verify_tls else ssl.CERT_NONE
-            tls = Tls(
-                validate=validation,
-                version=ssl.PROTOCOL_TLS_CLIENT,
-                ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
-                valid_names=[self._settings.dc_host_name],
-                sni=self._settings.dc_host_name,
-            )
-        server = Server(
-            self._settings.dc_ip,
-            port=636 if self._settings.use_ldaps else 389,
-            use_ssl=self._settings.use_ldaps,
-            tls=tls,
-            connect_timeout=self._settings.connect_timeout,
-            get_info=NONE,
-        )
-        authentication, bind_user = _bind_identity(self._settings, self._credentials)
-        connection = Connection(
-            server,
-            user=bind_user,
-            password=self._credentials.secret,
-            authentication=authentication,
-            auto_referrals=False,
-            check_names=False,
-            read_only=True,
-            raise_exceptions=True,
-            receive_timeout=max(1, int(self._settings.connect_timeout)),
-        )
-        try:
-            connection.open()
-            if not connection.bind():
-                _safe_unbind(connection)
-                raise TransportError("LDAP bind was rejected")
-        except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
-            _safe_unbind(connection)
-            protocol = "LDAPS" if self._settings.use_ldaps else "LDAP"
-            raise TransportError(
-                f"{protocol} connection failed ({exc.__class__.__name__}); "
-                "credentials were not logged"
-            ) from exc
-        finally:
-            connection.password = None
-        self._connection = connection
+        self._connection = open_connection(self._settings, self._credentials, read_only=True)
 
     def close(self) -> None:
         if self._connection is not None:
@@ -158,6 +113,58 @@ class Ldap3DirectoryTransport:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+def open_connection(
+    settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
+) -> Connection:
+    """Bind to the DC under the configured TLS policy. Writes need read_only=False."""
+    settings.validate()
+    tls = None
+    if settings.use_ldaps:
+        validation = ssl.CERT_REQUIRED if settings.verify_tls else ssl.CERT_NONE
+        tls = Tls(
+            validate=validation,
+            version=ssl.PROTOCOL_TLS_CLIENT,
+            ca_certs_file=str(settings.ca_file) if settings.ca_file else None,
+            valid_names=[settings.dc_host_name],
+            sni=settings.dc_host_name,
+        )
+    server = Server(
+        settings.dc_ip,
+        port=636 if settings.use_ldaps else 389,
+        use_ssl=settings.use_ldaps,
+        tls=tls,
+        connect_timeout=settings.connect_timeout,
+        get_info=NONE,
+    )
+    authentication, bind_user = _bind_identity(settings, credentials)
+    connection = Connection(
+        server,
+        user=bind_user,
+        password=credentials.secret,
+        authentication=authentication,
+        auto_referrals=False,
+        check_names=False,
+        read_only=read_only,
+        raise_exceptions=True,
+        receive_timeout=max(1, int(settings.connect_timeout)),
+    )
+    try:
+        connection.open()
+        if not connection.bind():
+            _safe_unbind(connection)
+            raise TransportError("LDAP bind was rejected")
+    except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
+        _safe_unbind(connection)
+        protocol = "LDAPS" if settings.use_ldaps else "LDAP"
+        raise TransportError(
+            f"{protocol} connection failed ({exc.__class__.__name__}); "
+            "credentials were not logged"
+        ) from exc
+    finally:
+        connection.password = None
+    return connection
 
 
 def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:

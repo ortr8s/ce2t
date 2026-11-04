@@ -13,6 +13,27 @@ from ce2t.exceptions import SecurityDescriptorParseError
 from ce2t.models import CertificateAuthority, CertificateTemplate, PKIObject, SecurityDescriptor
 from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
 
+TEMPLATE_FILTER = "(objectClass=pKICertificateTemplate)"
+
+TEMPLATE_ATTRIBUTES = (
+    "cn",
+    "displayName",
+    "objectGUID",
+    "msPKI-Template-Schema-Version",
+    "pKIExtendedKeyUsage",
+    "msPKI-Certificate-Application-Policy",
+    "msPKI-Certificate-Name-Flag",
+    "msPKI-Enrollment-Flag",
+    "msPKI-RA-Signature",
+    "msPKI-Private-Key-Flag",
+    "msPKI-Minimal-Key-Size",
+    "msPKI-Cert-Template-OID",
+    "msPKI-RA-Application-Policies",
+    "msPKI-Certificate-Policy",
+    "msPKI-Supersede-Templates",
+    "nTSecurityDescriptor",
+)
+
 
 class CertificateAuthorityEnumerator:
     def __init__(self, directory: DirectoryTransport) -> None:
@@ -74,27 +95,28 @@ class CertificateTemplateEnumerator:
         )
         entries = self._directory.search(
             base,
-            "(objectClass=pKICertificateTemplate)",
-            [
-                "cn",
-                "displayName",
-                "objectGUID",
-                "msPKI-Template-Schema-Version",
-                "pKIExtendedKeyUsage",
-                "msPKI-Certificate-Application-Policy",
-                "msPKI-Certificate-Name-Flag",
-                "msPKI-Enrollment-Flag",
-                "msPKI-RA-Signature",
-                "msPKI-Private-Key-Flag",
-                "msPKI-Minimal-Key-Size",
-                "msPKI-Cert-Template-OID",
-                "msPKI-RA-Application-Policies",
-                "msPKI-Certificate-Policy",
-                "msPKI-Supersede-Templates",
-                "nTSecurityDescriptor",
-            ],
+            TEMPLATE_FILTER,
+            TEMPLATE_ATTRIBUTES,
             security_descriptor_flags=0x05,
         )
+        return self._parse(entries)
+
+    def collect_one(
+        self, distinguished_name: str
+    ) -> tuple[tuple[CertificateTemplate, ...], tuple[str, ...]]:
+        """Re-read one template, for rechecking prerequisites immediately before acting."""
+        entries = self._directory.search(
+            distinguished_name,
+            TEMPLATE_FILTER,
+            TEMPLATE_ATTRIBUTES,
+            scope="BASE",
+            security_descriptor_flags=0x05,
+        )
+        return self._parse(entries)
+
+    def _parse(
+        self, entries: list[RawDirectoryEntry]
+    ) -> tuple[tuple[CertificateTemplate, ...], tuple[str, ...]]:
         errors: list[str] = []
         templates: list[CertificateTemplate] = []
         for entry in entries:

@@ -1,17 +1,59 @@
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
-from ce2t.analysis.acl_analyzer import ACLAnalyzer
+from ce2t.analysis.acl_analyzer import NAME_FLAG_RIGHT, ACLAnalyzer
 from ce2t.analysis.ca_policy_access import ca_enrollment_access, combine_path_statuses
 from ce2t.analysis.checks.template_exposure import (
     published_ca_ids,
     published_ca_names,
     template_by_dn,
 )
-from ce2t.models import CertificateTemplate, CollectionSnapshot, Evidence, Finding
+from ce2t.models import (
+    CertificateTemplate,
+    CollectionSnapshot,
+    Evidence,
+    Finding,
+    Principal,
+)
 from ce2t.models.constants import WRITE_DACL
 from ce2t.models.finding import ExploitabilityStatus as Status
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateControl:
+    """What the actor's template control can establish, with no change performed."""
+
+    rewrite_acl: bool
+    enrollment: bool
+    configure: bool
+    narrow: bool
+
+    @property
+    def permits(self) -> bool:
+        return self.enrollment and (self.configure or self.narrow)
+
+
+def template_control(
+    template: CertificateTemplate, actor: Principal, rights: tuple[str, ...]
+) -> TemplateControl:
+    """Derive the ESC4 capabilities from one actor's effective rights on a template."""
+    descriptor = template.security_descriptor
+    if descriptor is None or not descriptor.access_evidence_complete:
+        return TemplateControl(False, False, False, False)
+    # WriteOwner alone does not bypass OWNER RIGHTS ACEs. Evaluate the resulting
+    # ownership in memory before claiming that the actor could rewrite the DACL.
+    rewrite_acl = ACLAnalyzer.has_write_dacl(descriptor, actor)
+    if not rewrite_acl and ACLAnalyzer.has_write_owner(descriptor, actor):
+        rewrite_acl = replace(descriptor, owner_sid=actor.sid).has_access(
+            actor.token_sids, WRITE_DACL
+        )
+    return TemplateControl(
+        rewrite_acl=rewrite_acl,
+        enrollment=rewrite_acl or descriptor.can_enroll(actor.token_sids),
+        configure=rewrite_acl or ACLAnalyzer.has_write_property(descriptor, actor),
+        narrow=NAME_FLAG_RIGHT in rights,
+    )
 
 
 def assess_esc4(finding: Finding, snapshot: CollectionSnapshot) -> Finding:
@@ -75,17 +117,12 @@ def evaluate_esc4_path(
             exploitability_reason=prefix + "; complete template ACL evidence is unavailable",
         )
 
-    # WriteOwner alone does not bypass OWNER RIGHTS ACEs. Evaluate the resulting
-    # ownership in memory before claiming that the actor could rewrite the DACL.
-    rewrite_acl = ACLAnalyzer.has_write_dacl(descriptor, actor)
-    if not rewrite_acl and ACLAnalyzer.has_write_owner(descriptor, actor):
-        rewrite_acl = replace(descriptor, owner_sid=actor.sid).has_access(
-            actor.token_sids, WRITE_DACL
-        )
-    enrollment = rewrite_acl or descriptor.can_enroll(actor.token_sids)
-    configure = rewrite_acl or ACLAnalyzer.has_write_property(descriptor, actor)
-    narrow = "WriteProperty (msPKI-Certificate-Name-Flag -> ESC1)" in rights
-    template_permits = enrollment and (configure or narrow)
+    control = template_control(template, actor, rights)
+    rewrite_acl = control.rewrite_acl
+    enrollment = control.enrollment
+    configure = control.configure
+    narrow = control.narrow
+    template_permits = control.permits
     if not enrollment:
         template_reason = (
             "Template enrollment denied; available control cannot establish enrollment"

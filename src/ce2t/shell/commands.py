@@ -10,6 +10,8 @@ from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.transport.auth import AuthMethod, CredentialMaterial
 
+USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"
+
 
 class Command(BaseCommand):
     def __init__(self, context: RuntimeContext, renderer: ConsoleRenderer) -> None:
@@ -204,11 +206,11 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, or one finding"
+    description = "Show modules, options, findings, one finding, or open modifications"
 
     def execute(self, args: list[str]) -> bool:
         if not args:
-            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+            raise ConfigurationError(USAGE_SHOW)
         subject = args[0].casefold()
         if subject == "modules" and len(args) == 1:
             self.renderer.print_modules(self.context.module_registry.all())
@@ -219,8 +221,10 @@ class ShowCommand(Command):
             self.renderer.print_findings(self.context.latest_findings)
         elif subject == "finding" and len(args) == 2:
             self._show_finding(args[1])
+        elif subject == "rollbacks" and len(args) == 1:
+            self._show_rollbacks()
         else:
-            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+            raise ConfigurationError(USAGE_SHOW)
         return True
 
     def _show_options(self) -> None:
@@ -240,6 +244,29 @@ class ShowCommand(Command):
                     value = "<redacted>"
                 source = self.context.module_value_sources.get(option.name, "default")
                 self.renderer.message(f"{option.name:<14} {value:<28} from {source}")
+
+    def _show_rollbacks(self) -> None:
+        """Directory changes this workspace recorded and has not restored."""
+        records = self.context.workspace.open_modifications()
+        if not records:
+            self.renderer.message("No unrestored directory modifications are recorded.")
+            return
+        self.renderer.message(
+            f"[WARNING]: {len(records)} unrestored directory modification(s) recorded in "
+            f"workspace '{self.context.workspace_name}'",
+            "yellow",
+        )
+        for record in records:
+            original = "; ".join(
+                f"{name}={'<absent>' if value is None else ', '.join(value)}"
+                for name, value in sorted(record.original.items())
+            )
+            self.renderer.message(
+                f"#{record.id} {record.state} {record.created_at} {record.module_name} "
+                f"{record.object_name}\n    {record.distinguished_name}\n"
+                f"    original: {original}"
+                + (f"\n    detail: {record.detail}" if record.detail else "")
+            )
 
     def _show_finding(self, finding_id: str) -> None:
         findings = self.context.workspace.active_findings()

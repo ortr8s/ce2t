@@ -4,7 +4,8 @@ import json
 import os
 import re
 import sqlite3
-from dataclasses import asdict
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -258,6 +259,49 @@ CREATE TABLE IF NOT EXISTS enrollment_endpoints (
 """
 
 
+MODIFICATION_STATES = frozenset({"planned", "applied", "restored", "restore_failed"})
+
+
+@dataclass(frozen=True, slots=True)
+class DirectoryModification:
+    """One recorded set of attribute writes on one directory object."""
+
+    id: int
+    module_name: str
+    distinguished_name: str
+    object_name: str
+    original: dict[str, tuple[str, ...] | None]
+    applied: dict[str, tuple[str, ...] | None]
+    state: str
+    detail: str
+    created_at: str
+
+
+def _modification_values(payload: str) -> dict[str, tuple[str, ...] | None]:
+    stored = json.loads(payload)
+    return {
+        name: None if value is None else tuple(value) for name, value in stored.items()
+    }
+
+
+SCHEMA_V7 = """
+CREATE TABLE IF NOT EXISTS directory_modifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_name TEXT NOT NULL,
+    distinguished_name TEXT NOT NULL,
+    object_name TEXT NOT NULL,
+    original_json TEXT NOT NULL,
+    applied_json TEXT NOT NULL,
+    state TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS directory_modifications_open
+    ON directory_modifications(distinguished_name, state);
+"""
+
+
 class WorkspaceDatabase:
     def __init__(self, root: Path, name: str) -> None:
         if not WORKSPACE_NAME.fullmatch(name):
@@ -311,6 +355,10 @@ class WorkspaceDatabase:
                 self._connection.executescript(SCHEMA_V6)
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (6)"
+                )
+                self._connection.executescript(SCHEMA_V7)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (7)"
                 )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
@@ -1018,6 +1066,86 @@ class WorkspaceDatabase:
                 ntlm_enabled=_bool_or_none(row[9]),
                 extended_protection=_bool_or_none(row[10]),
                 rpc_packet_privacy_required=_bool_or_none(row[11]),
+            )
+            for row in rows
+        )
+
+    def record_modification(
+        self,
+        module_name: str,
+        distinguished_name: str,
+        object_name: str,
+        original: Mapping[str, tuple[str, ...] | None],
+        applied: Mapping[str, tuple[str, ...] | None],
+    ) -> int:
+        """Record the intent to modify an object, before the write is attempted.
+
+        The row is the recovery path when restoration fails or the process dies, so it
+        holds the original values and is committed first.
+        """
+        try:
+            with self._connection:
+                cursor = self._connection.execute(
+                    """
+                    INSERT INTO directory_modifications(
+                        module_name, distinguished_name, object_name, original_json,
+                        applied_json, state
+                    ) VALUES (?, ?, ?, ?, ?, 'planned')
+                    """,
+                    (
+                        module_name,
+                        distinguished_name,
+                        object_name,
+                        json.dumps({name: value for name, value in original.items()}),
+                        json.dumps({name: value for name, value in applied.items()}),
+                    ),
+                )
+        except sqlite3.Error as exc:
+            raise WorkspaceError("Could not record the planned directory modification") from exc
+        return int(cursor.lastrowid or 0)
+
+    def update_modification(self, modification_id: int, state: str, detail: str = "") -> None:
+        if state not in MODIFICATION_STATES:
+            raise WorkspaceError(f"Unknown modification state: {state}")
+        try:
+            with self._connection:
+                self._connection.execute(
+                    """
+                    UPDATE directory_modifications
+                    SET state = ?, detail = ?, updated_at = CURRENT_TIMESTAMP
+                    WHERE id = ?
+                    """,
+                    (state, detail, modification_id),
+                )
+        except sqlite3.Error as exc:
+            raise WorkspaceError("Could not update the directory modification record") from exc
+
+    def open_modifications(
+        self, distinguished_name: str | None = None
+    ) -> tuple[DirectoryModification, ...]:
+        """Modifications that were applied, or may have been, and are not restored yet."""
+        query = """
+            SELECT id, module_name, distinguished_name, object_name, original_json,
+                   applied_json, state, detail, created_at
+            FROM directory_modifications
+            WHERE state IN ('planned', 'applied', 'restore_failed')
+        """
+        parameters: tuple[str, ...] = ()
+        if distinguished_name is not None:
+            query += " AND distinguished_name = ?"
+            parameters = (distinguished_name,)
+        rows = self._connection.execute(query + " ORDER BY id", parameters).fetchall()
+        return tuple(
+            DirectoryModification(
+                id=row[0],
+                module_name=row[1],
+                distinguished_name=row[2],
+                object_name=row[3],
+                original=_modification_values(row[4]),
+                applied=_modification_values(row[5]),
+                state=row[6],
+                detail=row[7],
+                created_at=row[8],
             )
             for row in rows
         )

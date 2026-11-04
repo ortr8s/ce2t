@@ -11,6 +11,8 @@ from ce2t.models.constants import (
     WRITE_OWNER,
 )
 
+NAME_FLAG_RIGHT = "WriteProperty (msPKI-Certificate-Name-Flag -> ESC1)"
+
 DANGEROUS_WRITE_MASK = (
     GENERIC_ALL | GENERIC_WRITE | WRITE_DACL | WRITE_OWNER | ADS_RIGHT_DS_WRITE_PROP
 )
@@ -143,5 +145,5 @@ class ACLAnalyzer:
                 descriptor, principal, PKI_CERTIFICATE_NAME_FLAG_GUID
             )
         ):
-            return rights + ("WriteProperty (msPKI-Certificate-Name-Flag -> ESC1)",)
+            return rights + (NAME_FLAG_RIGHT,)
         return rights

@@ -8,9 +8,17 @@ from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import owner_label, policy_labels
 from ce2t.analysis.checks.template_exposure import (
     low_privileged_principals,
-    published_ca_names,
+    publishing_authorities,
 )
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    CollectionSnapshot,
+    Evidence,
+    ExploitabilityStatus,
+    ExploitPath,
+    Finding,
+    ObjectReference,
+    ReferenceRole,
+)
 
 
 class ESC4Check(BaseCheck):
@@ -31,7 +39,8 @@ class ESC4Check(BaseCheck):
             ]
             if not paths:
                 continue
-            publications = published_ca_names(snapshot, template.stable_id)
+            authorities = publishing_authorities(snapshot, template.stable_id)
+            publications = tuple(authority.name for authority in authorities)
             fingerprint = hashlib.sha256(f"ESC4|{template.stable_id}".encode()).hexdigest()
             evidence = [
                 Evidence(
@@ -119,6 +128,27 @@ class ESC4Check(BaseCheck):
                         "The authentication service trusts and maps the resulting certificate",
                     ),
                     exploit_module="exploit/esc4",
+                    # One path per publishing CA: each issues independently once the
+                    # template permits it.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                            )
+                        )
+                        for authority in authorities
+                    ),
                 )
             )
         return findings
