@@ -1,4 +1,3 @@
-"""Creating files that hold credential material: operator-chosen path, private, never reused."""
 from __future__ import annotations
 
 import os

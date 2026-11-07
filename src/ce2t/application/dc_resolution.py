@@ -1,4 +1,3 @@
-"""Complete unset domain controller settings before the authenticated connection."""
 from __future__ import annotations
 
 import ipaddress
