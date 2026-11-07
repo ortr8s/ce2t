@@ -238,3 +238,8 @@ CREATE TABLE IF NOT EXISTS directory_modifications (
 CREATE INDEX IF NOT EXISTS directory_modifications_open
     ON directory_modifications(distinguished_name, state);
 """
+
+SCHEMA_V8 = """
+ALTER TABLE directory_modifications
+    ADD COLUMN operation TEXT NOT NULL DEFAULT 'modify';
+"""

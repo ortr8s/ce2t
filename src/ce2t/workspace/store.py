@@ -41,17 +41,20 @@ from ce2t.workspace.migrations import (
     SCHEMA_V5,
     SCHEMA_V6,
     SCHEMA_V7,
+    SCHEMA_V8,
 )
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
 MODIFICATION_STATES = frozenset({"planned", "applied", "restored", "restore_failed"})
+# How the object was changed: attribute writes, or the object itself was created.
+MODIFICATION_OPERATIONS = frozenset({"modify", "create"})
 
 
 @dataclass(frozen=True, slots=True)
 class DirectoryModification:
-    """One recorded set of attribute writes on one directory object."""
+    """One recorded change to one directory object: attribute writes, or its creation."""
 
     id: int
     module_name: str
@@ -62,6 +65,7 @@ class DirectoryModification:
     state: str
     detail: str
     created_at: str
+    operation: str = "modify"
 
 
 def _modification_values(payload: str) -> dict[str, tuple[str, ...] | None]:
@@ -129,6 +133,14 @@ class WorkspaceDatabase:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (7)"
                 )
+                # ALTER TABLE is not idempotent, so this one runs once per workspace.
+                if self._connection.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version = 8"
+                ).fetchone() is None:
+                    self._connection.executescript(SCHEMA_V8)
+                    self._connection.execute(
+                        "INSERT INTO schema_migrations(version) VALUES (8)"
+                    )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -846,20 +858,24 @@ class WorkspaceDatabase:
         object_name: str,
         original: Mapping[str, tuple[str, ...] | None],
         applied: Mapping[str, tuple[str, ...] | None],
+        operation: str = "modify",
     ) -> int:
         """Record the intent to modify an object, before the write is attempted.
 
         The row is the recovery path when restoration fails or the process dies, so it
-        holds the original values and is committed first.
+        holds the original values and is committed first. A "create" record holds no
+        original values: the object did not exist, and restoring it means deleting it.
         """
+        if operation not in MODIFICATION_OPERATIONS:
+            raise WorkspaceError(f"Unknown modification operation: {operation}")
         try:
             with self._connection:
                 cursor = self._connection.execute(
                     """
                     INSERT INTO directory_modifications(
                         module_name, distinguished_name, object_name, original_json,
-                        applied_json, state
-                    ) VALUES (?, ?, ?, ?, ?, 'planned')
+                        applied_json, state, operation
+                    ) VALUES (?, ?, ?, ?, ?, 'planned', ?)
                     """,
                     (
                         module_name,
@@ -867,6 +883,7 @@ class WorkspaceDatabase:
                         object_name,
                         json.dumps({name: value for name, value in original.items()}),
                         json.dumps({name: value for name, value in applied.items()}),
+                        operation,
                     ),
                 )
         except sqlite3.Error as exc:
@@ -895,7 +912,7 @@ class WorkspaceDatabase:
         """Modifications that were applied, or may have been, and are not restored yet."""
         query = """
             SELECT id, module_name, distinguished_name, object_name, original_json,
-                   applied_json, state, detail, created_at
+                   applied_json, state, detail, created_at, operation
             FROM directory_modifications
             WHERE state IN ('planned', 'applied', 'restore_failed')
         """
@@ -915,6 +932,7 @@ class WorkspaceDatabase:
                 state=row[6],
                 detail=row[7],
                 created_at=row[8],
+                operation=row[9],
             )
             for row in rows
         )

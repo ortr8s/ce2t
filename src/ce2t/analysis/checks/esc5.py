@@ -325,11 +325,16 @@ def _escalation_rights(object_class: str, rights: tuple[str, ...]) -> tuple[str,
     )
 
 
-def _is_templates_container(snapshot: CollectionSnapshot, item: PKIObject) -> bool:
-    expected = (
+def templates_container_dn(configuration_naming_context: str) -> str:
+    """The container a CreateChild right turns into template creation."""
+    return (
         "CN=Certificate Templates,CN=Public Key Services,CN=Services,"
-        f"{snapshot.domain.configuration_naming_context}"
+        f"{configuration_naming_context}"
     )
+
+
+def _is_templates_container(snapshot: CollectionSnapshot, item: PKIObject) -> bool:
+    expected = templates_container_dn(snapshot.domain.configuration_naming_context)
     return item.distinguished_name.casefold() == expected.casefold()
 
 

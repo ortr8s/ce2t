@@ -10,6 +10,14 @@ class TransportError(CE2TError):
     """Directory connection or query failure."""
 
 
+class ObjectExistsError(TransportError):
+    """The object to create is already in the directory, so nothing was created."""
+
+
+class ObjectMissingError(TransportError):
+    """The object to act on is not in the directory."""
+
+
 class CollectionError(CE2TError):
     """Required directory evidence could not be collected."""
 

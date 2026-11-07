@@ -193,6 +193,16 @@ class CertificateTemplateEnumerator:
         )
 
 
+PKI_OBJECT_ATTRIBUTES = (
+    "cn",
+    "objectClass",
+    "objectGUID",
+    "msPKI-Cert-Template-OID",
+    "msDS-OIDToGroupLink",
+    "nTSecurityDescriptor",
+)
+
+
 class PKIObjectEnumerator:
     """PKI configuration objects; templates and CA objects have their own enumerators."""
 
@@ -206,16 +216,27 @@ class PKIObjectEnumerator:
             f"CN=Public Key Services,CN=Services,{configuration_naming_context}",
             "(&(objectClass=*)(!(objectClass=pKICertificateTemplate))"
             "(!(objectClass=pKIEnrollmentService)))",
-            [
-                "cn",
-                "objectClass",
-                "objectGUID",
-                "msPKI-Cert-Template-OID",
-                "msDS-OIDToGroupLink",
-                "nTSecurityDescriptor",
-            ],
+            list(PKI_OBJECT_ATTRIBUTES),
             security_descriptor_flags=0x05,
         )
+        return self._parse(entries)
+
+    def collect_one(
+        self, distinguished_name: str
+    ) -> tuple[tuple[PKIObject, ...], tuple[str, ...]]:
+        """Re-read one PKI object, for rechecking prerequisites immediately before acting."""
+        entries = self._directory.search(
+            distinguished_name,
+            "(objectClass=*)",
+            list(PKI_OBJECT_ATTRIBUTES),
+            scope="BASE",
+            security_descriptor_flags=0x05,
+        )
+        return self._parse(entries)
+
+    def _parse(
+        self, entries: list[RawDirectoryEntry]
+    ) -> tuple[tuple[PKIObject, ...], tuple[str, ...]]:
         errors: list[str] = []
         objects: list[PKIObject] = []
         for entry in entries:

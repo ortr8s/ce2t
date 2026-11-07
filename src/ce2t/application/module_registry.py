@@ -6,6 +6,7 @@ from ce2t.modules.base import BaseModule
 from ce2t.modules.cert_auth import CertAuthModule
 from ce2t.modules.cert_request import CertRequestModule
 from ce2t.modules.exploit_esc4 import ExploitEsc4Module
+from ce2t.modules.exploit_esc5 import ExploitEsc5Module
 from ce2t.modules.rollback import RollbackModule
 from ce2t.modules.scan_all import ScanAllModule
 
@@ -20,6 +21,7 @@ class ModuleRegistry:
                 CertRequestModule(),
                 CertAuthModule(),
                 ExploitEsc4Module(),
+                ExploitEsc5Module(),
                 RollbackModule(),
             )
         )

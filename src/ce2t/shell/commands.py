@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from ce2t.application.dc_resolution import resolve_domain_controller
+from ce2t.application.rollback import describe_record
 from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot
@@ -257,14 +258,10 @@ class ShowCommand(Command):
             "yellow",
         )
         for record in records:
-            original = "; ".join(
-                f"{name}={'<absent>' if value is None else ', '.join(value)}"
-                for name, value in sorted(record.original.items())
-            )
             self.renderer.message(
                 f"#{record.id} {record.state} {record.created_at} {record.module_name} "
                 f"{record.object_name}\n    {record.distinguished_name}\n"
-                f"    original: {original}"
+                f"    undo: {describe_record(record)}"
                 + (f"\n    detail: {record.detail}" if record.detail else "")
             )
 

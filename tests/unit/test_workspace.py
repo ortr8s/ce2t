@@ -131,9 +131,13 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'directory_modifications'"
             ).fetchone()
-            assert versions == [(1,), (2,), (3,), (4,), (5,), (6,), (7,)]
+            assert versions == [(1,), (2,), (3,), (4,), (5,), (6,), (7,), (8,)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert modification_table == ("directory_modifications",)
+            columns = migrated.execute(
+                "SELECT name FROM pragma_table_info('directory_modifications')"
+            ).fetchall()
+            assert ("operation",) in columns
             assert migrated.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         finally:
             migrated.close()
