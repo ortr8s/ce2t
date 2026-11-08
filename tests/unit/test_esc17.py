@@ -52,10 +52,11 @@ def test_no_finding_without_low_privileged_server_auth_subject_path(snapshot) ->
     assert ESC17Check().evaluate(snapshot) == []
 
 
-def test_enrolling_actor_is_exploitable_with_interception_prerequisite() -> None:
+def test_enrolling_actor_needs_ca_evidence_and_interception_prerequisite() -> None:
     finding = ESCAnalyzer().run_check("ESC17", _snapshot())[0]
 
-    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert "have not been verified" in finding.exploitability_reason
     assert finding.exploitability_reason.startswith("operator@example.test has an effective")
     assert finding.exploitability_reason.endswith(INTERCEPTION_PREREQUISITE)
 

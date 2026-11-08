@@ -22,6 +22,8 @@ class ScanAllModule(BaseModule):
             target_user=context.target_user,
             ca_server=context.ca_server,
             ca_address=context.ca_address,
+            ca_file=str(context.connection.ca_file)
+            if context.connection is not None and context.connection.ca_file is not None else "",
             progress=context.progress,
         )
         return ModuleResult(

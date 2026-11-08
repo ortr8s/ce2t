@@ -35,6 +35,7 @@ class CAAssessmentCollector:
         target_user: str = "",
         ca_server: str = "",
         ca_address: str = "",
+        ca_file: str = "",
         progress: Callable[[str], None] = lambda _: None,
     ) -> CollectionSnapshot:
         addresses = _ca_addresses(snapshot, ca_server, ca_address)
@@ -57,7 +58,9 @@ class CAAssessmentCollector:
                 )
             )
         snapshot = replace(snapshot, certificate_authorities=tuple(authorities))
-        snapshot = self._probe_endpoints(snapshot, domain, credentials, addresses, progress)
+        snapshot = self._probe_endpoints(
+            snapshot, domain, credentials, addresses, progress, ca_file
+        )
         return self._resolve_ca_trustees(snapshot, directory)
 
     def _probe_endpoints(
@@ -67,6 +70,7 @@ class CAAssessmentCollector:
         credentials: CredentialMaterial,
         addresses: dict[str, str],
         progress: Callable[[str], None],
+        ca_file: str = "",
     ) -> CollectionSnapshot:
         """Observe NTLM relay conditions on published CES URLs and each CA's /certsrv."""
         endpoints = list(snapshot.enrollment_endpoints)
@@ -87,6 +91,7 @@ class CAAssessmentCollector:
                         )
                     )
         observed = []
+        errors = list(snapshot.collection_errors)
         for endpoint in endpoints:
             if endpoint.protocol not in (EndpointProtocol.HTTP, EndpointProtocol.HTTPS):
                 observed.append(endpoint)
@@ -94,9 +99,12 @@ class CAAssessmentCollector:
             host = urlsplit(endpoint.url).hostname or ""
             address = addresses.get(host.casefold(), "")
             progress(f"Probing enrollment endpoint: {endpoint.url}")
-            observation = self.prober.observe(endpoint.url, domain, credentials, address=address)
+            observation = self.prober.observe(
+                endpoint.url, domain, credentials, address=address, ca_file=ca_file
+            )
             for error in observation.errors:
                 progress(f"Enrollment endpoint {endpoint.url}: {error}")
+                errors.append(f"Enrollment endpoint {endpoint.url}: {error}")
             if endpoint.source == WEB_ENROLLMENT_SOURCE and (
                 observation.present is False or observation.reachable is False
             ):
@@ -111,6 +119,7 @@ class CAAssessmentCollector:
             )
         return replace(
             snapshot,
+            collection_errors=tuple(errors),
             enrollment_endpoints=tuple(
                 sorted(observed, key=lambda item: (item.url.casefold(), item.stable_id))
             ),

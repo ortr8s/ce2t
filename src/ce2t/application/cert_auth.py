@@ -73,10 +73,12 @@ class CertAuthService:
         # Claim both output paths before any network work, so an unusable path fails fast and a
         # pre-existing file is never clobbered. The material is written only once it arrives.
         ccache_handle = create_private(ccache_path, "OUTPUT")
-        hash_handle = create_private(hash_path, "CREDENTIAL_OUTPUT") if hash_path else None
+        hash_handle = None
         ccache_written = False
         hash_written = False
         try:
+            if hash_path is not None:
+                hash_handle = create_private(hash_path, "CREDENTIAL_OUTPUT")
             context.progress(f"Requesting a ticket for {username} by PKINIT")
             result = self._pkinit.authenticate(
                 settings,
@@ -93,6 +95,7 @@ class CertAuthService:
                     messages=tuple(f"[WARNING]: {item}" for item in result.errors),
                 )
             ccache_handle.write(result.ccache)
+            ccache_handle.close()
             ccache_written = True
             messages = [f"Obtained a TGT for {result.identity}; ccache written to {ccache_path}."]
             artifacts = [Artifact(kind="ccache", path=str(ccache_path), detail=result.identity)]
@@ -105,18 +108,27 @@ class CertAuthService:
                         status="error", messages=tuple(messages), artifacts=tuple(artifacts)
                     )
                 hash_handle.write(f"{result.nt_hash}\n".encode())
+                hash_handle.close()
                 hash_written = True
                 messages.append(f"NT hash recovered by UnPAC-the-hash; written to {hash_path}.")
                 artifacts.append(Artifact(kind="nthash", path=str(hash_path), detail=username))
             return ModuleResult(status="ok", messages=tuple(messages), artifacts=tuple(artifacts))
+        except OSError as exc:
+            raise ConfigurationError(
+                "Certificate authentication output could not be written"
+            ) from exc
         finally:
-            ccache_handle.close()
-            if hash_handle is not None:
-                hash_handle.close()
-            if not ccache_written:
-                ccache_path.unlink(missing_ok=True)
-            if hash_path is not None and not hash_written:
-                hash_path.unlink(missing_ok=True)
+            try:
+                ccache_handle.close()
+            finally:
+                try:
+                    if hash_handle is not None:
+                        hash_handle.close()
+                finally:
+                    if not ccache_written:
+                        ccache_path.unlink(missing_ok=True)
+                    if hash_handle is not None and hash_path is not None and not hash_written:
+                        hash_path.unlink(missing_ok=True)
 
 
 def _load(

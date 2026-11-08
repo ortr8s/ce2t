@@ -315,7 +315,7 @@ class Prober:
         self.observations = observations
         self.calls = []
 
-    def observe(self, url, domain, credentials, *, address=""):
+    def observe(self, url, domain, credentials, *, address="", ca_file=""):
         self.calls.append((url, address))
         return self.observations.get(url, EndpointObservation(errors=("HTTP probe timed out",)))
 
@@ -370,4 +370,5 @@ def test_collector_keeps_unanswered_web_enrollment_as_unknown() -> None:
     assert {endpoint.url for endpoint in result.enrollment_endpoints} == {HTTP_URL, HTTPS_URL}
     assert all(endpoint.ntlm_enabled is None for endpoint in result.enrollment_endpoints)
     assert f"Enrollment endpoint {HTTP_URL}: HTTP probe timed out" in progress
+    assert f"Enrollment endpoint {HTTP_URL}: HTTP probe timed out" in result.collection_errors
     assert ESC8Check().evaluate(result) == []

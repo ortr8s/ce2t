@@ -39,6 +39,7 @@ class ScanService:
         target_user: str = "",
         ca_server: str = "",
         ca_address: str = "",
+        ca_file: str = "",
         progress: Callable[[str], None] = lambda _: None,
     ) -> AssessmentResult:
         try:
@@ -58,6 +59,7 @@ class ScanService:
                     target_user=target_user,
                     ca_server=ca_server,
                     ca_address=ca_address,
+                    ca_file=ca_file,
                     progress=progress,
                 )
             findings = self._analyzer.analyze(snapshot)

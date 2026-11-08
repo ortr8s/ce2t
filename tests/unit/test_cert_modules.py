@@ -102,9 +102,7 @@ def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
     assert enroller.calls[0]["upn"] == "administrator@example.test"
 
 
-@pytest.mark.parametrize(
-    "disposition", [Disposition.DENIED, Disposition.PENDING, Disposition.FAILED]
-)
+@pytest.mark.parametrize("disposition", [Disposition.DENIED, Disposition.PENDING])
 def test_unissued_request_keeps_the_key_and_names_the_retrieval(
     tmp_path: Path, disposition
 ) -> None:
@@ -128,6 +126,35 @@ def test_unissued_request_keeps_the_key_and_names_the_retrieval(
     assert result.artifacts[0].kind == "KEY"
     assert "cert/retrieve" in " ".join(result.messages)
     assert "REQUEST_ID=7" in " ".join(result.messages)
+
+
+def test_a_failed_request_is_called_a_dead_end_not_a_retrieval(tmp_path: Path) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = FakeEnroller(
+        EnrollmentOutcome(
+            disposition=Disposition.FAILED,
+            request_id=59,
+            message="Denied by Policy Module",
+        )
+    )
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    key_path = tmp_path / "loot.pfx.key.pem"
+    joined = " ".join(result.messages)
+    # A policy rejection is terminal: the key is kept, but the request will not be issued,
+    # so the run must not offer resubmit or retrieval as if the request could still succeed.
+    assert result.status == "error"
+    assert key_path.exists()
+    assert "rejected by the CA" in joined
+    assert "Retrieve it once it is issued" not in joined
+    assert "Use cert/resubmit" not in joined
+    assert "REQUEST_ID=" not in joined
 
 
 def test_request_without_a_request_id_keeps_the_key_and_calls_the_state_unknown(
@@ -437,6 +464,69 @@ def test_pkinit_requires_an_output_path(tmp_path: Path) -> None:
             service.run(context)
     finally:
         context.workspace.close()
+
+
+@pytest.mark.parametrize("same_path", [False, True])
+def test_pkinit_releases_ccache_if_second_output_cannot_be_claimed(tmp_path, same_path):
+    ccache = tmp_path / "tgt.ccache"
+    hash_file = ccache if same_path else tmp_path / "nt.hash"
+    if not same_path:
+        hash_file.write_bytes(b"existing file")
+    service, fake = _pkinit_service(PkinitResult(True, ccache=b"ticket", nt_hash="a" * 32))
+    context = _context(tmp_path, _pkinit_values(
+        tmp_path, OUTPUT=str(ccache), CREDENTIAL_OUTPUT=str(hash_file), RECOVER_NT_HASH="true"
+    ))
+    try:
+        with pytest.raises(ConfigurationError, match="already exists"):
+            service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert not ccache.exists()
+    assert not fake.calls
+    if not same_path:
+        assert hash_file.read_bytes() == b"existing file"
+
+
+@pytest.mark.parametrize("failed_label", ["OUTPUT", "CREDENTIAL_OUTPUT"])
+def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeypatch, failed_label):
+    from ce2t.application import cert_auth
+
+    create = cert_auth.create_private
+    handles = []
+
+    class FailedClose:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def write(self, data):
+            return self.handle.write(data)
+
+        def close(self):
+            if not self.handle.closed:
+                self.handle.close()
+                raise OSError("disk full")
+
+    def create_output(path, label):
+        handle = create(path, label)
+        handles.append(handle)
+        return FailedClose(handle) if label == failed_label else handle
+
+    monkeypatch.setattr(cert_auth, "create_private", create_output)
+    ccache, hash_file = tmp_path / "tgt.ccache", tmp_path / "nt.hash"
+    service, _ = _pkinit_service(PkinitResult(True, ccache=b"ticket", nt_hash="a" * 32))
+    context = _context(tmp_path, _pkinit_values(
+        tmp_path, OUTPUT=str(ccache), CREDENTIAL_OUTPUT=str(hash_file), RECOVER_NT_HASH="true"
+    ))
+    try:
+        with pytest.raises(ConfigurationError, match="could not be written"):
+            service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert all(handle.closed for handle in handles)
+    assert not hash_file.exists()
+    assert ccache.exists() is (failed_label == "CREDENTIAL_OUTPUT")
 
 
 def test_pkinit_pins_the_kdc_certificate_when_provided(tmp_path: Path) -> None:

@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from test_ca_policy import descriptor
 
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
@@ -18,7 +19,11 @@ from ce2t.models import (
     SecurityDescriptor,
 )
 from ce2t.models.ca_policy import CAServicePolicy
-from ce2t.models.constants import AUTHENTICATED_USERS_SID, WRITE_DACL
+from ce2t.models.constants import (
+    AUTHENTICATED_USERS_SID,
+    MICROSOFT_DEFAULT_POLICY_MODULE,
+    WRITE_DACL,
+)
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
 
@@ -193,7 +198,10 @@ def test_incomplete_rescan_does_not_erase_last_confirmed_finding(
     ("rescan_policy", "still_active"),
     [
         (CAServicePolicy(errors=("CA policy connection unavailable (gaierror)",)), True),
-        (CAServicePolicy(edit_flags=0, field_sources=(("edit_flags", "MS-CSRA"),)), False),
+        (CAServicePolicy(policy_module=MICROSOFT_DEFAULT_POLICY_MODULE,
+                         field_sources=(("policy_module", "RRP"),)), True),
+        (CAServicePolicy(edit_flags=0, policy_module=MICROSOFT_DEFAULT_POLICY_MODULE,
+                         field_sources=(("edit_flags", "MS-CSRA"),)), False),
     ],
 )
 def test_rescan_keeps_findings_of_a_ca_whose_policy_could_not_be_read(
@@ -234,6 +242,47 @@ def test_workspace_database_symlink_is_rejected(tmp_path: Path) -> None:
     (workspace / "workspace.sqlite3").symlink_to(target)
     with pytest.raises(WorkspaceError):
         WorkspaceStore(tmp_path).open("lab")
+
+
+@pytest.mark.parametrize(
+    ("esc_id", "policy", "still_active"),
+    [
+        ("ESC6", CAServicePolicy(interface_flags=0), True),
+        ("ESC7", CAServicePolicy(edit_flags=0), True),
+        ("ESC7", CAServicePolicy(security=b"invalid"), True),
+        ("ESC7", CAServicePolicy(security=descriptor()), False),
+        ("ESC11", CAServicePolicy(edit_flags=0), True),
+        ("ESC11", CAServicePolicy(interface_flags=0x200), False),
+        ("ESC16", CAServicePolicy(edit_flags=0), True),
+        ("ESC16", CAServicePolicy(disabled_extensions=()), False),
+        ("ESC8", CAServicePolicy(edit_flags=0, interface_flags=0x200), True),
+    ],
+)
+@pytest.mark.parametrize("ca_name", ["TEST-CA", "Żółć"])
+def test_ca_findings_require_their_own_evidence_to_be_superseded(
+    tmp_path, vulnerable_snapshot, esc_id, policy, still_active, ca_name
+):
+    ca = vulnerable_snapshot.certificate_authorities[0]
+    ca = replace(ca, distinguished_name=ca.distinguished_name.replace("TEST-CA", ca_name))
+    vulnerable_snapshot = replace(vulnerable_snapshot, certificate_authorities=(ca,))
+    finding = replace(
+        ESC1Check().evaluate(vulnerable_snapshot)[0],
+        esc_id=esc_id,
+        affected_reference=ca.distinguished_name.upper(),
+    )
+    database = WorkspaceStore(tmp_path).open("lab")
+    try:
+        database.save_assessment(vulnerable_snapshot, [finding], "scan/all")
+        rescan = replace(
+            vulnerable_snapshot,
+            scan_id="scan-0002",
+            certificate_authorities=(replace(ca, service_policy=policy),),
+        )
+        database.save_assessment(rescan, [], "scan/all")
+
+        assert database.active_findings() == ([finding] if still_active else [])
+    finally:
+        database.close()
 
 
 def test_workspace_schema_has_no_integrity_or_foreign_key_errors(

@@ -54,7 +54,8 @@ def test_any_purpose_and_no_eku_produce_evidence_rich_findings(snapshot) -> None
     assert finding.esc_id == "ESC2"
     assert finding.affected_object == "ESC2"
     assert finding.severity == "high"
-    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert "have not been verified" in finding.exploitability_reason
     assert "downstream on-behalf-of targeting" in finding.exploitability_reason
     assert len(finding.evidence) == 5
     assert {evidence.attribute_name for evidence in finding.evidence} == {

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ce2t.codecs.ca_policy import parse_policy_acl
 from ce2t.exceptions import WorkspaceError
 from ce2t.models import (
     AccessControlEntry,
@@ -45,6 +46,54 @@ from ce2t.workspace.migrations import (
 )
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+
+
+def _unread_ca_checks(snapshot: CollectionSnapshot) -> set[tuple[str, str]]:
+    """Protect prior findings when the fields needed to reassess them are missing."""
+    unread: set[tuple[str, str]] = set()
+    for ca in snapshot.certificate_authorities:
+        policy = ca.service_policy
+        observed = {
+            "ESC6": (
+                policy is not None
+                and policy.uses_default_policy_module()
+                and policy.edit_flags is not None
+            ),
+            "ESC11": policy is not None and policy.interface_flags is not None,
+            "ESC16": policy is not None and policy.disabled_extensions is not None,
+            "ESC7": False,
+        }
+        if policy is not None and policy.security is not None:
+            try:
+                parse_policy_acl(policy.security)
+                observed["ESC7"] = True
+            except (ValueError, UnicodeError):
+                pass
+        endpoints = [
+            endpoint
+            for endpoint in snapshot.enrollment_endpoints
+            if endpoint.ca_id == ca.stable_id
+            and endpoint.protocol in (EndpointProtocol.HTTP, EndpointProtocol.HTTPS)
+        ]
+        observed["ESC8"] = bool(endpoints) and all(
+            endpoint.reachable is False
+            or endpoint.ntlm_enabled is False
+            or (
+                endpoint.reachable is True
+                and endpoint.ntlm_enabled is True
+                and (
+                    endpoint.protocol is EndpointProtocol.HTTP
+                    or endpoint.extended_protection is not None
+                )
+            )
+            for endpoint in endpoints
+        )
+        unread.update(
+            (ca.distinguished_name.casefold(), esc_id)
+            for esc_id, complete in observed.items()
+            if not complete
+        )
+    return unread
 
 
 MODIFICATION_STATES = frozenset({"planned", "applied", "restored", "restore_failed"})
@@ -154,19 +203,21 @@ class WorkspaceDatabase:
         try:
             with self._connection:
                 if snapshot.complete:
-                    # A CA that could not be read keeps its last findings: unknown is not safe.
-                    unread = [
-                        ca.distinguished_name
-                        for ca in snapshot.certificate_authorities
-                        if not ca.service_policy_collected()
-                    ]
-                    self._connection.execute(
+                    unread = _unread_ca_checks(snapshot)
+                    active = self._connection.execute(
+                        "SELECT id, affected_reference, esc_id FROM findings "
+                        "WHERE lifecycle = 'active'"
+                    ).fetchall()
+                    self._connection.executemany(
                         """
                         UPDATE findings SET lifecycle = 'superseded'
-                        WHERE lifecycle = 'active'
-                        AND affected_reference NOT IN (SELECT value FROM json_each(?))
+                        WHERE id = ? AND lifecycle = 'active'
                         """,
-                        (json.dumps(unread),),
+                        (
+                            (finding_id,)
+                            for finding_id, reference, esc_id in active
+                            if (reference.casefold(), esc_id) not in unread
+                        ),
                     )
                 self._insert_scan(snapshot)
                 self._insert_domain(snapshot)

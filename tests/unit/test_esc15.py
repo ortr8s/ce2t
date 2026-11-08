@@ -2,6 +2,7 @@ from dataclasses import replace
 
 import pytest
 from conftest import DOMAIN_SID, snapshot_factory
+from test_enrollment_verification import PERMIT
 
 from ce2t.analysis.checks.esc15 import UNVERIFIED_PATCH_REASON, ESC15Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
@@ -49,7 +50,11 @@ def test_no_finding_without_low_privileged_v1_subject_path(snapshot) -> None:
 
 
 def test_enrolling_actor_stays_unknown_until_ca_patch_level_is_known() -> None:
-    finding = ESCAnalyzer().run_check("ESC15", _snapshot())[0]
+    snapshot = _snapshot()
+    snapshot = replace(snapshot, certificate_authorities=(
+        replace(snapshot.certificate_authorities[0], service_policy=PERMIT),
+    ))
+    finding = ESCAnalyzer().run_check("ESC15", snapshot)[0]
 
     assert finding.exploitability is ExploitabilityStatus.UNKNOWN
     assert finding.exploitability_reason.startswith("operator@example.test has an effective")

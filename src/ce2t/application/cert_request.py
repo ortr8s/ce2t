@@ -131,8 +131,12 @@ class CertRequestService:
                 )
                 return ModuleResult(
                     # Pending and denied requests can still be issued at the CA, so the run
-                    # reports what is left to do rather than a dead end.
-                    status="pending" if outcome.request_id else "error",
+                    # reports what is left to do; a rejected or timed-out request is a dead end.
+                    status=(
+                        "pending"
+                        if outcome.disposition in {Disposition.PENDING, Disposition.DENIED}
+                        else "error"
+                    ),
                     messages=tuple(messages),
                     artifacts=(
                         Artifact(
@@ -260,11 +264,22 @@ def _unissued_messages(
             f"Request {outcome.request_id} was denied; an officer can resubmit it, and a "
             "denied request needs the CA administrator (ManageCA) to do so."
         )
-    if outcome.disposition in {Disposition.PENDING, Disposition.DENIED}:
+    else:
+        # FAILED: the CA evaluated the request and rejected it (its reason is in the
+        # disposition message above, e.g. the policy module). Unlike a pending request it
+        # will not be issued on its own, so the kept key cannot complete it and neither
+        # cert/retrieve nor cert/resubmit helps; a changed request must be sent instead.
         messages.append(
-            "Use cert/resubmit with this CA and REQUEST_ID to resubmit it with the "
-            "connected account's CA management permissions; review its DRY_RUN plan first."
+            f"Request {outcome.request_id} was rejected by the CA, not left pending; it will "
+            "not be issued on its own, so the kept key cannot complete it and neither "
+            "cert/retrieve nor cert/resubmit will change that. Adjust the request (template, "
+            "SAN, or the enrolling account) and send it again."
         )
+        return messages
+    messages.append(
+        "Use cert/resubmit with this CA and REQUEST_ID to resubmit it with the "
+        "connected account's CA management permissions; review its DRY_RUN plan first."
+    )
     messages.append(
         f"Retrieve it once it is issued: cert/retrieve CA={ca_name} "
         f"REQUEST_ID={outcome.request_id} KEY={key_path} OUTPUT={output} PROTOCOL={protocol}"

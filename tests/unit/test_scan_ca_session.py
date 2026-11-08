@@ -40,7 +40,13 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
 
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", resolve)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
-    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
+    probe_trust_files = []
+
+    def probe(self, collected, domain, credentials, addresses, progress, ca_file):
+        probe_trust_files.append(ca_file)
+        return collected
+
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", probe)
     reads = []
 
     def collect(self, ca, domain, credentials, **kwargs):
@@ -67,6 +73,9 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
         USERNAME="operator@example.test",
         ESC3_TARGET=selected_target,
     )
+    trust_file = tmp_path / "trusted-ca.pem"
+    trust_file.touch()
+    context.connection_values["CA_TLS_CERT"] = str(trust_file)
     try:
         shell.dispatch("connect")
         shell.dispatch("use scan/all")
@@ -75,6 +84,7 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
         assert len(prompts) == 1
         assert targets == (["target@example.test"] * 2 if selected_target else [])
         assert len(reads) == 2
+        assert probe_trust_files == [str(trust_file)] * 2
         assert all(c.secret == "" for c, _, _ in reads)
         assert all(name == "operator@example.test" for _, name, _ in reads)
         assert all(address == "" for _, _, address in reads)
@@ -216,7 +226,7 @@ def test_ca_overrides_pair_hosts_and_addresses_by_position(monkeypatch):
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
     probed = []
 
-    def probe(self, collected, domain, credentials, addresses, progress):
+    def probe(self, collected, domain, credentials, addresses, progress, ca_file=""):
         probed.append(addresses)
         return collected
 

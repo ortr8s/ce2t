@@ -63,6 +63,7 @@ def certificate(tmp_path_factory):
         .serial_number(1)
         .not_valid_before(now - datetime.timedelta(days=1))
         .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("ca01.example.test")]), False)
         .sign(key, hashes.SHA256())
     )
     folder = tmp_path_factory.mktemp("tls")
@@ -87,10 +88,13 @@ class FakeIIS:
     """Windows-authentication site: 401 offers, NTLM CHALLENGE, and optional EPA."""
 
     def __init__(
-        self, certificate=None, *, offered=DEFAULT_OFFER, epa=False, status=None, accept=True
+        self, certificate=None, *, offered=DEFAULT_OFFER, epa=False, status=None, accept=True,
+        auth_status=None, close_challenge=False, challenge_status=None,
     ):
         self.offered, self.epa, self.status, self.accept = offered, epa, status, accept
         self.binding = certificate[1] if certificate else b""
+        self.ca_file = str(certificate[0] / "cert.pem") if certificate else ""
+        self.challenge_requests = 0
         self.authenticate_messages: list[bytes] = []
         fake = self
 
@@ -106,18 +110,26 @@ class FakeIIS:
                 scheme, _, token = header.partition(" ")
                 data = base64.b64decode(token)
                 if data[8:12] == b"\x01\0\0\0":
+                    fake.challenge_requests += 1
+                    if challenge_status is not None:
+                        return self._reply(challenge_status)
                     challenge = base64.b64encode(challenge_message()).decode()
-                    return self._reply(401, (f"{scheme} {challenge}",))
+                    return self._reply(401, (f"{scheme} {challenge}",), close=close_challenge)
                 fake.authenticate_messages.append(data)
+                if auth_status is not None:
+                    return self._reply(auth_status)
                 bound = fake.binding in data
                 accepted = fake.accept and (bound or not fake.epa)
                 return self._reply(200 if accepted else 401, () if accepted else fake.offered)
 
-            def _reply(self, status, offered=()):
+            def _reply(self, status, offered=(), *, close=False):
                 self.send_response(status)
                 for value in offered:
                     self.send_header("WWW-Authenticate", value)
                 self.send_header("Content-Length", "0")
+                if close:
+                    self.send_header("Connection", "close")
+                    self.close_connection = True
                 self.end_headers()
 
             def log_message(self, *args):
@@ -141,6 +153,7 @@ class FakeIIS:
             "username": "operator",
             "secret": "private-test-secret",
             "method": "password",
+            "ca_file": self.ca_file,
             **changes,
         }
 
@@ -233,7 +246,6 @@ def test_no_secret_stops_after_ntlm_negotiation(iis):
     ("options", "present"),
     [
         ({"status": 404}, False),
-        ({"status": 403}, True),
         ({"status": 200}, True),
         ({"offered": ("Basic realm=x",)}, True),
     ],
@@ -266,6 +278,75 @@ def test_refused_connection_is_unreachable():
     assert result == EndpointObservation(reachable=False)
 
 
+@pytest.mark.parametrize("status", [301, 302, 403, 500, 502, 503])
+def test_http_errors_and_redirects_do_not_confirm_authentication(iis, status):
+    server = iis(auth_status=status)
+
+    result = probe(server.payload("https"))
+
+    assert result.ntlm_enabled is True
+    assert result.extended_protection is None
+    assert str(status) in " ".join(result.errors)
+    assert len(server.authenticate_messages) == 1
+
+
+@pytest.mark.parametrize("status", [301, 403, 500, 502, 503])
+def test_initial_error_does_not_mean_ntlm_is_disabled(iis, status):
+    server = iis(status=status)
+
+    result = probe(server.payload("https"))
+
+    assert result.reachable is True
+    assert result.ntlm_enabled is None
+    assert result.extended_protection is None
+    assert str(status) in " ".join(result.errors)
+    assert not server.authenticate_messages
+
+
+def test_failed_challenge_does_not_mean_ntlm_is_disabled(iis):
+    server = iis(challenge_status=503)
+
+    result = probe(server.payload("https"))
+
+    assert result.ntlm_enabled is None
+    assert "503" in " ".join(result.errors)
+    assert not server.authenticate_messages
+
+
+@pytest.mark.parametrize("invalid_trust", ["untrusted", "wrong-host"])
+def test_tls_must_authenticate_the_server_before_ntlm(iis, invalid_trust):
+    server = iis()
+    changes = {"ca_file": ""} if invalid_trust == "untrusted" else {
+        "url": f"https://wrong.example.test:{server.port}/certsrv/",
+    }
+
+    result = probe(server.payload("https", **changes))
+
+    assert result.errors
+    assert result.extended_protection is None
+    assert not server.authenticate_messages
+    assert server.challenge_requests == 0
+
+
+def test_closed_ntlm_connection_never_reconnects_in_plaintext(iis, monkeypatch):
+    server = iis(close_challenge=True)
+    connections = []
+    connect = socket.create_connection
+
+    def track_connection(*args, **kwargs):
+        connections.append(args[0])
+        return connect(*args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", track_connection)
+
+    result = probe(server.payload("https"))
+
+    assert result.extended_protection is None
+    assert result.errors
+    assert connections == [("127.0.0.1", server.port)]
+    assert not server.authenticate_messages
+
+
 def test_prober_passes_secret_on_stdin_and_maps_failures(monkeypatch):
     credential = CredentialMaterial("operator", "private-test-value")
     replies = iter(
@@ -280,6 +361,7 @@ def test_prober_passes_secret_on_stdin_and_maps_failures(monkeypatch):
     def run(argv, **kwargs):
         assert credential.secret not in " ".join(argv)
         assert json.loads(kwargs["input"])["secret"] == credential.secret
+        assert json.loads(kwargs["input"])["ca_file"] == "/test/ca.pem"
         assert argv[-1] == "ce2t.transport.http_endpoint"
         reply = next(replies)
         if isinstance(reply, Exception):
@@ -288,7 +370,9 @@ def test_prober_passes_secret_on_stdin_and_maps_failures(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", run)
     prober = HTTPEndpointProber()
-    results = [prober.observe("https://ca/certsrv/", "example.test", credential) for _ in range(4)]
+    results = [prober.observe(
+        "https://ca/certsrv/", "example.test", credential, ca_file="/test/ca.pem"
+    ) for _ in range(4)]
 
     assert results[0] == EndpointObservation(reachable=True)
     assert results[1].errors == ("HTTP probe worker failed; details redacted",)
