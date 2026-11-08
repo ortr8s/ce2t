@@ -16,11 +16,7 @@ def resolve_domain_controller(
     settings: ConnectionSettings,
     root_dse_reader: Callable[[ConnectionSettings], RawDirectoryEntry] | None = None,
 ) -> tuple[ConnectionSettings, tuple[str, ...]]:
-    """Fill DC_IP, DC_HOST_NAME and DOMAIN the operator left unset; explicit values win.
-
-    DC_IP comes from the system resolver (hosts file, then DNS). DC_HOST_NAME and
-    DOMAIN come from the DC's anonymously readable RootDSE.
-    """
+    """Fill unset DC_IP via the system resolver and DC_HOST_NAME/DOMAIN via RootDSE."""
     ip, host, domain = settings.dc_ip, settings.dc_host_name, settings.domain
     notes: list[str] = []
     if not ip and not host:

@@ -1,6 +1,8 @@
 """PKCS#10 request building and PKCS#12 packaging; no network or directory access."""
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
 from datetime import datetime
 
 from cryptography import x509
@@ -15,25 +17,87 @@ from ce2t.models.constants import (
     APPLICATION_POLICY_EXTENSION_OID,
     DEFAULT_RSA_KEY_SIZE,
     NT_PRINCIPAL_NAME_OID,
+    NTDS_OBJECTSID_OID,
+    SID_SAN_URI_PREFIX,
+    SZOID_NTDS_CA_SECURITY_EXT,
 )
 
 UPN_OID = x509.ObjectIdentifier(NT_PRINCIPAL_NAME_OID)
+SECURITY_EXTENSION_OID = x509.ObjectIdentifier(SZOID_NTDS_CA_SECURITY_EXT)
+
+# A SID: revision 1, a 48-bit identifier authority, then 1..15 32-bit sub-authorities.
+_SID = re.compile(r"S-1-(\d{1,15})((?:-\d{1,10}){1,15})$", re.IGNORECASE | re.ASCII)
+_MAX_AUTHORITY = (1 << 48) - 1
+_MAX_SUBAUTHORITY = (1 << 32) - 1
+
+
+class InvalidSidError(ValueError):
+    """The supplied string is not a well-formed security identifier."""
+
+
+def validate_sid(value: str) -> str:
+    """Return a stripped SID or raise InvalidSidError for invalid format or ranges.
+
+    Does not verify that the account exists.
+    """
+    sid = value.strip()
+    match = _SID.fullmatch(sid)
+    if match is None:
+        raise InvalidSidError(
+            f"{value!r} is not a SID of the form S-1-<authority>-<sub-authority>...; "
+            "expected revision 1 with 1 to 15 numeric sub-authorities"
+        )
+    if int(match.group(1)) > _MAX_AUTHORITY:
+        raise InvalidSidError(f"{value!r} has an identifier authority wider than 48 bits")
+    sub_authorities = [int(part) for part in match.group(2).split("-") if part]
+    if any(part > _MAX_SUBAUTHORITY for part in sub_authorities):
+        raise InvalidSidError(f"{value!r} has a sub-authority wider than 32 bits")
+    return sid
+
+
+def sid_san_uri(sid: str) -> str:
+    """Return the bare SID mapping URI, without 'url=' or ASN.1 wrapping (MS-PKCA 3.1.5.2.1.6)."""
+    return f"{SID_SAN_URI_PREFIX}{validate_sid(sid)}"
+
+
+@dataclass(frozen=True, slots=True)
+class CertificateMapping:
+    """The identity material a domain controller would read from an issued certificate."""
+
+    subject: str
+    not_after: datetime
+    upn: str
+    # SID carried in a SAN uniformResourceIdentifier, or "" when none is present.
+    san_uri_sid: str
+    # SID carried in szOID_NTDS_CA_SECURITY_EXT, or "" when the extension is absent.
+    security_extension_sid: str
+    # True when the extension is present but no SID could be read from it, which is not
+    # the same as the extension being absent.
+    security_extension_unreadable: bool = False
 
 
 def build_request(
-    common_name: str, upn: str = "", application_policies: tuple[str, ...] = ()
+    common_name: str,
+    upn: str = "",
+    application_policies: tuple[str, ...] = (),
+    sid_uri: str = "",
 ) -> tuple[bytes, rsa.RSAPrivateKey]:
-    """Return a DER PKCS#10 request and its private key, optionally naming a UPN in the SAN."""
+    """Return a DER PKCS#10 request and private key with optional UPN and SID SAN entries.
+
+    UPN uses Windows otherName; sid_uri uses uniformResourceIdentifier without 'url='.
+    """
     key = rsa.generate_private_key(public_exponent=65537, key_size=DEFAULT_RSA_KEY_SIZE)
     builder = x509.CertificateSigningRequestBuilder().subject_name(
         x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     )
+    san: list[x509.GeneralName] = []
     if upn:
+        san.append(x509.OtherName(UPN_OID, _der_utf8_string(upn)))
+    if sid_uri:
+        san.append(x509.UniformResourceIdentifier(sid_uri))
+    if san:
         builder = builder.add_extension(
-            x509.SubjectAlternativeName(
-                [x509.OtherName(UPN_OID, _der_utf8_string(upn))]
-            ),
-            critical=False,
+            x509.SubjectAlternativeName(san), critical=False
         )
     if application_policies:
         # A CA that honours requester-supplied policies issues these in place of the
@@ -142,18 +206,97 @@ def describe(certificate: bytes) -> tuple[str, datetime, str]:
     return parsed.subject.rfc4514_string(), parsed.not_valid_after_utc, _upn(parsed)
 
 
+def describe_mapping(certificate: bytes) -> CertificateMapping:
+    """Read certificate identities without verifying that a KDC accepts their mappings."""
+    parsed = x509.load_der_x509_certificate(certificate)
+    extension_sid, unreadable = _security_extension_sid(parsed)
+    return CertificateMapping(
+        subject=parsed.subject.rfc4514_string(),
+        not_after=parsed.not_valid_after_utc,
+        upn=_upn(parsed),
+        san_uri_sid=_san_uri_sid(parsed),
+        security_extension_sid=extension_sid,
+        security_extension_unreadable=unreadable,
+    )
+
+
 def _upn(certificate: x509.Certificate) -> str:
+    for name in _san_values(certificate, x509.OtherName):
+        if name.type_id == UPN_OID:
+            # The value is a DER UTF8String: tag, length header, then the text.
+            return _decode_der_utf8_string(name.value)
+    return ""
+
+
+def _san_uri_sid(certificate: x509.Certificate) -> str:
+    """The SID from a SAN uniformResourceIdentifier of the KDC's literal form, else ""."""
+    for uri in _san_values(certificate, x509.UniformResourceIdentifier):
+        if uri.startswith(SID_SAN_URI_PREFIX):
+            return str(uri[len(SID_SAN_URI_PREFIX) :])
+    return ""
+
+
+def _san_values(certificate: x509.Certificate, kind: type) -> list:  # type: ignore[type-arg]
     try:
         extension = certificate.extensions.get_extension_for_class(
             x509.SubjectAlternativeName
         )
     except x509.ExtensionNotFound:
-        return ""
-    for name in extension.value.get_values_for_type(x509.OtherName):
-        if name.type_id == UPN_OID:
-            # The value is a DER UTF8String: tag, length header, then the text.
-            return _decode_der_utf8_string(name.value)
-    return ""
+        return []
+    san = extension.value
+    assert isinstance(san, x509.SubjectAlternativeName)
+    return san.get_values_for_type(kind)
+
+
+def _security_extension_sid(certificate: x509.Certificate) -> tuple[str, bool]:
+    """Return (SID, unreadable) from szOID_NTDS_CA_SECURITY_EXT.
+
+    Return ("", False) if absent, or ("", True) if present but unreadable.
+    """
+    try:
+        extension = certificate.extensions.get_extension_for_oid(SECURITY_EXTENSION_OID)
+    except x509.ExtensionNotFound:
+        return "", False
+    value = extension.value
+    assert isinstance(value, x509.UnrecognizedExtension)
+    raw = value.value  # UnrecognizedExtension.value is the raw DER content.
+    try:
+        general_names, _ = der_decode(raw, asn1Spec=rfc5280.GeneralNames())
+        for general_name in general_names:
+            other = general_name.getComponentByName("otherName")
+            if other is None or other.hasValue() is False:
+                continue
+            if str(other.getComponentByName("type-id")) != NTDS_OBJECTSID_OID:
+                continue
+            # value is [0] EXPLICIT; its DER is an OCTET STRING wrapping the SID text.
+            octets = _unwrap_octet_string(bytes(other.getComponentByName("value")))
+            if octets is not None:
+                return octets.decode("ascii", "replace"), False
+    except Exception:  # noqa: BLE001 - malformed extension from the CA, reported as such
+        return "", True
+    return "", True
+
+
+def _unwrap_octet_string(data: bytes) -> bytes | None:
+    """Return the content of an OCTET STRING, peeling one explicit [0] tag if present."""
+    if not data:
+        return None
+    tag, value, _ = _read_tlv(data, 0)
+    if tag == 0xA0:  # [0] EXPLICIT wrapper around the OCTET STRING
+        tag, value, _ = _read_tlv(value, 0)
+    return value if tag == 0x04 else None
+
+
+def _read_tlv(data: bytes, offset: int) -> tuple[int, bytes, int]:
+    """Read one DER tag-length-value triple, returning (tag, value, next offset)."""
+    tag = data[offset]
+    length = data[offset + 1]
+    cursor = offset + 2
+    if length & 0x80:
+        count = length & 0x7F
+        length = int.from_bytes(data[cursor : cursor + count], "big")
+        cursor += count
+    return tag, data[cursor : cursor + length], cursor + length
 
 
 def _der_utf8_string(value: str) -> bytes:

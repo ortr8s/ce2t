@@ -278,8 +278,7 @@ def dangling_publications(snapshot: CollectionSnapshot) -> tuple[tuple[str, tupl
 
 
 def expected_pki_principal(snapshot: CollectionSnapshot, principal: Principal) -> bool:
-    """Cert Publishers members and the collected CAs' computer accounts write PKI objects by
-    design; they are CA-tier, not low-privileged, for ESC5."""
+    """Treat Cert Publishers members and collected CA computer accounts as CA-tier for ESC5."""
     domain_sid = snapshot.domain.domain_sid
     if domain_sid and f"{domain_sid}-{CERT_PUBLISHERS_RID}".upper() in {
         sid.upper() for sid in principal.token_sids

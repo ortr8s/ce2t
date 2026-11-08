@@ -27,6 +27,8 @@ class CertificateEnroller:
         domain: str,
         credentials: CredentialMaterial,
         upn: str = "",
+        sid_uri: str = "",
+        san_channel: str = "both",
         protocol: str = "icpr",
         timeout: float = 60,
     ) -> EnrollmentOutcome:
@@ -37,6 +39,8 @@ class CertificateEnroller:
                 "ca_name": ca_name,
                 "template": template,
                 "upn": upn,
+                "sid_uri": sid_uri,
+                "san_channel": san_channel,
                 "csr": csr.hex(),
                 "domain": domain,
                 "username": credentials.username,

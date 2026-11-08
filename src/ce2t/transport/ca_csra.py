@@ -54,12 +54,7 @@ class GetConfigEntryResponse(DCOMANSWER):  # type: ignore[misc]
 
 
 class AlignedSafeArray(SAFEARRAY):  # type: ignore[misc]
-    """SAFEARRAY with the alignment its union implies.
-
-    SAFEARRAYUNION has an 8-byte-aligned arm (SF_I8), so NDR pads the conformant
-    structure to 8 bytes after its hoisted bound count. Impacket's own definition
-    assumes 4 and reads every later field one word early.
-    """
+    """Align SAFEARRAY to 8 bytes for SF_I8, correcting Impacket's 4-byte alignment."""
 
     def getAlignment(self) -> int:
         return 8

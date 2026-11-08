@@ -47,11 +47,7 @@ class _NameValuePair(univ.Sequence):  # type: ignore[misc]
 def build_on_behalf_of_request(
     csr: bytes, requester: str, agent_certificate: bytes, agent_key: rsa.RSAPrivateKey
 ) -> bytes:
-    """Return a DER CMS SignedData submitting csr as a request made for requester.
-
-    requester names the account as DOMAIN\\user, with the NetBIOS domain name; the CA rejects
-    a fully qualified domain here.
-    """
+    """Wrap csr in DER CMS SignedData for requester, using NetBIOS DOMAIN\\user format."""
     signed_attrs = rfc5652.SignedAttributes()
     signed_attrs.setComponentByPosition(
         0,

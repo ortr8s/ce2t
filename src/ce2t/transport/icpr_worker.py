@@ -47,10 +47,25 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
 def attributes(payload: dict[str, Any]) -> str:
     """Newline-separated request attributes, shared by MS-ICPR and MS-WCCE."""
     values = [f"CertificateTemplate:{payload['template']}"]
-    if payload.get("upn"):
-        # san: is honoured only by a CA that accepts requester-supplied names (ESC6).
-        values.append(f"san:upn={payload['upn']}")
+    san = san_attribute(payload)
+    if san:
+        values.append(san)
     return "\n".join(values)
+
+
+def san_attribute(payload: dict[str, Any]) -> str:
+    """Build the ESC6 SAN attribute from upn= and url= pairs joined by '&'.
+
+    Values must already be validated to exclude '&'.
+    """
+    if payload.get("san_channel", "both") not in ("attribute", "both"):
+        return ""
+    parts = []
+    if payload.get("upn"):
+        parts.append(f"upn={payload['upn']}")
+    if payload.get("sid_uri"):
+        parts.append(f"url={payload['sid_uri']}")
+    return "san:" + "&".join(parts) if parts else ""
 
 
 def outcome(response: Any) -> dict[str, Any]:

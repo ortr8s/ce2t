@@ -8,21 +8,39 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import (
+    CertificateMapping,
+    InvalidSidError,
     build_pfx,
     build_request,
-    describe,
+    describe_mapping,
     issued_application_policies,
     load_agent_pfx,
+    sid_san_uri,
+    validate_sid,
 )
 from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
 from ce2t.models.certificate import Disposition
-from ce2t.models.constants import APPLICATION_POLICY_NAMES
+from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
 
 OID = re.compile(r"[0-2](?:\.(?:0|[1-9][0-9]*))+")
+# SAN delivery channels: the CSR extension (ESC1), the request attribute (ESC6), or both.
+SAN_CHANNELS = ("csr", "attribute", "both")
+# cert/request options a module weakening a template forwards when it issues through here.
+FORWARDED_OPTIONS = (
+    "CA",
+    "TEMPLATE",
+    "SUBJECT",
+    "UPN",
+    "SID",
+    "SAN",
+    "PROTOCOL",
+    "OUTPUT",
+    "PFX_PASSWORD",
+)
 
 
 class CertRequestService:
@@ -36,7 +54,10 @@ class CertRequestService:
         authority = self._authority(context, values["CA"].strip())
         # Both are joined into the newline-separated request attributes.
         template = _single_line("TEMPLATE", values["TEMPLATE"])
-        upn = _single_line("UPN", values.get("UPN", ""))
+        upn = _san_value("UPN", values.get("UPN", ""))
+        requested_sid = _requested_sid(values)
+        sid_uri = sid_san_uri(requested_sid) if requested_sid else ""
+        channel = _san_channel(values)
         policies = _application_policies(values.get("APPLICATION_POLICIES", ""))
         requester = _single_line("ON_BEHALF_OF", values.get("ON_BEHALF_OF", ""))
         # Load the agent before claiming the output, so a bad PFX costs no issuance.
@@ -53,7 +74,15 @@ class CertRequestService:
         saved = False
         try:
             context.progress(f"Requesting {template} from {authority.name} over {protocol.upper()}")
-            csr, key = build_request(subject, upn, policies)
+            # ESC1 carries the supplied names in the CSR SAN; ESC6 carries them in the
+            # request attributes. The channel decides where the UPN and SID URI go.
+            in_csr = channel in {"csr", "both"}
+            csr, key = build_request(
+                subject,
+                upn if in_csr else "",
+                policies,
+                sid_uri if in_csr else "",
+            )
             if agent is not None:
                 # The CA reads the account from the request, not from the authenticated session.
                 csr = build_on_behalf_of_request(csr, requester, *agent)
@@ -66,6 +95,8 @@ class CertRequestService:
                 domain=context.domain,
                 credentials=context.credentials,
                 upn=upn,
+                sid_uri=sid_uri,
+                san_channel=channel,
                 protocol=protocol,
             )
             messages = [f"[WARNING]: {error}" for error in outcome.errors]
@@ -77,7 +108,23 @@ class CertRequestService:
                 )
                 return ModuleResult(status="error", messages=tuple(messages))
 
-            certificate_subject, not_after, issued_upn = describe(outcome.certificate)
+            pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
+            try:
+                handle.write(pfx)
+            except OSError as exc:
+                raise ConfigurationError(
+                    f"Request {outcome.request_id} was issued, but the PFX could not be "
+                    f"written to {output}"
+                ) from exc
+            saved = True
+            # Reading the issued certificate happens after the key is saved: a certificate
+            # this tool cannot describe must not cost the key to one the CA has on record.
+            mapping = describe_mapping(outcome.certificate)
+            certificate_subject, not_after, issued_upn = (
+                mapping.subject,
+                mapping.not_after,
+                mapping.upn,
+            )
             # A CA carrying the CVE-2024-49019 fix drops requester-supplied policies (ESC15).
             issued = issued_application_policies(outcome.certificate)
             dropped = [oid for oid in policies if oid not in issued]
@@ -88,15 +135,7 @@ class CertRequestService:
                     f"{', '.join(_policy_label(oid) for oid in dropped)}; it enforces the "
                     "template policies instead"
                 )
-            pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
-            try:
-                handle.write(pfx)
-            except OSError as exc:
-                raise ConfigurationError(
-                    f"Request {outcome.request_id} was issued, but the PFX could not be "
-                    f"written to {output}"
-                ) from exc
-            saved = True
+            messages.extend(_mapping_messages(requested_sid, mapping))
         finally:
             handle.close()
             if not saved:
@@ -190,3 +229,84 @@ def _single_line(name: str, value: str) -> str:
     if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
         raise ConfigurationError(f"{name} must not contain control characters")
     return value
+
+
+def _san_value(name: str, value: str) -> str:
+    """A SAN name-value with no character that could inject a second request-attribute field."""
+    value = _single_line(name, value)
+    if "&" in value:
+        raise ConfigurationError(
+            f"{name} must not contain '&'; it separates SAN request-attribute fields"
+        )
+    return value
+
+
+def _requested_sid(values: Mapping[str, str]) -> str:
+    """Validate the operator-supplied SID, or return "" when none was given."""
+    raw = values.get("SID", "").strip()
+    if not raw:
+        return ""
+    try:
+        return validate_sid(raw)
+    except InvalidSidError as exc:
+        raise ConfigurationError(str(exc)) from exc
+
+
+def _san_channel(values: Mapping[str, str]) -> str:
+    channel = values.get("SAN", "both").strip().casefold() or "both"
+    if channel not in SAN_CHANNELS:
+        raise ConfigurationError(f"SAN must be one of {', '.join(SAN_CHANNELS)}")
+    return channel
+
+
+def _mapping_messages(requested_sid: str, mapping: CertificateMapping) -> list[str]:
+    """Report issued SID mappings and security-extension precedence, without proving login."""
+    messages: list[str] = []
+    san_sid = mapping.san_uri_sid
+    extension_sid = mapping.security_extension_sid
+    if requested_sid:
+        if not san_sid:
+            messages.append(
+                f"[WARNING]: requested SID {requested_sid} in the SAN URI, but the issued "
+                "certificate carries no such URI; the CA dropped it, so the ESC1/ESC6 "
+                "supplied-SAN path is not in effect"
+            )
+        elif san_sid != requested_sid:
+            messages.append(
+                f"[WARNING]: the SAN URI SID {san_sid} differs from the requested "
+                f"{requested_sid}; the CA rewrote it"
+            )
+        else:
+            messages.append(f"SAN URI carries the requested SID {san_sid}.")
+    elif san_sid:
+        messages.append(f"The issued certificate carries a SAN URI SID {san_sid}.")
+
+    if extension_sid:
+        # Per MS-PKCA 3.1.5.2.1.6 the KDC checks the security-extension SID and a SAN URI
+        # does not override a conflicting one, so this blocks the SID-SAN path.
+        conflict = san_sid and extension_sid != san_sid
+        messages.append(
+            f"[WARNING]: the certificate also carries szOID_NTDS_CA_SECURITY_EXT "
+            f"({SZOID_NTDS_CA_SECURITY_EXT}) with SID {extension_sid}"
+            + (
+                f", which conflicts with the SAN URI SID {san_sid}. The KDC checks this "
+                "SID against the account the certificate maps to, and the SAN URI does not "
+                "override it, so authentication fails with KDC_ERR_CERTIFICATE_MISMATCH "
+                "instead of mapping to the SAN URI SID"
+                if conflict
+                else ". A domain controller maps on this SID, so the SAN URI SID only "
+                "matters where this extension is absent (ESC9 template or ESC16 CA)"
+            )
+        )
+    elif mapping.security_extension_unreadable:
+        messages.append(
+            "[WARNING]: the certificate carries szOID_NTDS_CA_SECURITY_EXT "
+            f"({SZOID_NTDS_CA_SECURITY_EXT}) but no SID could be read from it; whether it "
+            "overrides the SAN URI SID is unknown from here"
+        )
+    if requested_sid or san_sid:
+        messages.append(
+            "Issuance does not confirm authentication; verify the mapping with cert/auth "
+            "(it fails if strong binding enforcement rejects the certificate)."
+        )
+    return messages

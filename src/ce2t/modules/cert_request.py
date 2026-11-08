@@ -31,6 +31,22 @@ class CertRequestModule(BaseModule):
             description="UPN to request in the subject alternative name (ESC1/ESC6 paths).",
         ),
         ModuleOption(
+            name="SID",
+            description=(
+                "Target account SID to embed in a SAN URI (tag:microsoft.com,2022-09-14:"
+                "sid:<SID>). With ESC9/ESC16 dropping the security extension, a KDC under "
+                "strong binding can read it as a strong mapping for the UPN's account."
+            ),
+        ),
+        ModuleOption(
+            name="SAN",
+            default="both",
+            description=(
+                "Where supplied names (UPN, SID URI) go: csr (ESC1, the CSR SAN), "
+                "attribute (ESC6, the request attribute), or both (default)."
+            ),
+        ),
+        ModuleOption(
             name="ON_BEHALF_OF",
             description=(
                 "Account (DOMAIN\\user) to request for as an enrollment agent, which needs "

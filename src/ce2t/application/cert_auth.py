@@ -153,10 +153,7 @@ def _required_path(context: ModuleRunContext, option: str) -> Path:
 
 
 def _load_kdc_certificate(context: ModuleRunContext) -> bytes:
-    """The KDC's own certificate, if the operator pins one to authenticate the reply.
-
-    Optional: when KDC_CERT is unset the reply is not authenticated against a KDC certificate.
-    """
+    """Load optional KDC_CERT; without it, the KDC reply is not authenticated."""
     value = context.values.get("KDC_CERT", "").strip()
     if not value:
         return b""

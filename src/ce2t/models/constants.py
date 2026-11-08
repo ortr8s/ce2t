@@ -87,6 +87,11 @@ IF_NORPCICERTREQUEST = 0x00000008
 IF_ENFORCEENCRYPTICERTREQUEST = 0x00000200
 # szOID_NTDS_CA_SECURITY_EXT: the requester-SID extension; CA-wide removal is ESC16.
 SZOID_NTDS_CA_SECURITY_EXT = "1.3.6.1.4.1.311.25.2"
+# szOID_NTDS_OBJECTSID: the otherName type-id inside the security extension (MS-WCCE 2.2.2.7.7.4).
+NTDS_OBJECTSID_OID = "1.3.6.1.4.1.311.25.2.1"
+# SAN URI prefix the KDC reads as a SID strong-mapping hint (MS-PKCA 3.1.5.2.1.6).
+# Literal form: tag:microsoft.com,2022-09-14:sid:<string-sid>.
+SID_SAN_URI_PREFIX = "tag:microsoft.com,2022-09-14:sid:"
 
 CERTIFICATE_ENROLLMENT_EXTENDED_RIGHT = "0e10c968-78fb-11d2-90d4-00c04f79dc55"
 

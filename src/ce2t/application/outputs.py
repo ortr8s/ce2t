@@ -8,9 +8,9 @@ from ce2t.exceptions import ConfigurationError
 
 
 def create_private(path: Path, label: str = "OUTPUT") -> BinaryIO:
-    """Create a new file only the operator can read; label names the option in any error.
+    """Create a private file exclusively; reject existing paths and symlinks.
 
-    O_EXCL never reuses an existing file, whose mode would survive, and never follows a link.
+    Use label as the option name in errors.
     """
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)

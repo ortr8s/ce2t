@@ -188,10 +188,9 @@ def _decode_complete(data: bytes, spec):  # type: ignore[no-untyped-def]
 
 
 def validate_kdc_certificate(certificate_der: bytes) -> rsa.RSAPublicKey:
-    """Validate a directly trusted KDC certificate, provisioned out of band for this realm.
+    """Validate a KDC certificate pinned out of band to the intended KDC/realm.
 
-    This is certificate pinning, not discovery or CA path building. The caller must bind
-    the pin to the intended KDC/realm. Certificates carried by CMS never establish trust.
+    Does not build CA trust paths or trust certificates supplied by CMS.
     """
     cert = load_der_x509_certificate(certificate_der)
     now = datetime.datetime.now(datetime.UTC)
@@ -290,11 +289,9 @@ def _dh_key_content(signed_data) -> bytes:  # type: ignore[no-untyped-def]
 def parse_pa_pk_as_rep(
     padata_value: bytes, *, expected_nonce: int, kdc_certificate_der: bytes = b""
 ) -> int:
-    """Return the KDC's fresh DH public value from a PA-PK-AS-REP.
+    """Return the KDC's DH public value after validating it and the request nonce.
 
-    When kdc_certificate_der is given, the reply's CMS signature is verified against that
-    pinned certificate; otherwise the KDC is not authenticated (as other PKINIT clients do by
-    default). The nonce is always bound to the request and the DH value is always validated.
+    Authenticate the CMS signature only when kdc_certificate_der supplies a pin.
     """
     reply = _decode_complete(padata_value, _PaPkAsRep())
     if reply.getName() != "dhInfo":

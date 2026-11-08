@@ -104,3 +104,24 @@ def test_modules_receive_the_settings_resolved_at_connect(tmp_path: Path, monkey
         assert context.session_manager.settings is None
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("module_name", ["exploit/esc4", "exploit/esc5"])
+def test_modules_forwarding_to_cert_request_accept_every_forwarded_option(
+    tmp_path: Path, module_name: str
+) -> None:
+    """A module that forwards options to cert/request must also declare them, or the
+    operator cannot set them: forwarding alone never reaches the shell."""
+    from ce2t.application.cert_request import FORWARDED_OPTIONS
+
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    try:
+        module = context.select_module(module_name)
+        declared = {option.name for option in module.options}
+        assert set(FORWARDED_OPTIONS) <= declared
+        context.set_option("SID", "S-1-5-21-1-2-3-1105")
+        context.set_option("SAN", "csr")
+        assert context.module_values["SID"] == "S-1-5-21-1-2-3-1105"
+        assert context.module_values["SAN"] == "csr"
+    finally:
+        context.close()

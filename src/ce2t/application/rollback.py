@@ -50,11 +50,7 @@ def restore_record(
     writer: Ldap3DirectoryWriter,
     record: DirectoryModification,
 ) -> list[str]:
-    """Undo one record, and close or keep it accordingly.
-
-    An object this tool created is removed again; attribute writes are replaced with the
-    values the object had when the record was opened.
-    """
+    """Restore original attributes or delete a created object; close the record on success."""
     created = record.operation == "create"
     context.progress(f"{'Deleting' if created else 'Restoring'} {record.object_name}")
     try:

@@ -168,10 +168,9 @@ def open_connection(
 
 
 def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
-    """Read RootDSE from DC_IP anonymously, before any credentials are sent.
+    """Read RootDSE anonymously from DC_IP without certificate validation.
 
-    The certificate is not validated here because the DC host name is not known yet;
-    the authenticated connection validates it against the name learned here.
+    The authenticated connection validates TLS against the discovered host name.
     """
     tls = (
         Tls(validate=ssl.CERT_NONE, version=ssl.PROTOCOL_TLS_CLIENT)

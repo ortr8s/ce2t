@@ -643,3 +643,230 @@ def test_an_unreadable_agent_pfx_is_refused_before_enrolling(tmp_path: Path) -> 
 
     assert enroller.calls == []
     assert not output.exists()
+
+
+# SID in SAN URI: ESC1/ESC6 + ESC9/ESC16 path -------------------------------------------
+
+import datetime as _dt  # noqa: E402
+
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa as _rsa  # noqa: E402
+from cryptography.x509.oid import NameOID  # noqa: E402
+from test_certificate_codec import VICTIM_SID, security_extension_der  # noqa: E402
+
+from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT  # noqa: E402
+
+OTHER_SID = "S-1-5-21-1151514997-1173878538-915083476-1106"
+SAN_OID = x509.OID_SUBJECT_ALTERNATIVE_NAME
+
+
+def _issue(
+    csr_der: bytes,
+    *,
+    extension_sid: str = "",
+    extension_der: bytes | None = None,
+    drop_san: bool = False,
+) -> bytes:
+    """Sign the service's own CSR, optionally adding a security extension or dropping the SAN."""
+    request = x509.load_der_x509_csr(inner_request(csr_der) or csr_der)
+    now = _dt.datetime.now(_dt.UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(request.subject)
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test CA")]))
+        .public_key(request.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - _dt.timedelta(minutes=5))
+        .not_valid_after(now + _dt.timedelta(days=30))
+    )
+    for extension in request.extensions:
+        if drop_san and extension.oid == SAN_OID:
+            continue
+        builder = builder.add_extension(extension.value, critical=extension.critical)
+    if extension_sid or extension_der is not None:
+        content = (
+            security_extension_der(extension_sid) if extension_sid else extension_der or b""
+        )
+        builder = builder.add_extension(
+            x509.UnrecognizedExtension(
+                x509.ObjectIdentifier(SZOID_NTDS_CA_SECURITY_EXT), content
+            ),
+            critical=False,
+        )
+    key = _rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+
+class MappingEnroller:
+    """Issues by signing the real CSR, so the reported mapping reflects what was requested."""
+
+    def __init__(
+        self,
+        *,
+        extension_sid: str = "",
+        extension_der: bytes | None = None,
+        drop_san: bool = False,
+    ) -> None:
+        self.extension_sid = extension_sid
+        self.extension_der = extension_der
+        self.drop_san = drop_san
+        self.calls: list[dict] = []
+
+    def request(self, **kwargs) -> EnrollmentOutcome:
+        self.calls.append(kwargs)
+        return EnrollmentOutcome(
+            disposition=Disposition.ISSUED,
+            request_id=5,
+            certificate=_issue(
+                kwargs["csr"],
+                extension_sid=self.extension_sid,
+                extension_der=self.extension_der,
+                drop_san=self.drop_san,
+            ),
+        )
+
+
+def _sid_values(tmp_path: Path, **overrides: str) -> dict[str, str]:
+    values = {
+        "CA": "TEST-CA",
+        "TEMPLATE": "ESC1",
+        "UPN": "victim@example.test",
+        "SID": VICTIM_SID,
+        "OUTPUT": str(tmp_path / "loot.pfx"),
+    }
+    values.update(overrides)
+    return values
+
+
+def _run(tmp_path: Path, enroller, values: dict[str, str]):
+    context = _context(tmp_path, values)
+    try:
+        return CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+
+def test_sid_is_embedded_in_the_csr_and_reported(tmp_path: Path) -> None:
+    enroller = MappingEnroller()
+    result = _run(tmp_path, enroller, _sid_values(tmp_path, SAN="csr"))
+
+    joined = " ".join(result.messages)
+    assert result.status == "ok"
+    assert f"SAN URI carries the requested SID {VICTIM_SID}" in joined
+    assert "verify the mapping with cert/auth" in joined
+    # ESC1: the SID travels in the CSR, not the request attribute.
+    call = enroller.calls[0]
+    assert call["sid_uri"] == f"tag:microsoft.com,2022-09-14:sid:{VICTIM_SID}"
+    assert call["san_channel"] == "csr"
+    csr = x509.load_der_x509_csr(call["csr"])
+    san = csr.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert san.get_values_for_type(x509.UniformResourceIdentifier) == [call["sid_uri"]]
+
+
+def test_esc6_channel_sends_a_plain_csr_and_the_sid_in_the_attribute(tmp_path: Path) -> None:
+    enroller = MappingEnroller(drop_san=True)  # the ESC6 CA builds the SAN from the attribute
+    result = _run(tmp_path, enroller, _sid_values(tmp_path, SAN="attribute"))
+
+    call = enroller.calls[0]
+    assert call["san_channel"] == "attribute"
+    assert call["sid_uri"].endswith(VICTIM_SID)
+    # The CSR carries no SAN; the ESC6 CA adds it from the request attribute.
+    csr = x509.load_der_x509_csr(call["csr"])
+    with pytest.raises(x509.ExtensionNotFound):
+        csr.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+    assert "[WARNING]: requested SID" in " ".join(result.messages)
+    assert "carries no such URI" in " ".join(result.messages)
+
+
+def test_a_dropped_sid_uri_is_reported_not_assumed(tmp_path: Path) -> None:
+    enroller = MappingEnroller(drop_san=True)
+    result = _run(tmp_path, enroller, _sid_values(tmp_path, SAN="csr"))
+
+    joined = " ".join(result.messages)
+    assert "carries no such URI" in joined
+    assert "supplied-SAN path is not in effect" in joined
+
+
+def test_a_security_extension_conflict_is_flagged(tmp_path: Path) -> None:
+    # The CA stamped a different SID into the security extension, which the KDC honours.
+    enroller = MappingEnroller(extension_sid=OTHER_SID)
+    result = _run(tmp_path, enroller, _sid_values(tmp_path, SAN="csr"))
+
+    joined = " ".join(result.messages)
+    assert (
+        f"szOID_NTDS_CA_SECURITY_EXT ({SZOID_NTDS_CA_SECURITY_EXT}) with SID {OTHER_SID}"
+        in joined
+    )
+    assert "conflicts with the SAN URI SID" in joined
+    assert "does not override" in joined
+    # The certificate maps by UPN to the victim, whose SID the extension contradicts, so
+    # the KDC rejects it rather than mapping to the enrolling account.
+    assert "KDC_ERR_CERTIFICATE_MISMATCH" in joined
+
+
+def test_an_unreadable_security_extension_keeps_the_pfx_and_is_reported(
+    tmp_path: Path,
+) -> None:
+    """Diagnostics run after the key is saved, so a certificate it cannot read costs nothing."""
+    enroller = MappingEnroller(extension_der=b"\x30\x06\x06\x01")
+    result = _run(tmp_path, enroller, _sid_values(tmp_path, SAN="csr"))
+
+    joined = " ".join(result.messages)
+    assert result.status == "ok"
+    assert (tmp_path / "loot.pfx").exists()
+    assert "no SID could be read from it" in joined
+    assert "verify the mapping with cert/auth" in joined
+
+
+def test_an_invalid_sid_is_refused_before_enrolling(tmp_path: Path) -> None:
+    enroller = MappingEnroller()
+    context = _context(tmp_path, _sid_values(tmp_path, SID="S-1-5-not-a-sid"))
+    try:
+        with pytest.raises(ConfigurationError, match="not a SID"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+    assert enroller.calls == []
+    assert not (tmp_path / "loot.pfx").exists()
+
+
+def test_an_invalid_san_channel_is_refused(tmp_path: Path) -> None:
+    enroller = MappingEnroller()
+    context = _context(tmp_path, _sid_values(tmp_path, SAN="elsewhere"))
+    try:
+        with pytest.raises(ConfigurationError, match="SAN must be one of"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+    assert enroller.calls == []
+
+
+def test_a_upn_cannot_inject_a_second_san_field(tmp_path: Path) -> None:
+    enroller = MappingEnroller()
+    values = _sid_values(tmp_path, UPN="victim@example.test&url=tag:evil")
+    context = _context(tmp_path, values)
+    try:
+        with pytest.raises(ConfigurationError, match="must not contain '&'"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+    assert enroller.calls == []
+
+
+def test_a_request_without_a_sid_is_unchanged(tmp_path: Path) -> None:
+    enroller = MappingEnroller()
+    result = _run(
+        tmp_path,
+        enroller,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "UPN": "administrator@example.test",
+         "OUTPUT": str(tmp_path / "loot.pfx")},
+    )
+
+    joined = " ".join(result.messages)
+    assert result.status == "ok"
+    assert "SID" not in joined
+    assert "SAN URI" not in joined
+    call = enroller.calls[0]
+    assert call["sid_uri"] == ""
+    assert call["san_channel"] == "both"

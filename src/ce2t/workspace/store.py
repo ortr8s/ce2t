@@ -860,11 +860,9 @@ class WorkspaceDatabase:
         applied: Mapping[str, tuple[str, ...] | None],
         operation: str = "modify",
     ) -> int:
-        """Record the intent to modify an object, before the write is attempted.
+        """Commit original values for recovery before attempting a directory write.
 
-        The row is the recovery path when restoration fails or the process dies, so it
-        holds the original values and is committed first. A "create" record holds no
-        original values: the object did not exist, and restoring it means deleting it.
+        A creation has no original values and is undone by deleting the object.
         """
         if operation not in MODIFICATION_OPERATIONS:
             raise WorkspaceError(f"Unknown modification operation: {operation}")

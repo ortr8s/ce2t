@@ -65,11 +65,7 @@ class ACLAnalyzer:
     def has_confirmed_property_write(
         cls, descriptor: SecurityDescriptor, principal: Principal, attribute_guid: str
     ) -> bool:
-        """WriteProperty on one attribute, confirmed only when no unmatched scoped deny applies.
-
-        Without directory schema property-set expansion, a deny scoped to another GUID might
-        be a property set containing this attribute, so such a deny prevents confirmation.
-        """
+        """Confirm WriteProperty unless an unmatched scoped deny may cover the attribute's set."""
         token = {sid.upper() for sid in principal.token_sids}
         return cls.has_write_property(descriptor, principal, attribute_guid) and not any(
             not ace.allow
