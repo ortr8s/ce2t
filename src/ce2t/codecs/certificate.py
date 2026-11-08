@@ -11,17 +11,20 @@ from cryptography.x509.oid import NameOID
 from pyasn1.codec.der.decoder import decode as der_decode
 from pyasn1_modules import rfc5280
 
-from ce2t.models.constants import APPLICATION_POLICY_EXTENSION_OID, NT_PRINCIPAL_NAME_OID
+from ce2t.models.constants import (
+    APPLICATION_POLICY_EXTENSION_OID,
+    DEFAULT_RSA_KEY_SIZE,
+    NT_PRINCIPAL_NAME_OID,
+)
 
 UPN_OID = x509.ObjectIdentifier(NT_PRINCIPAL_NAME_OID)
-KEY_SIZE = 2048
 
 
 def build_request(
     common_name: str, upn: str = "", application_policies: tuple[str, ...] = ()
 ) -> tuple[bytes, rsa.RSAPrivateKey]:
     """Return a DER PKCS#10 request and its private key, optionally naming a UPN in the SAN."""
-    key = rsa.generate_private_key(public_exponent=65537, key_size=KEY_SIZE)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=DEFAULT_RSA_KEY_SIZE)
     builder = x509.CertificateSigningRequestBuilder().subject_name(
         x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     )

@@ -3,6 +3,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
+from ce2t.models.constants import SE_DACL_PRESENT, SE_SELF_RELATIVE
+
 
 @dataclass(frozen=True, slots=True)
 class PolicyACE:
@@ -30,7 +32,7 @@ def descriptor_size(data: bytes) -> int:
     if len(data) < 20 or data[0] != 1:
         raise ValueError("Invalid security descriptor")
     control = struct.unpack_from("<H", data, 2)[0]
-    if not control & 0x8000:
+    if not control & SE_SELF_RELATIVE:
         raise ValueError("Descriptor is not self-relative")
     owner, group, sacl, dacl = struct.unpack_from("<4I", data, 4)
     end = 20
@@ -71,7 +73,7 @@ def parse_policy_acl(data: bytes, *, agents: bool = False) -> tuple[PolicyACE, .
         raise ValueError("Unexpected descriptor trailing data")
     control = struct.unpack_from("<H", data, 2)[0]
     offset = struct.unpack_from("<I", data, 16)[0]
-    if not control & 4 or not offset:
+    if not control & SE_DACL_PRESENT or not offset:
         return None  # NULL DACL, distinct from a present empty ACL.
     revision, _, size, count, _ = struct.unpack_from("<BBHHH", data, offset)
     if revision not in (2, 4):

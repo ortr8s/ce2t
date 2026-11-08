@@ -10,6 +10,7 @@ from impacket.ldap.ldaptypes import (
 from impacket.uuid import bin_to_string
 
 from ce2t.exceptions import SecurityDescriptorParseError
+from ce2t.models.constants import INHERIT_ONLY_ACE, INHERITED_ACE
 from ce2t.models.security_descriptor import AccessControlEntry, SecurityDescriptor
 
 
@@ -50,8 +51,8 @@ def _parse_security_descriptor(data: bytes) -> SecurityDescriptor:
                 access_mask=int(body["Mask"]["Mask"]),
                 allow=ace_type in allowed_types,
                 object_type=object_type,
-                inherited=bool(int(ace["AceFlags"]) & 0x10),
-                inherit_only=bool(int(ace["AceFlags"]) & 0x08),
+                inherited=bool(int(ace["AceFlags"]) & INHERITED_ACE),
+                inherit_only=bool(int(ace["AceFlags"]) & INHERIT_ONLY_ACE),
             )
         )
     return SecurityDescriptor(owner_sid=owner_sid, dacl=tuple(entries))

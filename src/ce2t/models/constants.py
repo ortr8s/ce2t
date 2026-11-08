@@ -112,6 +112,17 @@ ADS_RIGHT_DS_WRITE_PROP = 0x00000020
 WRITE_DACL = 0x00040000
 WRITE_OWNER = 0x00080000
 
+# Security descriptor control bits and ACE inheritance flags (MS-DTYP).
+SE_DACL_PRESENT = 0x0004
+SE_DACL_AUTO_INHERITED = 0x0400
+SE_SELF_RELATIVE = 0x8000
+INHERIT_ONLY_ACE = 0x08
+INHERITED_ACE = 0x10
+
+# LDAP_SERVER_SD_FLAGS: requested security descriptor components (MS-ADTS).
+OWNER_SECURITY_INFORMATION = 0x00000001
+DACL_SECURITY_INFORMATION = 0x00000004
+
 EVERYONE_SID = "S-1-1-0"
 AUTHENTICATED_USERS_SID = "S-1-5-11"
 BUILTIN_USERS_SID = "S-1-5-32-545"
@@ -131,6 +142,9 @@ CERT_PUBLISHERS_RID = 517
 DOMAIN_USERS_RID = 513
 DOMAIN_COMPUTERS_RID = 515
 DOMAIN_CONTROLLERS_RID = 516
+
+# RSA request-key size shared by CSR generation and template compatibility checks.
+DEFAULT_RSA_KEY_SIZE = 2048
 
 # PKINIT/CMS algorithm and content OIDs (RFC 4556, RFC 5652, RFC 3279).
 # Keep protocol values independent of ASN.1 and cryptography library types.

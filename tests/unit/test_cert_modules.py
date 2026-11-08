@@ -277,6 +277,27 @@ def test_pkinit_writes_the_tgt_as_a_private_ccache(tmp_path: Path) -> None:
     assert fake.calls[0]["address"] == SETTINGS.dc_ip
 
 
+def test_pkinit_rejects_invalid_recovery_option_before_authentication(tmp_path: Path) -> None:
+    ccache = tmp_path / "tgt.ccache"
+    hash_file = tmp_path / "nt.hash"
+    service, fake = _pkinit_service(PkinitResult(True, ccache=b"c", nt_hash="a" * 32))
+    context = _context(
+        tmp_path,
+        _pkinit_values(
+            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="tru", CREDENTIAL_OUTPUT=str(hash_file)
+        ),
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="RECOVER_NT_HASH must be true or false"):
+            service.run(context)
+    finally:
+        context.workspace.close()
+
+    assert fake.calls == []
+    assert not ccache.exists()
+    assert not hash_file.exists()
+
+
 def test_pkinit_requires_an_output_path(tmp_path: Path) -> None:
     service, _ = _pkinit_service(PkinitResult(True, ccache=b"x"))
     context = _context(tmp_path, _pkinit_values(tmp_path))

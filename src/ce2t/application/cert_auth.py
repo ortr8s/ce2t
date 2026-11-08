@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
+from ce2t.application.options import boolean_option
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import describe, load_certificate_der, load_pfx, load_pfx_der
 from ce2t.exceptions import ConfigurationError
@@ -19,7 +20,6 @@ from ce2t.transport.cert_auth import PkinitAuthenticator, SchannelAuthenticator
 
 SCHANNEL = "schannel"
 PKINIT = "pkinit"
-_TRUE = frozenset({"1", "true", "yes", "on"})
 
 
 class CertAuthService:
@@ -62,10 +62,10 @@ class CertAuthService:
     def _pkinit_run(
         self, context: ModuleRunContext, settings: ConnectionSettings
     ) -> ModuleResult:
+        want_nt_hash = boolean_option(context.values, "RECOVER_NT_HASH", default=False)
         certificate_der, key_der = _load(context, load_pfx_der)
         username = _principal(certificate_der)
         kdc_certificate_der = _load_kdc_certificate(context)
-        want_nt_hash = context.values.get("RECOVER_NT_HASH", "").strip().casefold() in _TRUE
 
         ccache_path = _required_path(context, "OUTPUT")
         hash_path = _required_path(context, "CREDENTIAL_OUTPUT") if want_nt_hash else None

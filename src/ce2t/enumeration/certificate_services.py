@@ -14,8 +14,10 @@ from ce2t.models import CertificateAuthority, CertificateTemplate, PKIObject, Se
 from ce2t.models.constants import (
     APPLICATION_POLICY_ATTRIBUTE,
     CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    DACL_SECURITY_INFORMATION,
     ENROLLMENT_FLAG_ATTRIBUTE,
     EXTENDED_KEY_USAGE_ATTRIBUTE,
+    OWNER_SECURITY_INFORMATION,
     RA_APPLICATION_POLICIES_ATTRIBUTE,
     RA_SIGNATURE_ATTRIBUTE,
     TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
@@ -67,7 +69,7 @@ class CertificateAuthorityEnumerator:
                 "msPKI-Enrollment-Servers",
                 "nTSecurityDescriptor",
             ],
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         errors: list[str] = []
         authorities: list[CertificateAuthority] = []
@@ -106,7 +108,7 @@ class CertificateTemplateEnumerator:
             base,
             TEMPLATE_FILTER,
             TEMPLATE_ATTRIBUTES,
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         return self._parse(entries)
 
@@ -119,7 +121,7 @@ class CertificateTemplateEnumerator:
             TEMPLATE_FILTER,
             TEMPLATE_ATTRIBUTES,
             scope="BASE",
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         return self._parse(entries)
 
@@ -217,7 +219,7 @@ class PKIObjectEnumerator:
             "(&(objectClass=*)(!(objectClass=pKICertificateTemplate))"
             "(!(objectClass=pKIEnrollmentService)))",
             list(PKI_OBJECT_ATTRIBUTES),
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         return self._parse(entries)
 
@@ -230,7 +232,7 @@ class PKIObjectEnumerator:
             "(objectClass=*)",
             list(PKI_OBJECT_ATTRIBUTES),
             scope="BASE",
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         return self._parse(entries)
 

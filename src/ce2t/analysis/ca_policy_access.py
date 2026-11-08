@@ -3,7 +3,12 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from ce2t.codecs.ca_policy import parse_policy_acl
-from ce2t.models.constants import AUTHENTICATED_USERS_SID, CA_ACCESS_ENROLL, EVERYONE_SID
+from ce2t.models.constants import (
+    AUTHENTICATED_USERS_SID,
+    CA_ACCESS_ENROLL,
+    EVERYONE_SID,
+    INHERIT_ONLY_ACE,
+)
 from ce2t.models.finding import ExploitabilityStatus as Status
 
 
@@ -17,7 +22,7 @@ def ca_service_access(data: bytes, token: frozenset[str], right: int) -> bool | 
         return True
     unresolved_allow = unresolved_deny = False
     for ace in entries:
-        if ace.flags & 8:
+        if ace.flags & INHERIT_ONLY_ACE:
             continue
         grants = bool(ace.mask & right)
         # Generic mappings and host-local group memberships are not guessed.
@@ -49,7 +54,7 @@ def agent_access(
         return True
     uncertain = False
     for ace in entries:
-        if ace.flags & 8:
+        if ace.flags & INHERIT_ONLY_ACE:
             continue
         if ace.template and ace.template.casefold() != template.casefold():
             continue
@@ -72,7 +77,9 @@ def agent_template_access(
     if entries is None:
         return True
     for ace in entries:
-        if ace.flags & 8 or (ace.template and ace.template.casefold() != template.casefold()):
+        if ace.flags & INHERIT_ONLY_ACE or (
+            ace.template and ace.template.casefold() != template.casefold()
+        ):
             continue
         if ace.sid not in agent_token:
             if _unresolved_membership(ace.sid, agent_token):
