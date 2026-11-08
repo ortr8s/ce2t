@@ -26,12 +26,6 @@ SOCKET_TIMEOUT = 10
 WORKER_TIMEOUT = 60
 
 
-class _InconclusiveAuthentication(ValueError):
-    def __init__(self, status: int) -> None:
-        self.status = status
-        super().__init__("Inconclusive HTTP authentication response")
-
-
 @dataclass(frozen=True, slots=True)
 class EndpointObservation:
     present: bool | None = None
@@ -49,14 +43,12 @@ class HTTPEndpointProber:
         credentials: CredentialMaterial,
         *,
         address: str = "",
-        ca_file: str = "",
         timeout: float = WORKER_TIMEOUT,
     ) -> EndpointObservation:
         payload = json.dumps(
             {
                 "url": url,
                 "address": address,
-                "ca_file": ca_file,
                 "domain": domain,
                 "username": credentials.username,
                 "secret": credentials.secret,
@@ -90,7 +82,7 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
     address = payload.get("address") or host
     try:
-        session = _Session(address, host, port, https, payload.get("ca_file", ""))
+        session = _Session(address, host, port, https)
     except ConnectionRefusedError:
         return EndpointObservation(reachable=False)
     except (OSError, ValueError) as exc:
@@ -98,56 +90,32 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
     observation = EndpointObservation()
     try:
         status, offered = session.get(path)
-        observation = EndpointObservation(
-            present=None if 300 <= status < 400 or status >= 500 else status != 404,
-            reachable=True,
-        )
-        if status not in {200, 401, 404}:
-            return replace(
-                observation, errors=(f"Initial HTTP response is inconclusive: {status}",)
-            )
+        observation = EndpointObservation(present=status != 404, reachable=True)
         scheme = _ntlm_scheme(offered) if status == 401 else None
         if scheme is None:
-            # A missing page, anonymous response or an explicit offer of other auth schemes.
-            if status == 401 and not offered:
-                return replace(observation, errors=("HTTP 401 did not offer an auth scheme",))
+            # Not installed (404), anonymous, redirected or Require SSL (403): no NTLM to relay.
             return replace(observation, ntlm_enabled=False)
         type1 = ntlm.getNTLMSSPType1("", "", False)
         status, offered = session.get(path, _authorization(scheme, type1.getData()))
         challenge = _challenge(scheme, offered) if status == 401 else None
-        if challenge is None:
-            return replace(
-                observation,
-                errors=(f"NTLM challenge unavailable after Type 1: HTTP {status}",),
-            )
-        observation = replace(observation, ntlm_enabled=True)
+        observation = replace(observation, ntlm_enabled=challenge is not None)
         # Never authenticate over plain HTTP; channel binding only exists on TLS.
-        if not https or not payload.get("secret"):
+        if challenge is None or not https or not payload.get("secret"):
             return observation
         if _authenticates(session, path, scheme, type1, challenge, payload, b""):
             return replace(observation, extended_protection=False)
         session.close()
-        session = _Session(address, host, port, https, payload.get("ca_file", ""))
+        session = _Session(address, host, port, https)
         status, offered = session.get(path, _authorization(scheme, type1.getData()))
         challenge = _challenge(scheme, offered) if status == 401 else None
-        if challenge is None:
-            return replace(
-                observation,
-                errors=(f"Bound NTLM challenge unavailable after Type 1: HTTP {status}",),
-            )
         binding = channel_binding(session.certificate)
-        if _authenticates(
+        if challenge is not None and _authenticates(
             session, path, scheme, type1, challenge, payload, binding
         ):
             return replace(observation, extended_protection=True)
         return replace(
             observation,
             errors=("NTLM authentication failed with and without channel binding",),
-        )
-    except _InconclusiveAuthentication as exc:
-        return replace(
-            observation,
-            errors=(f"NTLM authentication returned inconclusive HTTP status {exc.status}",),
         )
     except (OSError, ValueError, KeyError, http.client.HTTPException) as exc:
         return replace(observation, errors=(error_text("HTTP probe", exc),))
@@ -169,24 +137,18 @@ def channel_binding(certificate: bytes) -> bytes:
 class _Session:
     """One keep-alive connection; NTLM authenticates the connection, not a request."""
 
-    def __init__(
-        self, address: str, host: str, port: int, https: bool, ca_file: str = ""
-    ) -> None:
+    def __init__(self, address: str, host: str, port: int, https: bool) -> None:
         sock = socket.create_connection((address, port), timeout=SOCKET_TIMEOUT)
         self.certificate = b""
         if https:
-            try:
-                context = ssl.create_default_context(cafile=ca_file or None)
-                sock = context.wrap_socket(sock, server_hostname=host)
-                self.certificate = sock.getpeercert(binary_form=True) or b""
-            except (OSError, ValueError):
-                sock.close()
-                raise
+            context = ssl.create_default_context()
+            # Channel binding needs the presented certificate, not trust in it.
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+            sock = context.wrap_socket(sock, server_hostname=host)
+            self.certificate = sock.getpeercert(binary_form=True) or b""
         self._host = host if port in {80, 443} else f"{host}:{port}"
         self._connection = http.client.HTTPConnection(host, port, timeout=SOCKET_TIMEOUT)
-        # A closed NTLM connection invalidates its challenge. Never let HTTPConnection
-        # silently reconnect without TLS or the configured address override.
-        self._connection.auto_open = 0
         self._connection.sock = sock
 
     def get(self, path: str, authorization: str = "") -> tuple[int, list[str]]:
@@ -250,11 +212,7 @@ def _authenticates(
         service="HTTP",
     )
     status, _ = session.get(path, _authorization(scheme, type3.getData()))
-    if status == 401:
-        return False
-    if 200 <= status < 300:
-        return True
-    raise _InconclusiveAuthentication(status)
+    return status != 401
 
 
 def _observation(value: Any) -> EndpointObservation:
