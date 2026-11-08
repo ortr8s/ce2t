@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from test_cert_modules import _context
+from test_cert_modules import FailingOutput, _context
 from test_certificate_codec import self_sign
 
 from ce2t.application.cert_retrieve import CertRetrieveService
@@ -85,7 +85,7 @@ def test_a_still_unissued_request_writes_no_pfx_and_keeps_the_key(
     assert key_path.exists()
 
 
-@pytest.mark.parametrize("request_id", ["0", "-1", "abc", ""])
+@pytest.mark.parametrize("request_id", ["0", "-1", "abc", "", "4294967296"])
 def test_a_bad_request_id_is_refused_before_retrieving(tmp_path: Path, request_id: str) -> None:
     key_path, _ = _saved_request(tmp_path)
     retriever = FakeRetriever(EnrollmentOutcome(disposition=Disposition.ISSUED))
@@ -140,4 +140,67 @@ def test_a_key_that_does_not_match_the_certificate_is_refused(tmp_path: Path) ->
     finally:
         context.workspace.close()
     # A mismatch leaves no partial PFX behind.
+    assert not (tmp_path / "loot.pfx").exists()
+
+
+@pytest.mark.parametrize("stage", ["write", "close"])
+def test_output_errors_remove_partial_pfx_and_preserve_key(tmp_path, monkeypatch, stage):
+    from ce2t.application import cert_retrieve
+
+    key_path, certificate = _saved_request(tmp_path)
+    original_key = key_path.read_bytes()
+    retriever = FakeRetriever(
+        EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=7, certificate=certificate)
+    )
+    create = cert_retrieve.create_private
+    monkeypatch.setattr(
+        cert_retrieve, "create_private", lambda path: FailingOutput(create(path), stage)
+    )
+    context = _context(tmp_path, _values(tmp_path, key_path))
+    try:
+        with pytest.raises(ConfigurationError, match="PFX could not be written"):
+            CertRetrieveService(retriever).run(context)
+    finally:
+        context.workspace.close()
+
+    assert not (tmp_path / "loot.pfx").exists()
+    assert key_path.read_bytes() == original_key
+
+
+def test_transport_failure_is_an_error_not_pending_approval(tmp_path):
+    key_path, _ = _saved_request(tmp_path)
+    retriever = FakeRetriever(
+        EnrollmentOutcome(disposition=Disposition.FAILED, errors=("RPC timed out",))
+    )
+    context = _context(tmp_path, _values(tmp_path, key_path))
+    try:
+        result = CertRetrieveService(retriever).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "error"
+    assert "RPC timed out" in " ".join(result.messages)
+    assert not (tmp_path / "loot.pfx").exists()
+    assert key_path.exists()
+
+
+def test_encrypted_key_reports_a_configuration_error(tmp_path):
+    from cryptography.hazmat.primitives import serialization
+
+    _, key = build_request("operator")
+    key_path = tmp_path / "encrypted.key.pem"
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"passphrase"),
+    ))
+    retriever = FakeRetriever(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(tmp_path, _values(tmp_path, key_path))
+    try:
+        with pytest.raises(ConfigurationError, match="not a usable RSA private key"):
+            CertRetrieveService(retriever).run(context)
+    finally:
+        context.workspace.close()
+
+    assert retriever.calls == []
     assert not (tmp_path / "loot.pfx").exists()

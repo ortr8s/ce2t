@@ -147,7 +147,8 @@ class CAPolicyReader:
     @staticmethod
     def _worker(module: str, payload: str, timeout: float) -> CAServicePolicy:
         try:
-            result = subprocess.run(
+            # Module names are internal constants; credentials travel only over stdin.
+            result = subprocess.run(  # noqa: S603
                 [sys.executable, "-m", module],
                 input=payload,
                 capture_output=True,

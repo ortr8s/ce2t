@@ -165,6 +165,88 @@ def test_issued_request_leaves_no_separate_key_file(tmp_path: Path) -> None:
     assert not (tmp_path / "loot.pfx.key.pem").exists()
 
 
+def test_existing_key_is_preserved_and_output_claim_is_removed(tmp_path: Path) -> None:
+    output = tmp_path / "loot.pfx"
+    key_path = tmp_path / "loot.pfx.key.pem"
+    key_path.write_bytes(b"previous request key")
+    enroller = _issuing_enroller()
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        with pytest.raises(ConfigurationError, match="already exists"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+    assert key_path.read_bytes() == b"previous request key"
+
+
+class FailingOutput:
+    """Simulate write and buffered-close errors using a real output file."""
+
+    def __init__(self, handle, stage: str) -> None:
+        self.handle = handle
+        self.stage = stage
+
+    def write(self, data):
+        if self.stage == "write":
+            raise OSError("disk full")
+        return self.handle.write(data)
+
+    def close(self):
+        was_closed = self.handle.closed
+        self.handle.close()
+        if self.stage == "close" and not was_closed:
+            raise OSError("disk full on flush")
+
+
+@pytest.mark.parametrize("stage", ["build", "write", "close", "interrupt"])
+def test_failed_pfx_or_interrupted_submission_keeps_the_request_key(
+    tmp_path: Path, monkeypatch, stage: str
+) -> None:
+    from ce2t.application import cert_request
+
+    output = tmp_path / "loot.pfx"
+    enroller = _issuing_enroller()
+    create = cert_request.create_private
+
+    def create_output(path, label="OUTPUT"):
+        handle = create(path, label)
+        return FailingOutput(handle, stage) if path == output else handle
+
+    def fail_build(*args):
+        raise ValueError("certificate cannot be packaged")
+
+    def interrupt(**kwargs):
+        enroller.calls.append(kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cert_request, "create_private", create_output)
+    if stage == "build":
+        monkeypatch.setattr(cert_request, "build_pfx", fail_build)
+    if stage == "interrupt":
+        monkeypatch.setattr(enroller, "request", interrupt)
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        expected = KeyboardInterrupt if stage == "interrupt" else ConfigurationError
+        with pytest.raises(expected):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert not output.exists()
+    key_path = tmp_path / "loot.pfx.key.pem"
+    key = load_private_key_pem(key_path.read_bytes())
+    # Recovery needs the exact submitted key, not merely a parseable key file.
+    build_pfx(self_sign(enroller.calls[0]["csr"]), key, "")
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+
+
 def test_request_refuses_a_ca_absent_from_the_workspace(tmp_path: Path) -> None:
     context = _context(
         tmp_path, {"CA": "OTHER-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "x.pfx")}

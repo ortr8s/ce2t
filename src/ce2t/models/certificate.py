@@ -24,6 +24,14 @@ class EnrollmentOutcome:
 
 
 @dataclass(frozen=True, slots=True)
+class ResubmitOutcome:
+    # MS-CSRA returns a CR_DISP_* value or an HRESULT in pdwDisposition, not a certificate.
+    # None means no trustworthy response was received; the CA may have acted already.
+    disposition: int | None = None
+    errors: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class CertificateIdentity:
     """Who the domain controller says the certificate is, if it accepted it at all."""
 

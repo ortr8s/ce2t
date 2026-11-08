@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from ce2t.application.ca_target import authority_address, workspace_authority
+from ce2t.application.options import request_id_option
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import (
     CertificateMapping,
@@ -13,7 +14,6 @@ from ce2t.codecs.certificate import (
     load_private_key_pem,
 )
 from ce2t.exceptions import ConfigurationError
-from ce2t.models import CertificateAuthority
 from ce2t.models.certificate import Disposition
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
@@ -29,8 +29,8 @@ class CertRetrieveService:
         if context.credentials is None:
             raise ConfigurationError("Certificate retrieval needs the connected credentials")
         values = context.values
-        authority = self._authority(context, values["CA"].strip())
-        request_id = _request_id(values)
+        authority = workspace_authority(context, values["CA"].strip())
+        request_id = request_id_option(values)
         protocol = values.get("PROTOCOL", "icpr").strip().casefold() or "icpr"
         if protocol not in WORKER_MODULES:
             raise ConfigurationError(f"PROTOCOL must be one of {', '.join(WORKER_MODULES)}")
@@ -47,7 +47,7 @@ class CertRetrieveService:
             outcome = self._enroller.retrieve(
                 ca_name=authority.name,
                 ca_host=authority.dns_host_name,
-                address=self._address(context, authority),
+                address=authority_address(context, authority),
                 request_id=request_id,
                 domain=context.domain,
                 credentials=context.credentials,
@@ -55,12 +55,22 @@ class CertRetrieveService:
             )
             messages = [f"[WARNING]: {error}" for error in outcome.errors]
             if outcome.disposition is not Disposition.ISSUED or outcome.certificate is None:
+                pending = outcome.disposition in {Disposition.PENDING, Disposition.DENIED}
+                detail = f": {outcome.message}" if outcome.message else ""
                 messages.append(
-                    f"[WARNING]: Request {request_id} is not issued "
-                    f"({outcome.disposition.value}); the key at {values['KEY'].strip()} is "
-                    "kept, so retrieve again once a manager approves or an officer issues it"
+                    f"[WARNING]: Request {request_id} returned {outcome.disposition.value}"
+                    f"{detail}; the key at {values['KEY'].strip()} is kept. "
+                    + (
+                        "Retrieve again once the request is issued at the CA."
+                        if pending
+                        else "Retrieval did not return a certificate; its issuance state "
+                        "cannot be confirmed from this response."
+                    )
                 )
-                return ModuleResult(status="pending", messages=tuple(messages))
+                return ModuleResult(
+                    status="pending" if pending else "error",
+                    messages=tuple(messages),
+                )
 
             try:
                 pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
@@ -72,6 +82,7 @@ class CertRetrieveService:
                 ) from exc
             try:
                 handle.write(pfx)
+                handle.close()
             except OSError as exc:
                 raise ConfigurationError(
                     f"Request {request_id} was retrieved, but the PFX could not be "
@@ -80,9 +91,11 @@ class CertRetrieveService:
             saved = True
             mapping = describe_mapping(outcome.certificate)
         finally:
-            handle.close()
-            if not saved:
-                output.unlink(missing_ok=True)
+            try:
+                handle.close()
+            finally:
+                if not saved:
+                    output.unlink(missing_ok=True)
 
         messages.extend(_mapping_messages(mapping))
         named = f" (UPN {mapping.upn})" if mapping.upn else ""
@@ -111,38 +124,8 @@ class CertRetrieveService:
             raise ConfigurationError(f"KEY could not be read from {path}") from exc
         try:
             return load_private_key_pem(data)
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             raise ConfigurationError(f"KEY {path} is not a usable RSA private key") from exc
-
-    @staticmethod
-    def _authority(context: ModuleRunContext, name: str) -> CertificateAuthority:
-        snapshot = context.workspace.latest_snapshot()
-        authorities = snapshot.certificate_authorities if snapshot is not None else ()
-        authority = next(
-            (item for item in authorities if item.name.casefold() == name.casefold()), None
-        )
-        if authority is None:
-            known = ", ".join(sorted(item.name for item in authorities)) or "<none collected>"
-            raise ConfigurationError(f"CA {name} is not in the workspace; collected: {known}")
-        return authority
-
-    @staticmethod
-    def _address(context: ModuleRunContext, authority: CertificateAuthority) -> str:
-        hosts = [item.strip().casefold() for item in context.ca_server.split(",") if item.strip()]
-        addresses = [item.strip() for item in context.ca_address.split(",") if item.strip()]
-        overrides = dict(zip(hosts, addresses, strict=False))
-        return overrides.get(authority.dns_host_name.casefold(), "")
-
-
-def _request_id(values: Mapping[str, str]) -> int:
-    raw = values.get("REQUEST_ID", "").strip()
-    try:
-        value = int(raw)
-    except ValueError as exc:
-        raise ConfigurationError("REQUEST_ID must be a positive integer") from exc
-    if value <= 0:
-        raise ConfigurationError("REQUEST_ID must be a positive integer")
-    return value
 
 
 def _mapping_messages(mapping: CertificateMapping) -> list[str]:

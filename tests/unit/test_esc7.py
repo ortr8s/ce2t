@@ -259,3 +259,24 @@ def test_unresolvable_ca_service_trustee_marks_snapshot_incomplete(monkeypatch) 
 
     assert not enriched.complete
     assert enriched.collection_errors == ("Principal SID could not be resolved: x",)
+
+
+def test_related_carries_each_issuable_requester_subject_template() -> None:
+    from ce2t.models import ReferenceRole
+
+    finding = ESCAnalyzer().run_check("ESC7", _snapshot())[0]
+
+    # One path per issuable template: the certificate manager and the CA it issues from.
+    assert len(finding.related) == 1
+    path = finding.related[0]
+    template = path.first(ReferenceRole.TEMPLATE)
+    authority = path.first(ReferenceRole.ISSUING_CA)
+    assert (template.name, template.stable_id) == ("ESC1", "template-guid")
+    assert (authority.name, authority.stable_id) == ("TEST-CA", "ca-guid")
+
+
+def test_related_is_empty_without_an_issuable_template() -> None:
+    # ManageCA with no published requester-subject template: nothing to bind an issue to.
+    finding = ESCAnalyzer().run_check("ESC7", _snapshot(name_flags=0))[0]
+
+    assert finding.related == ()

@@ -5,6 +5,7 @@ from collections.abc import Iterable
 from ce2t.modules.base import BaseModule
 from ce2t.modules.cert_auth import CertAuthModule
 from ce2t.modules.cert_request import CertRequestModule
+from ce2t.modules.cert_resubmit import CertResubmitModule
 from ce2t.modules.cert_retrieve import CertRetrieveModule
 from ce2t.modules.exploit_esc4 import ExploitEsc4Module
 from ce2t.modules.exploit_esc5 import ExploitEsc5Module
@@ -20,6 +21,7 @@ class ModuleRegistry:
             else (
                 ScanAllModule(),
                 CertRequestModule(),
+                CertResubmitModule(),
                 CertRetrieveModule(),
                 CertAuthModule(),
                 ExploitEsc4Module(),

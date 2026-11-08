@@ -6,6 +6,7 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import (
     CertificateMapping,
@@ -21,7 +22,6 @@ from ce2t.codecs.certificate import (
 )
 from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
-from ce2t.models import CertificateAuthority
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
@@ -54,7 +54,7 @@ class CertRequestService:
         if context.credentials is None:
             raise ConfigurationError("Certificate enrollment needs the connected credentials")
         values = context.values
-        authority = self._authority(context, values["CA"].strip())
+        authority = workspace_authority(context, values["CA"].strip())
         # Both are joined into the newline-separated request attributes.
         template = _single_line("TEMPLATE", values["TEMPLATE"])
         upn = _san_value("UPN", values.get("UPN", ""))
@@ -75,11 +75,12 @@ class CertRequestService:
         # would be lost, while the CA keeps the issuance on record.
         handle = create_private(output)
         key_path = output.with_name(output.name + KEY_SUFFIX)
-        key_handle = create_private(key_path, "OUTPUT key file")
+        key_handle = None
         saved = False
         # The CA may hold a request for this key, so the key is the only way to finish it.
         keep_key = False
         try:
+            key_handle = create_private(key_path, "OUTPUT key file")
             context.progress(f"Requesting {template} from {authority.name} over {protocol.upper()}")
             # ESC1 carries the supplied names in the CSR SAN; ESC6 carries them in the
             # request attributes. The channel decides where the UPN and SID URI go.
@@ -98,15 +99,17 @@ class CertRequestService:
             # fail before enrolling so the CA records no request whose key is already lost.
             try:
                 key_handle.write(private_key_pem(key))
-                key_handle.flush()
+                key_handle.close()
             except OSError as exc:
                 raise ConfigurationError(
                     f"The request key could not be written to {key_path}"
                 ) from exc
+            # Once submission starts, even an interruption can leave a request at the CA.
+            keep_key = True
             outcome = self._enroller.request(
                 ca_name=authority.name,
                 ca_host=authority.dns_host_name,
-                address=self._address(context, authority),
+                address=authority_address(context, authority),
                 template=template,
                 csr=csr,
                 domain=context.domain,
@@ -123,7 +126,6 @@ class CertRequestService:
                     f"[WARNING]: The CA did not issue a certificate ({outcome.disposition.value}"
                     f", request {outcome.request_id}){detail}"
                 )
-                keep_key = True
                 messages.extend(
                     _unissued_messages(authority.name, outcome, key_path, output, protocol)
                 )
@@ -141,15 +143,23 @@ class CertRequestService:
                     ),
                 )
 
-            pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
+            try:
+                pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
+            except ValueError as exc:
+                raise ConfigurationError(
+                    f"Request {outcome.request_id} was issued, but the PFX could not be "
+                    f"built; the request key is kept at {key_path}"
+                ) from exc
             try:
                 handle.write(pfx)
+                handle.close()
             except OSError as exc:
                 raise ConfigurationError(
                     f"Request {outcome.request_id} was issued, but the PFX could not be "
-                    f"written to {output}"
+                    f"written to {output}; the request key is kept at {key_path}"
                 ) from exc
             saved = True
+            keep_key = False
             # Reading the issued certificate happens after the key is saved: a certificate
             # this tool cannot describe must not cost the key to one the CA has on record.
             mapping = describe_mapping(outcome.certificate)
@@ -170,13 +180,18 @@ class CertRequestService:
                 )
             messages.extend(_mapping_messages(requested_sid, mapping))
         finally:
-            handle.close()
-            key_handle.close()
-            if not saved:
-                output.unlink(missing_ok=True)
-            # The issued PFX holds the key, and nothing was requested on a pre-enrolment error.
-            if not keep_key:
-                key_path.unlink(missing_ok=True)
+            try:
+                handle.close()
+            finally:
+                try:
+                    if key_handle is not None:
+                        key_handle.close()
+                finally:
+                    if not saved:
+                        output.unlink(missing_ok=True)
+                    # Only remove a key file claimed by this run.
+                    if key_handle is not None and not keep_key:
+                        key_path.unlink(missing_ok=True)
 
         named = f" (UPN {issued_upn})" if issued_upn else ""
         messages.append(f"Issued to {certificate_subject}{named}")
@@ -219,25 +234,6 @@ class CertRequestService:
                 "or the passphrase is wrong"
             ) from exc
 
-    @staticmethod
-    def _authority(context: ModuleRunContext, name: str) -> CertificateAuthority:
-        snapshot = context.workspace.latest_snapshot()
-        authorities = snapshot.certificate_authorities if snapshot is not None else ()
-        authority = next(
-            (item for item in authorities if item.name.casefold() == name.casefold()), None
-        )
-        if authority is None:
-            known = ", ".join(sorted(item.name for item in authorities)) or "<none collected>"
-            raise ConfigurationError(f"CA {name} is not in the workspace; collected: {known}")
-        return authority
-
-    @staticmethod
-    def _address(context: ModuleRunContext, authority: CertificateAuthority) -> str:
-        hosts = [item.strip().casefold() for item in context.ca_server.split(",") if item.strip()]
-        addresses = [item.strip() for item in context.ca_address.split(",") if item.strip()]
-        overrides = dict(zip(hosts, addresses, strict=False))
-        return overrides.get(authority.dns_host_name.casefold(), "")
-
 
 def _unissued_messages(
     ca_name: str,
@@ -263,6 +259,11 @@ def _unissued_messages(
         messages.append(
             f"Request {outcome.request_id} was denied; an officer can resubmit it, and a "
             "denied request needs the CA administrator (ManageCA) to do so."
+        )
+    if outcome.disposition in {Disposition.PENDING, Disposition.DENIED}:
+        messages.append(
+            "Use cert/resubmit with this CA and REQUEST_ID to resubmit it with the "
+            "connected account's CA management permissions; review its DRY_RUN plan first."
         )
     messages.append(
         f"Retrieve it once it is issued: cert/retrieve CA={ca_name} "
