@@ -319,3 +319,41 @@ def test_wcce_worker_serializes_the_sid_url_request_attribute(monkeypatch) -> No
         f"CertificateTemplate:ESC1\nsan:upn=victim@example.test&url={SID_URI}\0"
     )
     assert result["disposition"] == "issued"
+
+
+def test_retrieve_sends_the_request_id_and_operation_on_stdin(monkeypatch) -> None:
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen["input"] = kwargs["input"]
+        return _completed(
+            json.dumps(
+                {"disposition": "issued", "request_id": 7, "message": "Issued",
+                 "certificate": "3001", "errors": []}
+            )
+        )
+
+    monkeypatch.setattr("ce2t.transport.cert_enrollment.subprocess.run", run)
+    outcome = CertificateEnroller().retrieve(
+        ca_name="TEST-CA",
+        ca_host="ca01.example.test",
+        address="",
+        request_id=7,
+        domain="example.test",
+        credentials=CredentialMaterial("operator", SECRET),
+    )
+
+    payload = json.loads(seen["input"])
+    assert outcome.disposition is Disposition.ISSUED
+    assert payload["operation"] == "retrieve"
+    assert payload["request_id"] == 7
+    assert "csr" not in payload
+    assert SECRET not in " ".join(seen.get("argv", []))
+
+
+def test_worker_dispatch_routes_retrieve_and_request(monkeypatch) -> None:
+    monkeypatch.setattr(icpr_worker, "retrieve_certificate", lambda payload: {"op": "retrieve"})
+    monkeypatch.setattr(icpr_worker, "request_certificate", lambda payload: {"op": "request"})
+
+    assert icpr_worker.dispatch({"operation": "retrieve"}) == {"op": "retrieve"}
+    assert icpr_worker.dispatch({}) == {"op": "request"}

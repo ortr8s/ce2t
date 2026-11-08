@@ -4,12 +4,12 @@ from contextlib import suppress
 from typing import Any
 
 from impacket.dcerpc.v5.dcomrt import DCOMANSWER, DCOMCALL, DCOMConnection
-from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, ULONG
+from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, NULL, ULONG
 from impacket.dcerpc.v5.icpr import CERTTRANSBLOB
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
 
-from ce2t.transport.icpr_worker import attributes, blob, failure, outcome, run
+from ce2t.transport.icpr_worker import attributes, blob, empty_blob, failure, outcome, run
 from ce2t.transport.rpc_worker import account, error_text, split_secret
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
@@ -72,5 +72,46 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
                 connection.disconnect()
 
 
+def retrieve_certificate(payload: dict[str, Any]) -> dict[str, Any]:
+    """Poll an already-submitted request by id over WCCE; returns the cert once issued."""
+    connection = None
+    try:
+        username, domain = account(payload)
+        password, lmhash, nthash = split_secret(payload)
+        connection = DCOMConnection(
+            payload["address"],
+            username=username,
+            password=password,
+            domain=domain,
+            lmhash=lmhash,
+            nthash=nthash,
+            oxidResolver=False,
+            authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+        )
+        remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
+        remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
+        request = Request()
+        request["dwFlags"] = 0
+        request["pwszAuthority"] = payload["ca_name"] + "\0"
+        request["pdwRequestId"] = int(payload["request_id"])
+        # NULL, not an empty string: an empty attributes string is rejected on retrieval.
+        request["pwszAttributes"] = NULL
+        request["pctbRequest"] = empty_blob()
+        return outcome(remote.request(request, REQUEST_INTERFACE, remote.get_iPid()))
+    except Exception as exc:
+        return failure(error_text("Certificate retrieval", exc))
+    finally:
+        if connection is not None:
+            with suppress(Exception):
+                connection.disconnect()
+
+
+def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
+    """Route to request or retrieve by the payload's operation (request by default)."""
+    if payload.get("operation") == "retrieve":
+        return retrieve_certificate(payload)
+    return request_certificate(payload)
+
+
 if __name__ == "__main__":
-    run(request_certificate)
+    run(dispatch)

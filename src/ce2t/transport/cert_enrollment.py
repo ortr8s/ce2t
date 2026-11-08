@@ -32,7 +32,9 @@ class CertificateEnroller:
         protocol: str = "icpr",
         timeout: float = 60,
     ) -> EnrollmentOutcome:
-        payload = json.dumps(
+        return self._invoke(
+            protocol,
+            timeout,
             {
                 "address": address or ca_host,
                 "remote_name": ca_host,
@@ -46,8 +48,43 @@ class CertificateEnroller:
                 "username": credentials.username,
                 "secret": credentials.secret,
                 "method": credentials.method.value,
-            }
+            },
         )
+
+    def retrieve(
+        self,
+        *,
+        ca_name: str,
+        ca_host: str,
+        address: str,
+        request_id: int,
+        domain: str,
+        credentials: CredentialMaterial,
+        protocol: str = "icpr",
+        timeout: float = 60,
+    ) -> EnrollmentOutcome:
+        """Fetch a previously submitted request by id; issued once a manager approved it."""
+        return self._invoke(
+            protocol,
+            timeout,
+            {
+                "operation": "retrieve",
+                "address": address or ca_host,
+                "remote_name": ca_host,
+                "ca_name": ca_name,
+                "request_id": request_id,
+                "domain": domain,
+                "username": credentials.username,
+                "secret": credentials.secret,
+                "method": credentials.method.value,
+            },
+        )
+
+    @staticmethod
+    def _invoke(
+        protocol: str, timeout: float, fields: dict[str, Any]
+    ) -> EnrollmentOutcome:
+        payload = json.dumps(fields)
         try:
             result = subprocess.run(  # noqa: S603
                 [sys.executable, "-m", WORKER_MODULES[protocol]],

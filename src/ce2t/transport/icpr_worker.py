@@ -8,6 +8,7 @@ from contextlib import suppress
 from typing import Any
 
 from impacket.dcerpc.v5 import icpr
+from impacket.dcerpc.v5.dtypes import NULL
 
 from ce2t.models.certificate import Disposition
 from ce2t.transport.rpc_worker import error_text, smb_rpc
@@ -99,6 +100,15 @@ def blob(data: bytes) -> Any:
     return value
 
 
+def empty_blob() -> Any:
+    """A zero-length blob with a NULL pointer; a present-but-empty buffer the CA would try
+    to parse as a request, so retrieval needs the pointer itself to be NULL."""
+    value = icpr.CERTTRANSBLOB()
+    value["cb"] = 0
+    value["pb"] = NULL
+    return value
+
+
 def _text(value: Any) -> str:
     try:
         return b"".join(value["pb"]).decode("utf-16le").rstrip("\x00")
@@ -115,5 +125,35 @@ def run(enroll: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
         print(json.dumps(failure("Certificate enrollment worker failed")))
 
 
+def retrieve_certificate(payload: dict[str, Any]) -> dict[str, Any]:
+    """Poll an already-submitted request by id; the CA returns the certificate once issued."""
+    dce = None
+    try:
+        _, dce = smb_rpc(payload, CERT_PIPE)
+        dce.connect()
+        dce.bind(icpr.MSRPC_UUID_ICPR)
+        request = icpr.CertServerRequest()
+        request["dwFlags"] = 0
+        request["pwszAuthority"] = icpr.checkNullString(payload["ca_name"])
+        # A non-zero request id with no request body retrieves that pending request.
+        request["pdwRequestId"] = int(payload["request_id"])
+        request["pctbAttribs"] = empty_blob()
+        request["pctbRequest"] = empty_blob()
+        return outcome(dce.request(request))
+    except Exception as exc:
+        return failure(error_text("Certificate retrieval", exc))
+    finally:
+        if dce is not None:
+            with suppress(Exception):
+                dce.disconnect()
+
+
+def dispatch(payload: dict[str, Any]) -> dict[str, Any]:
+    """Route to request or retrieve by the payload's operation (request by default)."""
+    if payload.get("operation") == "retrieve":
+        return retrieve_certificate(payload)
+    return request_certificate(payload)
+
+
 if __name__ == "__main__":
-    run(request_certificate)
+    run(dispatch)

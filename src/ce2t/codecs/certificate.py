@@ -157,6 +157,23 @@ def build_pfx(certificate: bytes, key: rsa.RSAPrivateKey, password: str) -> byte
     )
 
 
+def private_key_pem(key: rsa.RSAPrivateKey) -> bytes:
+    """Serialize an unencrypted PKCS#8 PEM, for a key whose request is not yet issued."""
+    return key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+def load_private_key_pem(data: bytes) -> rsa.RSAPrivateKey:
+    """Read back a key written by private_key_pem(); raises ValueError if it is not an RSA key."""
+    key = serialization.load_pem_private_key(data, password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ValueError("Not an unencrypted PKCS#8 PEM holding an RSA private key")
+    return key
+
+
 def load_pfx(data: bytes, password: str) -> tuple[bytes, bytes]:
     """Return (PEM certificate, PEM private key) from a PKCS#12 file."""
     key, certificate, _ = pkcs12.load_key_and_certificates(

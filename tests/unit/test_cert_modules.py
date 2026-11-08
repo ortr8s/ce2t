@@ -16,6 +16,7 @@ from ce2t.codecs.certificate import (
     build_request,
     issued_application_policies,
     load_pfx,
+    load_private_key_pem,
 )
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import (
@@ -27,6 +28,7 @@ from ce2t.models.certificate import (
 from ce2t.models.constants import (
     APPLICATION_POLICY_EXTENSION_OID,
     CLIENT_AUTH_OID,
+    DEFAULT_RSA_KEY_SIZE,
     PKINIT_CLIENT_AUTH_OID,
 )
 from ce2t.modules.base import ModuleRunContext
@@ -72,6 +74,11 @@ def _context(tmp_path: Path, values: dict[str, str], **kwargs) -> ModuleRunConte
     )
 
 
+def _issuing_enroller() -> FakeEnroller:
+    """A FakeEnroller that issues, for tests that only care about the issued-path outcome."""
+    return FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
+
+
 def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
     output = tmp_path / "loot.pfx"
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
@@ -98,7 +105,7 @@ def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "disposition", [Disposition.DENIED, Disposition.PENDING, Disposition.FAILED]
 )
-def test_unissued_request_reports_an_error_and_writes_nothing(
+def test_unissued_request_keeps_the_key_and_names_the_retrieval(
     tmp_path: Path, disposition
 ) -> None:
     output = tmp_path / "loot.pfx"
@@ -111,9 +118,51 @@ def test_unissued_request_reports_an_error_and_writes_nothing(
     finally:
         context.workspace.close()
 
-    assert result.status == "error"
+    key_path = tmp_path / "loot.pfx.key.pem"
+    assert result.status == "pending"
     assert disposition.value in " ".join(result.messages)
     assert not output.exists()
+    # The CA holds request 7; only this key can turn it into a usable certificate.
+    assert stat.S_IMODE(key_path.stat().st_mode) == 0o600
+    assert load_private_key_pem(key_path.read_bytes()).key_size == DEFAULT_RSA_KEY_SIZE
+    assert result.artifacts[0].kind == "KEY"
+    assert "cert/retrieve" in " ".join(result.messages)
+    assert "REQUEST_ID=7" in " ".join(result.messages)
+
+
+def test_request_without_a_request_id_keeps_the_key_and_calls_the_state_unknown(
+    tmp_path: Path,
+) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.FAILED))
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    # A timeout returns no request id, so whether the CA recorded one cannot be known here.
+    assert result.status == "error"
+    assert (tmp_path / "loot.pfx.key.pem").exists()
+    assert "unknown" in " ".join(result.messages)
+    assert "cert/retrieve" not in " ".join(result.messages)
+
+
+def test_issued_request_leaves_no_separate_key_file(tmp_path: Path) -> None:
+    output = tmp_path / "loot.pfx"
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output)}
+    )
+    try:
+        result = CertRequestService(_issuing_enroller()).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    # The PFX holds the key, so the transient copy must not stay behind.
+    assert not (tmp_path / "loot.pfx.key.pem").exists()
 
 
 def test_request_refuses_a_ca_absent_from_the_workspace(tmp_path: Path) -> None:
@@ -498,8 +547,21 @@ def test_failed_write_after_issuance_names_the_issued_request(
         def close(self) -> None:
             pass
 
+    class Sink:
+        def write(self, data: bytes) -> int:
+            return len(data)
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    # The key is written and flushed before enrolment; only the PFX write, after issuance,
+    # hits the full disk, so the run must report that the issued request's PFX is lost.
     monkeypatch.setattr(
-        "ce2t.application.cert_request.create_private", lambda _path, _label="OUTPUT": FullDisk()
+        "ce2t.application.cert_request.create_private",
+        lambda path, _label="OUTPUT": Sink() if str(path).endswith(".key.pem") else FullDisk(),
     )
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
     context = _context(tmp_path, _request_values(tmp_path / "loot.pfx"))
@@ -508,6 +570,34 @@ def test_failed_write_after_issuance_names_the_issued_request(
             CertRequestService(enroller).run(context)
     finally:
         context.workspace.close()
+
+
+def test_failed_key_write_before_enrolment_requests_nothing(
+    tmp_path: Path, monkeypatch
+) -> None:
+    class FullDisk:
+        def write(self, data: bytes) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            raise OSError(28, "No space left on device")
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(
+        "ce2t.application.cert_request.create_private", lambda _path, _label="OUTPUT": FullDisk()
+    )
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
+    context = _context(tmp_path, _request_values(tmp_path / "loot.pfx"))
+    try:
+        # The key is written before the CSR is sent, so a disk full there fails the run
+        # before the CA records any request.
+        with pytest.raises(ConfigurationError, match="request key could not be written"):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+    assert enroller.calls == []
 
 
 def test_requested_application_policies_are_named_in_the_request(tmp_path: Path) -> None:

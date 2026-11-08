@@ -15,18 +15,21 @@ from ce2t.codecs.certificate import (
     describe_mapping,
     issued_application_policies,
     load_agent_pfx,
+    private_key_pem,
     sid_san_uri,
     validate_sid,
 )
 from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
-from ce2t.models.certificate import Disposition
+from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
 
 OID = re.compile(r"[0-2](?:\.(?:0|[1-9][0-9]*))+")
+# Appended to OUTPUT for the key of a request the CA did not issue; cert/retrieve reads it.
+KEY_SUFFIX = ".key.pem"
 # SAN delivery channels: the CSR extension (ESC1), the request attribute (ESC6), or both.
 SAN_CHANNELS = ("csr", "attribute", "both")
 # cert/request options a module weakening a template forwards when it issues through here.
@@ -71,7 +74,11 @@ class CertRequestService:
         # Claim the output before enrolling: if the key could not be saved afterwards it
         # would be lost, while the CA keeps the issuance on record.
         handle = create_private(output)
+        key_path = output.with_name(output.name + KEY_SUFFIX)
+        key_handle = create_private(key_path, "OUTPUT key file")
         saved = False
+        # The CA may hold a request for this key, so the key is the only way to finish it.
+        keep_key = False
         try:
             context.progress(f"Requesting {template} from {authority.name} over {protocol.upper()}")
             # ESC1 carries the supplied names in the CSR SAN; ESC6 carries them in the
@@ -86,6 +93,16 @@ class CertRequestService:
             if agent is not None:
                 # The CA reads the account from the request, not from the authenticated session.
                 csr = build_on_behalf_of_request(csr, requester, *agent)
+            # Written before the CSR is sent: a request the CA keeps but does not issue is
+            # only worth retrieving later while this key survives. If it cannot be saved,
+            # fail before enrolling so the CA records no request whose key is already lost.
+            try:
+                key_handle.write(private_key_pem(key))
+                key_handle.flush()
+            except OSError as exc:
+                raise ConfigurationError(
+                    f"The request key could not be written to {key_path}"
+                ) from exc
             outcome = self._enroller.request(
                 ca_name=authority.name,
                 ca_host=authority.dns_host_name,
@@ -106,7 +123,23 @@ class CertRequestService:
                     f"[WARNING]: The CA did not issue a certificate ({outcome.disposition.value}"
                     f", request {outcome.request_id}){detail}"
                 )
-                return ModuleResult(status="error", messages=tuple(messages))
+                keep_key = True
+                messages.extend(
+                    _unissued_messages(authority.name, outcome, key_path, output, protocol)
+                )
+                return ModuleResult(
+                    # Pending and denied requests can still be issued at the CA, so the run
+                    # reports what is left to do rather than a dead end.
+                    status="pending" if outcome.request_id else "error",
+                    messages=tuple(messages),
+                    artifacts=(
+                        Artifact(
+                            kind="KEY",
+                            path=str(key_path),
+                            detail=f"request {outcome.request_id} on {authority.name}",
+                        ),
+                    ),
+                )
 
             pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
             try:
@@ -138,8 +171,12 @@ class CertRequestService:
             messages.extend(_mapping_messages(requested_sid, mapping))
         finally:
             handle.close()
+            key_handle.close()
             if not saved:
                 output.unlink(missing_ok=True)
+            # The issued PFX holds the key, and nothing was requested on a pre-enrolment error.
+            if not keep_key:
+                key_path.unlink(missing_ok=True)
 
         named = f" (UPN {issued_upn})" if issued_upn else ""
         messages.append(f"Issued to {certificate_subject}{named}")
@@ -200,6 +237,38 @@ class CertRequestService:
         addresses = [item.strip() for item in context.ca_address.split(",") if item.strip()]
         overrides = dict(zip(hosts, addresses, strict=False))
         return overrides.get(authority.dns_host_name.casefold(), "")
+
+
+def _unissued_messages(
+    ca_name: str,
+    outcome: EnrollmentOutcome,
+    key_path: Path,
+    output: Path,
+    protocol: str,
+) -> list[str]:
+    """What the operator still holds, and what would finish the request."""
+    messages = [f"The private key is kept at {key_path} (0600); without it the request is lost."]
+    if not outcome.request_id:
+        # A timeout or transport failure leaves the CA's record unknown from here.
+        messages.append(
+            f"The CA reported no request id, so whether {ca_name} recorded a request is "
+            "unknown; check the CA's pending requests before requesting again."
+        )
+        return messages
+    if outcome.disposition is Disposition.PENDING:
+        messages.append(
+            f"Request {outcome.request_id} is pending a certificate manager's approval."
+        )
+    elif outcome.disposition is Disposition.DENIED:
+        messages.append(
+            f"Request {outcome.request_id} was denied; an officer can resubmit it, and a "
+            "denied request needs the CA administrator (ManageCA) to do so."
+        )
+    messages.append(
+        f"Retrieve it once it is issued: cert/retrieve CA={ca_name} "
+        f"REQUEST_ID={outcome.request_id} KEY={key_path} OUTPUT={output} PROTOCOL={protocol}"
+    )
+    return messages
 
 
 def _application_policies(value: str) -> tuple[str, ...]:
