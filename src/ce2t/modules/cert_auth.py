@@ -21,10 +21,6 @@ class CertAuthModule(BaseModule):
             name="OUTPUT", description="pkinit: path for the obtained TGT (ccache)."
         ),
         ModuleOption(
-            name="KDC_CERT",
-            description="pkinit: optional KDC certificate (PEM or DER) to authenticate the reply.",
-        ),
-        ModuleOption(
             name="RECOVER_NT_HASH",
             default="false",
             description="pkinit: also recover the NT hash by UnPAC-the-hash (true/false).",

@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ce2t.application.options import boolean_option
-from ce2t.exceptions import ConfigurationError, ObjectMissingError, TransportError
+from ce2t.exceptions import CE2TError, ConfigurationError, ObjectMissingError, TransportError
 from ce2t.modules.base import ModuleResult, ModuleRunContext
 from ce2t.transport.ldap_write import AttributeValues, Ldap3DirectoryWriter
 from ce2t.workspace.store import DirectoryModification
@@ -77,6 +77,27 @@ def restore_record(
     if created:
         return [f"{record.object_name} deleted again (record #{record.id})."]
     return [f"{record.object_name} restored to its recorded values (record #{record.id})."]
+
+
+def report_restore_after_error(
+    context: ModuleRunContext,
+    writer: Ldap3DirectoryWriter,
+    record: DirectoryModification,
+) -> None:
+    """Report cleanup immediately while the caller preserves its original exception."""
+    try:
+        messages = restore_record(context, writer, record)
+    except Exception as exc:
+        # Persistence can fail after the LDAP operation as well. Do not replace the
+        # original request error with the cleanup error, or claim restoration succeeded.
+        detail = str(exc) if isinstance(exc, CE2TError) else type(exc).__name__
+        messages = [
+            f"[WARNING]: Restoration of {record.object_name} could not be confirmed "
+            f"({detail}). Check record #{record.id} with show rollbacks; "
+            f"recorded recovery: {describe_record(record)}"
+        ]
+    for message in messages:
+        context.progress(message)
 
 
 def describe_record(record: DirectoryModification) -> str:

@@ -1,10 +1,3 @@
-"""Authenticates with an issued certificate and reports the identity the domain maps it to.
-
-METHOD schannel binds to LDAPS with the client certificate and reads back the mapped DN. METHOD
-pkinit performs an RFC 4556 AS exchange to obtain a TGT, written as a ccache; with RECOVER_NT_HASH
-it also recovers the account's NT hash by UnPAC-the-hash. Per the credential policy, the TGT and NT
-hash are written to operator-chosen paths and never rendered in the result.
-"""
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -12,7 +5,7 @@ from pathlib import Path
 
 from ce2t.application.options import boolean_option
 from ce2t.application.outputs import create_private
-from ce2t.codecs.certificate import describe, load_certificate_der, load_pfx, load_pfx_der
+from ce2t.codecs.certificate import describe, load_pfx, load_pfx_der
 from ce2t.exceptions import ConfigurationError
 from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings
@@ -65,7 +58,6 @@ class CertAuthService:
         want_nt_hash = boolean_option(context.values, "RECOVER_NT_HASH", default=False)
         certificate_der, key_der = _load(context, load_pfx_der)
         username = _principal(certificate_der)
-        kdc_certificate_der = _load_kdc_certificate(context)
 
         ccache_path = _required_path(context, "OUTPUT")
         hash_path = _required_path(context, "CREDENTIAL_OUTPUT") if want_nt_hash else None
@@ -85,7 +77,6 @@ class CertAuthService:
                 certificate_der,
                 key_der,
                 username,
-                kdc_certificate_der,
                 address=settings.dc_ip,
                 want_nt_hash=want_nt_hash,
             )
@@ -162,17 +153,3 @@ def _required_path(context: ModuleRunContext, option: str) -> Path:
     if not value:
         raise ConfigurationError(f"METHOD pkinit requires {option}")
     return Path(value).expanduser()
-
-
-def _load_kdc_certificate(context: ModuleRunContext) -> bytes:
-    """Load optional KDC_CERT; without it, the KDC reply is not authenticated."""
-    value = context.values.get("KDC_CERT", "").strip()
-    if not value:
-        return b""
-    path = Path(value).expanduser()
-    try:
-        return load_certificate_der(path.read_bytes())
-    except OSError as exc:
-        raise ConfigurationError(f"KDC_CERT could not be read: {path}") from exc
-    except ValueError as exc:
-        raise ConfigurationError(f"KDC_CERT is not a PEM or DER certificate: {path}") from exc

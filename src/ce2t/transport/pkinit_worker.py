@@ -1,10 +1,3 @@
-"""Isolated PKINIT worker: JSON payload on stdin, JSON result on stdout.
-
-Runs the whole Kerberos exchange out of the main process, as the MS-ICPR and CA-policy workers
-do. It obtains a TGT by PKINIT (RFC 4556) and, only when asked, recovers the account's NT hash by
-UnPAC-the-hash: a user-to-user TGS-REQ to self whose PAC carries the PKINIT credential buffer.
-"""
-
 from __future__ import annotations
 
 import datetime
@@ -31,7 +24,6 @@ def obtain_credentials(payload: dict[str, Any]) -> dict[str, Any]:
     client = Principal(payload["username"], type=constants.PrincipalNameType.NT_PRINCIPAL.value)
     certificate_der = bytes.fromhex(payload["certificate"])
     private_key = pkinit.load_private_key(bytes.fromhex(payload["key"]))
-    kdc_certificate_der = bytes.fromhex(payload.get("kdc_certificate") or "")
 
     diffie_hellman = pkinit.DiffieHellman()
     nonce = secrets.randbits(KERBEROS_NONCE_BITS)
@@ -51,11 +43,10 @@ def obtain_credentials(payload: dict[str, Any]) -> dict[str, Any]:
     reply = sendReceive(encoder.encode(as_req), domain, kdc_host)
     as_rep = decoder.decode(reply, asn1Spec=AS_REP())[0]
 
-    # Bind the reply to our fresh nonce; authenticate it against the KDC cert when one is pinned.
+    # Bind the reply to our fresh nonce. KDC certificate/signature verification is not used.
     server_public = pkinit.parse_pa_pk_as_rep(
         kerberos.pk_as_rep_value(as_rep),
         expected_nonce=nonce,
-        kdc_certificate_der=kdc_certificate_der,
     )
     shared_secret = diffie_hellman.shared_secret(server_public)
     cipher = _enctype_table[int(as_rep["enc-part"]["etype"])]

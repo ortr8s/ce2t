@@ -1,20 +1,8 @@
-"""PKINIT (RFC 4556) request building and reply parsing; no network or directory access.
-
-impacket 0.13 carries the AS-REQ/AS-REP ASN.1 and the Kerberos crypto tables but none of the
-PKINIT pre-authentication machinery, so this module supplies it: the PA-PK-AS-REQ padata (a CMS
-SignedData over an AuthPack, with an ephemeral Diffie-Hellman public value), the PA-PK-AS-REP
-parser, and the RFC 4556 key derivation that turns the shared DH secret into the AS reply key.
-"""
-
 from __future__ import annotations
 
-import datetime
 import hashlib
-import hmac
 import os
 
-from cryptography import x509
-from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509 import load_der_x509_certificate
@@ -28,23 +16,14 @@ from ce2t.models.constants import (
     CMS_MESSAGE_DIGEST_OID,
     CMS_SIGNED_DATA_OID,
     DH_PUBLIC_NUMBER_OID,
-    KDC_AUTH_OID,
     MODP_1024_BYTES,
     MODP_1024_G,
     MODP_1024_P,
     MODP_1024_Q,
     PKINIT_AUTHDATA_OID,
     PKINIT_DHKEYDATA_OID,
-    RSA_ENCRYPTION_OID,
-    SERVER_AUTH_OID,
-    SHA1_OID,
-    SHA1_WITH_RSA_OID,
     SHA256_OID,
     SHA256_WITH_RSA_OID,
-    SHA384_OID,
-    SHA384_WITH_RSA_OID,
-    SHA512_OID,
-    SHA512_WITH_RSA_OID,
 )
 
 
@@ -187,97 +166,6 @@ def _decode_complete(data: bytes, spec):  # type: ignore[no-untyped-def]
     return value
 
 
-def validate_kdc_certificate(certificate_der: bytes) -> rsa.RSAPublicKey:
-    """Validate a KDC certificate pinned out of band to the intended KDC/realm.
-
-    Does not build CA trust paths or trust certificates supplied by CMS.
-    """
-    cert = load_der_x509_certificate(certificate_der)
-    now = datetime.datetime.now(datetime.UTC)
-    if not cert.not_valid_before_utc <= now <= cert.not_valid_after_utc:
-        raise ValueError("Pinned KDC certificate is outside its validity period")
-    supported_critical = (
-        x509.BasicConstraints,
-        x509.KeyUsage,
-        x509.ExtendedKeyUsage,
-        x509.SubjectAlternativeName,
-    )
-    for extension in cert.extensions:
-        if extension.critical and not isinstance(extension.value, supported_critical):
-            raise ValueError("Unsupported critical KDC certificate extension")
-    try:
-        if not cert.extensions.get_extension_for_class(x509.KeyUsage).value.digital_signature:
-            raise ValueError("KDC certificate cannot sign")
-    except x509.ExtensionNotFound:
-        pass
-    try:
-        eku = cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
-    except x509.ExtensionNotFound as exc:
-        raise ValueError("KDC certificate has no extended key usage") from exc
-    # RFC 4556 KDC authentication; Windows also uses Server Authentication (Appendix C).
-    if not any(x509.ObjectIdentifier(oid) in eku for oid in (KDC_AUTH_OID, SERVER_AUTH_OID)):
-        raise ValueError("Certificate is not suitable for KDC authentication")
-    public_key = cert.public_key()
-    if not isinstance(public_key, rsa.RSAPublicKey):
-        raise ValueError("Only RSA KDC signature keys are supported")
-    return public_key
-
-
-def _verify_kdc_signed_data(signed_data, certificate_der: bytes) -> bytes:  # type: ignore[no-untyped-def]
-    public_key = validate_kdc_certificate(certificate_der)
-    encap = signed_data["encapContentInfo"]
-    if str(encap["eContentType"]) != PKINIT_DHKEYDATA_OID:
-        raise ValueError("PA-PK-AS-REP does not carry DH key data")
-    content = bytes(encap["eContent"])
-    if len(signed_data["signerInfos"]) != 1:
-        raise ValueError("Expected one KDC signer")
-    signer = signed_data["signerInfos"][0]
-    if signer["sid"].getName() != "issuerAndSerialNumber" or (
-        der_encode(signer["sid"]["issuerAndSerialNumber"])
-        != der_encode(_issuer_and_serial(certificate_der))
-    ):
-        raise ValueError("KDC signer does not match the pinned certificate")
-    algorithms = {
-        SHA1_OID: (hashes.SHA1(), SHA1_WITH_RSA_OID),  # noqa: S303 - verify legacy KDC sigs
-        SHA256_OID: (hashes.SHA256(), SHA256_WITH_RSA_OID),
-        SHA384_OID: (hashes.SHA384(), SHA384_WITH_RSA_OID),
-        SHA512_OID: (hashes.SHA512(), SHA512_WITH_RSA_OID),
-    }
-    digest_oid = str(signer["digestAlgorithm"]["algorithm"])
-    if digest_oid not in algorithms:
-        raise ValueError("Unsupported KDC digest algorithm")
-    algorithm, signature_oid = algorithms[digest_oid]
-    if str(signer["signatureAlgorithm"]["algorithm"]) not in (RSA_ENCRYPTION_OID, signature_oid):
-        raise ValueError("Unsupported KDC signature algorithm")
-    if digest_oid not in {str(a["algorithm"]) for a in signed_data["digestAlgorithms"]}:
-        raise ValueError("KDC digest algorithm is absent from SignedData")
-    attributes = rfc5652.SignedAttributes()
-    values = {}
-    for index, attribute in enumerate(signer["signedAttrs"]):
-        oid = str(attribute["attrType"])
-        if oid in values or len(attribute["attrValues"]) != 1:
-            raise ValueError("Duplicate or multi-valued KDC signed attribute")
-        values[oid] = bytes(attribute["attrValues"][0])
-        attributes.setComponentByPosition(index, attribute)
-    if CMS_CONTENT_TYPE_OID not in values or CMS_MESSAGE_DIGEST_OID not in values:
-        raise ValueError("Missing KDC signed attributes")
-    content_type = _decode_complete(values[CMS_CONTENT_TYPE_OID], univ.ObjectIdentifier())
-    digest = _decode_complete(values[CMS_MESSAGE_DIGEST_OID], univ.OctetString())
-    hasher = hashes.Hash(algorithm)
-    hasher.update(content)
-    if str(content_type) != PKINIT_DHKEYDATA_OID or not hmac.compare_digest(
-        bytes(digest), hasher.finalize()
-    ):
-        raise ValueError("KDC signed content digest or type does not match")
-    try:
-        public_key.verify(
-            bytes(signer["signature"]), der_encode(attributes), padding.PKCS1v15(), algorithm
-        )
-    except InvalidSignature as exc:
-        raise ValueError("KDC signature verification failed") from exc
-    return content
-
-
 def _dh_key_content(signed_data) -> bytes:  # type: ignore[no-untyped-def]
     """The KDCDHKeyInfo bytes from a SignedData, without authenticating the signer."""
     encap = signed_data["encapContentInfo"]
@@ -286,12 +174,10 @@ def _dh_key_content(signed_data) -> bytes:  # type: ignore[no-untyped-def]
     return bytes(encap["eContent"])
 
 
-def parse_pa_pk_as_rep(
-    padata_value: bytes, *, expected_nonce: int, kdc_certificate_der: bytes = b""
-) -> int:
-    """Return the KDC's DH public value after validating it and the request nonce.
+def parse_pa_pk_as_rep(padata_value: bytes, *, expected_nonce: int) -> int:
+    """Read the KDC's DH public value and check the reply format and request nonce.
 
-    Authenticate the CMS signature only when kdc_certificate_der supplies a pin.
+    The KDC certificate and CMS signature are not verified.
     """
     reply = _decode_complete(padata_value, _PaPkAsRep())
     if reply.getName() != "dhInfo":
@@ -304,10 +190,7 @@ def parse_pa_pk_as_rep(
     if str(content_info["contentType"]) != CMS_SIGNED_DATA_OID:
         raise ValueError("Expected KDC CMS SignedData")
     signed_data = _decode_complete(bytes(content_info["content"]), rfc5652.SignedData())
-    if kdc_certificate_der:
-        content = _verify_kdc_signed_data(signed_data, kdc_certificate_der)
-    else:
-        content = _dh_key_content(signed_data)
+    content = _dh_key_content(signed_data)
     key_info = _decode_complete(content, _KdcDhKeyInfo())
     if key_info["dhKeyExpiration"].hasValue() or int(key_info["nonce"]) != expected_nonce:
         raise ValueError("KDC DH nonce does not match the fresh request")

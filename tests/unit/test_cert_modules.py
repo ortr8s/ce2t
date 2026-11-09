@@ -387,22 +387,16 @@ class FakePkinit:
         self.calls: list[dict] = []
 
     def authenticate(
-        self, settings, certificate_der, key_der, username, kdc_certificate_der=b"", **kwargs
+        self, settings, certificate_der, key_der, username, **kwargs
     ) -> PkinitResult:
         assert certificate_der[:1] == b"\x30"  # DER, not PEM
-        self.calls.append({"username": username, "kdc": kdc_certificate_der, **kwargs})
+        self.calls.append({"username": username, **kwargs})
         return self.result
 
 
 def _pkinit_service(result: PkinitResult) -> tuple[CertAuthService, FakePkinit]:
     fake = FakePkinit(result)
     return CertAuthService(FakeAuthenticator(CertificateIdentity(True)), fake), fake
-
-
-def _kdc_cert(tmp_path: Path) -> Path:
-    path = tmp_path / "kdc.crt"
-    path.write_bytes(self_sign(build_request("dc")[0]))
-    return path
 
 
 def _pkinit_values(tmp_path: Path, **overrides: str) -> dict[str, str]:
@@ -429,8 +423,6 @@ def test_pkinit_writes_the_tgt_as_a_private_ccache(tmp_path: Path) -> None:
     # The authenticated principal is the certificate's UPN local part, not the operator.
     assert fake.calls[0]["username"] == "administrator"
     assert fake.calls[0]["want_nt_hash"] is False
-    # No KDC certificate pinned by default: the reply is not authenticated against one.
-    assert fake.calls[0]["kdc"] == b""
     # The KDC is reached by address, so PKINIT does not depend on resolving the DC name.
     assert fake.calls[0]["address"] == SETTINGS.dc_ip
 
@@ -527,23 +519,6 @@ def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeyp
     assert all(handle.closed for handle in handles)
     assert not hash_file.exists()
     assert ccache.exists() is (failed_label == "CREDENTIAL_OUTPUT")
-
-
-def test_pkinit_pins_the_kdc_certificate_when_provided(tmp_path: Path) -> None:
-    service, fake = _pkinit_service(PkinitResult(True, identity="u@E", ccache=b"c"))
-    context = _context(
-        tmp_path,
-        _pkinit_values(
-            tmp_path, OUTPUT=str(tmp_path / "tgt.ccache"), KDC_CERT=str(_kdc_cert(tmp_path))
-        ),
-    )
-    try:
-        result = service.run(context)
-    finally:
-        context.workspace.close()
-
-    assert result.status == "ok"
-    assert fake.calls[0]["kdc"][:1] == b"\x30"  # the pinned certificate, passed as DER
 
 
 def test_pkinit_nt_hash_is_written_to_the_credential_output(tmp_path: Path) -> None:

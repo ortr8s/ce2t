@@ -1,4 +1,3 @@
-"""Authenticates with a client certificate: Schannel over LDAPS, or PKINIT against the KDC."""
 from __future__ import annotations
 
 import json
@@ -29,7 +28,6 @@ class PkinitAuthenticator:
         certificate_der: bytes,
         key_der: bytes,
         username: str,
-        kdc_certificate_der: bytes = b"",
         *,
         address: str = "",
         want_nt_hash: bool = False,
@@ -43,7 +41,6 @@ class PkinitAuthenticator:
                 "username": username,
                 "certificate": certificate_der.hex(),
                 "key": key_der.hex(),
-                "kdc_certificate": kdc_certificate_der.hex(),
                 "want_nthash": want_nt_hash,
             }
         )

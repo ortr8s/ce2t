@@ -196,30 +196,11 @@ def test_diffie_hellman_shared_secret_is_symmetric_and_modulus_sized() -> None:
     assert len(client.shared_secret(server.public)) == 128  # 1024-bit modulus
 
 
-def test_reply_parse_authenticates_the_kdc_and_recovers_the_dh_public_value() -> None:
+def test_reply_parse_recovers_the_dh_public_value() -> None:
     kdc_cert, kdc_key = _kdc_cert_and_key()
     server = pkinit.DiffieHellman()
     reply = _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=777)
-    assert (
-        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=777, kdc_certificate_der=kdc_cert)
-        == server.public
-    )
-
-
-def test_reply_parse_without_a_pinned_cert_skips_authentication() -> None:
-    kdc_cert, kdc_key = _kdc_cert_and_key()
-    server = pkinit.DiffieHellman()
-    reply = _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=11)
-    # No kdc_certificate_der: the signer is not authenticated, but the DH value still parses.
-    assert pkinit.parse_pa_pk_as_rep(reply, expected_nonce=11) == server.public
-
-
-def test_reply_parse_without_a_pinned_cert_still_binds_the_nonce() -> None:
-    kdc_cert, kdc_key = _kdc_cert_and_key()
-    server = pkinit.DiffieHellman()
-    reply = _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=1)
-    with pytest.raises(ValueError, match="nonce"):
-        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=2)
+    assert pkinit.parse_pa_pk_as_rep(reply, expected_nonce=777) == server.public
 
 
 def test_reply_parse_rejects_a_nonce_that_does_not_match_the_request() -> None:
@@ -227,42 +208,36 @@ def test_reply_parse_rejects_a_nonce_that_does_not_match_the_request() -> None:
     server = pkinit.DiffieHellman()
     reply = _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=1)
     with pytest.raises(ValueError, match="nonce"):
-        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=2, kdc_certificate_der=kdc_cert)
+        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=2)
 
 
-def test_reply_parse_rejects_a_signature_from_a_different_kdc_certificate() -> None:
-    kdc_cert, kdc_key = _kdc_cert_and_key()
-    other_cert, _ = _kdc_cert_and_key()
-    server = pkinit.DiffieHellman()
-    reply = _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=5)
-    # Pinned to a different certificate than the one that signed the reply.
-    with pytest.raises(ValueError, match="signer does not match"):
-        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=5, kdc_certificate_der=other_cert)
-
-
-def test_reply_parse_rejects_a_tampered_dh_value() -> None:
+def test_reply_parse_does_not_verify_the_kdc_signature() -> None:
     kdc_cert, kdc_key = _kdc_cert_and_key()
     server = pkinit.DiffieHellman()
-    reply = bytearray(_signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=9))
-    reply[-1] ^= 0xFF  # corrupt the signed KDCDHKeyInfo after signing
-    with pytest.raises(ValueError, match="signature verification failed"):
-        pkinit.parse_pa_pk_as_rep(bytes(reply), expected_nonce=9, kdc_certificate_der=kdc_cert)
+    reply, _ = der_decode(
+        _signed_dh_reply(kdc_cert, kdc_key, server.public, nonce=9),
+        asn1Spec=pkinit._PaPkAsRep(),
+    )
+    content, _ = der_decode(bytes(reply["dhInfo"]["dhSignedData"]), asn1Spec=rfc5652.ContentInfo())
+    signed, _ = der_decode(bytes(content["content"]), asn1Spec=rfc5652.SignedData())
+    signed["signerInfos"][0]["signature"] = b"invalid signature"
+    content["content"] = der_encode(signed)
+    reply["dhInfo"]["dhSignedData"] = der_encode(content)
+    assert pkinit.parse_pa_pk_as_rep(der_encode(reply), expected_nonce=9) == server.public
 
 
-def test_reply_parse_rejects_a_certificate_without_the_kdc_eku() -> None:
-    non_kdc_cert, kdc_key = _cert_and_key()  # plain cert: no KDC/serverAuth EKU
+def test_reply_parse_does_not_require_a_kdc_certificate_eku() -> None:
+    non_kdc_cert, kdc_key = _cert_and_key()
     server = pkinit.DiffieHellman()
     reply = _signed_dh_reply(non_kdc_cert, kdc_key, server.public, nonce=3)
-    with pytest.raises(ValueError, match="extended key usage"):
-        pkinit.parse_pa_pk_as_rep(reply, expected_nonce=3, kdc_certificate_der=non_kdc_cert)
+    assert pkinit.parse_pa_pk_as_rep(reply, expected_nonce=3) == server.public
 
 
 def test_reply_parse_rejects_the_rsa_transport_form() -> None:
-    kdc_cert, _ = _kdc_cert_and_key()
     reply = pkinit._PaPkAsRep()
     reply["encKeyPack"] = b"\x00\x01"
     with pytest.raises(ValueError, match="Diffie-Hellman"):
-        pkinit.parse_pa_pk_as_rep(der_encode(reply), expected_nonce=1, kdc_certificate_der=kdc_cert)
+        pkinit.parse_pa_pk_as_rep(der_encode(reply), expected_nonce=1)
 
 
 def test_octetstring2key_length_and_determinism() -> None:
