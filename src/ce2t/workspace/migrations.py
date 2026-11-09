@@ -243,3 +243,24 @@ SCHEMA_V8 = """
 ALTER TABLE directory_modifications
     ADD COLUMN operation TEXT NOT NULL DEFAULT 'modify';
 """
+
+SCHEMA_V9 = """
+CREATE TABLE IF NOT EXISTS ca_modifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    module_name TEXT NOT NULL,
+    ca_id TEXT NOT NULL,
+    domain TEXT NOT NULL COLLATE NOCASE,
+    ca_name TEXT NOT NULL COLLATE NOCASE,
+    ca_host TEXT NOT NULL COLLATE NOCASE,
+    address TEXT NOT NULL,
+    actor_sid TEXT NOT NULL,
+    original BLOB NOT NULL,
+    applied BLOB NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('planned', 'applied', 'restored', 'restore_failed')),
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ca_modifications_open
+    ON ca_modifications(domain, ca_host, ca_name) WHERE state != 'restored';
+"""

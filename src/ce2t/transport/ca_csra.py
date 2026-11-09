@@ -35,6 +35,16 @@ class GetCASecurityResponse(DCOMANSWER):  # type: ignore[misc]
     structure = (("pctbSD", CertBlob), ("ErrorCode", ULONG))
 
 
+class SetCASecurity(DCOMCALL):  # type: ignore[misc]
+    # MS-CSRA 3.1.4.2.7; pctbSD is a top-level [ref] CERTTRANSBLOB.
+    opnum = 37
+    structure = (("pwszAuthority", LPWSTR), ("pctbSD", CertBlob))
+
+
+class SetCASecurityResponse(DCOMANSWER):  # type: ignore[misc]
+    structure = (("ErrorCode", ULONG),)
+
+
 class GetOfficerRights(DCOMCALL):  # type: ignore[misc]
     opnum = 42
     structure = (("pwszAuthority", LPWSTR),)

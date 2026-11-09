@@ -42,7 +42,7 @@ def test_nothing_recorded_is_reported_and_writes_nothing(tmp_path: Path) -> None
     finally:
         context.workspace.close()
     assert result.status == "ok"
-    assert result.messages == ("No unrestored directory modifications are recorded.",)
+    assert result.messages == ("No unrestored modifications are recorded.",)
     assert FakeWriter.last is None
 
 
@@ -58,7 +58,7 @@ def test_the_dry_run_lists_the_records_without_restoring(tmp_path: Path) -> None
     assert result.status == "dry-run"
     assert FakeWriter.last is None
     joined = "\n".join(result.messages)
-    assert "1 unrestored directory modification(s)" in joined
+    assert "1 unrestored modification(s)" in joined
     assert f"{CERTIFICATE_NAME_FLAG_ATTRIBUTE}=0" in joined
     assert result.messages[-1] == "Set DRY_RUN false to restore them."
 

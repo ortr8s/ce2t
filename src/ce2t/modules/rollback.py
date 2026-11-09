@@ -6,7 +6,7 @@ from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunC
 
 class RollbackModule(BaseModule):
     name = "exploit/rollback"
-    description = "Restore the directory modifications listed by show rollbacks"
+    description = "Restore the directory and CA modifications listed by show rollbacks"
     options = (
         ModuleOption(
             name="DRY_RUN",

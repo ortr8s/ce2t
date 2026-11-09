@@ -43,6 +43,7 @@ from ce2t.workspace.migrations import (
     SCHEMA_V6,
     SCHEMA_V7,
     SCHEMA_V8,
+    SCHEMA_V9,
 )
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -115,6 +116,25 @@ class DirectoryModification:
     detail: str
     created_at: str
     operation: str = "modify"
+
+
+@dataclass(frozen=True, slots=True)
+class CAModification:
+    """Original and intended full CA security descriptors, committed before RPC."""
+
+    id: int
+    module_name: str
+    ca_id: str
+    domain: str
+    ca_name: str
+    ca_host: str
+    address: str
+    actor_sid: str
+    original: bytes
+    applied: bytes
+    state: str
+    detail: str
+    created_at: str
 
 
 def _modification_values(payload: str) -> dict[str, tuple[str, ...] | None]:
@@ -190,6 +210,10 @@ class WorkspaceDatabase:
                     self._connection.execute(
                         "INSERT INTO schema_migrations(version) VALUES (8)"
                     )
+                self._connection.executescript(SCHEMA_V9)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (9)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -985,6 +1009,52 @@ class WorkspaceDatabase:
             )
             for row in rows
         )
+
+    def record_ca_modification(
+        self, *, module_name: str, ca_id: str, domain: str, ca_name: str,
+        ca_host: str, address: str, actor_sid: str, original: bytes, applied: bytes,
+    ) -> CAModification:
+        parse_policy_acl(original)
+        parse_policy_acl(applied)
+        try:
+            with self._connection:
+                cursor = self._connection.execute(
+                    """
+                    INSERT INTO ca_modifications(
+                        module_name, ca_id, domain, ca_name, ca_host, address,
+                        actor_sid, original, applied, state
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                    """,
+                    (module_name, ca_id, domain, ca_name, ca_host, address,
+                     actor_sid, original, applied),
+                )
+            return next(record for record in self.open_ca_modifications()
+                        if record.id == cursor.lastrowid)
+        except sqlite3.Error as exc:
+            raise WorkspaceError(
+                "Could not record CA modification; check for an open record on this CA"
+            ) from exc
+
+    def update_ca_modification(self, identifier: int, state: str, detail: str = "") -> None:
+        if state not in MODIFICATION_STATES:
+            raise WorkspaceError(f"Unknown modification state: {state}")
+        try:
+            with self._connection:
+                self._connection.execute(
+                    """UPDATE ca_modifications
+                       SET state = ?, detail = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                    (state, detail, identifier),
+                )
+        except sqlite3.Error as exc:
+            raise WorkspaceError("Could not update the CA modification record") from exc
+
+    def open_ca_modifications(self) -> tuple[CAModification, ...]:
+        rows = self._connection.execute(
+            """SELECT id, module_name, ca_id, domain, ca_name, ca_host, address,
+                      actor_sid, original, applied, state, detail, created_at
+               FROM ca_modifications WHERE state != 'restored' ORDER BY id"""
+        ).fetchall()
+        return tuple(CAModification(*row) for row in rows)
 
     def close(self) -> None:
         self._connection.close()

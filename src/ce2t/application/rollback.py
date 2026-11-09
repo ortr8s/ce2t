@@ -2,45 +2,58 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ce2t.application.ca_rollback import describe_ca_record, restore_ca_record
 from ce2t.application.options import boolean_option
 from ce2t.exceptions import CE2TError, ConfigurationError, ObjectMissingError, TransportError
 from ce2t.modules.base import ModuleResult, ModuleRunContext
+from ce2t.transport.ca_security import CASecurityTransport
 from ce2t.transport.ldap_write import AttributeValues, Ldap3DirectoryWriter
 from ce2t.workspace.store import DirectoryModification
 
 
 class RollbackService:
     def __init__(
-        self, writer_factory: type[Ldap3DirectoryWriter] = Ldap3DirectoryWriter
+        self,
+        writer_factory: type[Ldap3DirectoryWriter] = Ldap3DirectoryWriter,
+        transport_factory: type[CASecurityTransport] = CASecurityTransport,
     ) -> None:
         self._writer_factory = writer_factory
+        self._transport_factory = transport_factory
 
     def run(self, context: ModuleRunContext) -> ModuleResult:
         if context.credentials is None or context.connection is None:
             raise ConfigurationError("Restoring a modification needs the connected session")
         records = context.workspace.open_modifications()
-        if not records:
+        ca_records = context.workspace.open_ca_modifications()
+        if not records and not ca_records:
             return ModuleResult(
                 status="ok",
-                messages=("No unrestored directory modifications are recorded.",),
+                messages=("No unrestored modifications are recorded.",),
             )
         messages = [
-            f"{len(records)} unrestored directory modification(s) recorded in this workspace:"
+            f"{len(records) + len(ca_records)} unrestored modification(s) recorded in this "
+            "workspace:"
         ]
         messages.extend(
             f"  #{record.id} {record.object_name} by {record.module_name} at "
             f"{record.created_at} ({record.state}): {describe_record(record)}"
             for record in records
         )
+        messages.extend(f"  {describe_ca_record(record)}" for record in ca_records)
         if boolean_option(context.values, "DRY_RUN", default=True):
             messages.append("Set DRY_RUN false to restore them.")
             return ModuleResult(status="dry-run", messages=tuple(messages))
 
-        with self._writer_factory(context.connection, context.credentials) as writer:
-            # Newest first: several records on one object stack, and the oldest holds the
-            # values the object had before any of them was applied.
-            for record in reversed(records):
-                messages.extend(restore_record(context, writer, record))
+        if records:
+            with self._writer_factory(context.connection, context.credentials) as writer:
+                # Newest first: several records on one object stack, and the oldest holds the
+                # values the object had before any of them was applied.
+                for record in reversed(records):
+                    messages.extend(restore_record(context, writer, record))
+        if ca_records:
+            transport = self._transport_factory()
+            for ca_record in ca_records:
+                messages.extend(restore_ca_record(context, transport, ca_record))
         failed = any(message.startswith("[WARNING]") for message in messages)
         return ModuleResult(status="error" if failed else "ok", messages=tuple(messages))
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ce2t.application.ca_rollback import describe_ca_record
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.rollback import describe_record
 from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
@@ -247,14 +248,15 @@ class ShowCommand(Command):
                 self.renderer.message(f"{option.name:<14} {value:<28} from {source}")
 
     def _show_rollbacks(self) -> None:
-        """Directory changes this workspace recorded and has not restored."""
+        """Directory and CA changes this workspace recorded and has not restored."""
         records = self.context.workspace.open_modifications()
-        if not records:
-            self.renderer.message("No unrestored directory modifications are recorded.")
+        ca_records = self.context.workspace.open_ca_modifications()
+        if not records and not ca_records:
+            self.renderer.message("No unrestored modifications are recorded.")
             return
         self.renderer.message(
-            f"[WARNING]: {len(records)} unrestored directory modification(s) recorded in "
-            f"workspace '{self.context.workspace_name}'",
+            f"[WARNING]: {len(records) + len(ca_records)} unrestored modification(s) recorded "
+            f"in workspace '{self.context.workspace_name}'",
             "yellow",
         )
         for record in records:
@@ -263,6 +265,13 @@ class ShowCommand(Command):
                 f"{record.object_name}\n    {record.distinguished_name}\n"
                 f"    undo: {describe_record(record)}"
                 + (f"\n    detail: {record.detail}" if record.detail else "")
+            )
+        for ca_record in ca_records:
+            self.renderer.message(
+                f"#{ca_record.id} {ca_record.state} {ca_record.created_at} "
+                f"{ca_record.module_name} {ca_record.ca_name} on {ca_record.ca_host}\n"
+                f"    undo: {describe_ca_record(ca_record)}"
+                + (f"\n    detail: {ca_record.detail}" if ca_record.detail else "")
             )
 
     def _show_finding(self, finding_id: str) -> None:
