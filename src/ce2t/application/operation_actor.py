@@ -13,7 +13,7 @@ def resolve_operation_actor(context: ModuleRunContext, domain: DomainInfo) -> Pr
     username = context.credentials.username
     context.progress(f"Refreshing the connected actor and group membership for {username}")
     try:
-        actor, errors = PrincipalResolver(context.directory, domain).resolve_current(
+        actor, errors = PrincipalResolver(context.require_directory(), domain).resolve_current(
             username, require_token_groups=True
         )
     except (CollectionError, TransportError) as exc:

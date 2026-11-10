@@ -68,7 +68,7 @@ class CAPublicationService:
             "CN=Certificate Templates,CN=Public Key Services,CN=Services,"
             + snapshot.domain.configuration_naming_context
         )
-        templates = context.directory.search(
+        templates = context.require_directory().search(
             base, f"(&(objectClass=pKICertificateTemplate)(cn={escape_filter_chars(name)}))",
             ["cn", "msPKI-Cert-Template-OID"],
         )

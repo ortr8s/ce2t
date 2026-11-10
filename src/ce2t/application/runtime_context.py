@@ -260,6 +260,21 @@ class RuntimeContext:
             progress=progress,
         )
 
+    def independent_run_context(
+        self, progress: Callable[[str], None] = lambda _: None,
+    ) -> ModuleRunContext:
+        """Use current connection options without borrowing the assessment identity/session."""
+        settings = self.connection_settings()
+        return ModuleRunContext(
+            directory=None,
+            domain=settings.domain,
+            username="",
+            workspace=self.workspace,
+            values=dict(self.module_values),
+            connection=settings,
+            progress=progress,
+        )
+
     def close(self) -> None:
         self.session_manager.disconnect()
         self.workspace.close()

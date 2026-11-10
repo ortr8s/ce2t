@@ -3,6 +3,7 @@ from __future__ import annotations
 from io import StringIO
 from pathlib import Path
 
+import pytest
 from rich.console import Console
 
 from ce2t.application.runtime_context import RuntimeContext
@@ -60,10 +61,13 @@ def test_secret_set_is_rejected_without_echoing_value(tmp_path: Path) -> None:
         context.close()
 
 
-def test_run_requires_explicit_connection(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "module", ["scan/all", "cert/request", "cert/retrieve", "cert/resubmit", "exploit/esc7"]
+)
+def test_run_requires_explicit_connection(tmp_path: Path, module: str) -> None:
     shell, context, output = _shell(tmp_path)
     try:
-        shell.dispatch("use scan/all")
+        shell.dispatch(f"use {module}")
         shell.dispatch("run")
         assert "Not connected; run connect first" in output.getvalue()
     finally:

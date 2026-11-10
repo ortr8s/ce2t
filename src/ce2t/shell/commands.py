@@ -125,26 +125,29 @@ class RunCommand(Command):
         module = self.context.current_module
         if module is None:
             raise ConfigurationError("No module selected")
-        if not self.context.session_manager.connected:
+        if module.requires_session and not self.context.session_manager.connected:
             raise ConfigurationError("Not connected; run connect first")
         # Recheck the bound finding: a rescan since binding may have superseded it.
         self.context.bind_finding_options()
         missing = module.validate(self.context.module_values)
         if missing:
             raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
-        domain = self.context.validate_session_identity()
-        if not self._confirm_workspace_domain(domain):
-            self.renderer.message(
-                "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
-            )
-            return True
-        credentials = self.context.session_manager.credentials_copy()
-        try:
-            result = module.run(
-                self.context.module_run_context(credentials, self.renderer.message)
-            )
-        finally:
-            credentials.clear()
+        if module.requires_session:
+            domain = self.context.validate_session_identity()
+            if not self._confirm_workspace_domain(domain):
+                self.renderer.message(
+                    "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
+                )
+                return True
+            credentials = self.context.session_manager.credentials_copy()
+            try:
+                result = module.run(
+                    self.context.module_run_context(credentials, self.renderer.message)
+                )
+            finally:
+                credentials.clear()
+        else:
+            result = module.run(self.context.independent_run_context(self.renderer.message))
         # Only an assessment replaces the active finding list; other modules leave it alone.
         if result.snapshot is not None:
             self.context.latest_findings = list(result.findings)
@@ -231,13 +234,21 @@ class ShowCommand(Command):
 
     def _show_options(self) -> None:
         self.renderer.message("Connection options", "bold")
+        independent = (
+            self.context.current_module is not None
+            and not self.context.current_module.requires_session
+        )
         self.renderer.print_options(
             [
-                (key, value or "-", *CONNECTION_OPTION_HELP[key])
+                (key, value or "-", "no", "Not used by this module.")
+                if independent and key in {"USERNAME", "AUTH_METHOD"}
+                else (key, value or "-", *CONNECTION_OPTION_HELP[key])
                 for key, value in self.context.connection_values.items()
             ]
         )
         self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
+        if independent:
+            self.renderer.message("No initial user identity or connect is required.")
         if self.context.current_module is not None:
             self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
             for option in self.context.current_module.options:

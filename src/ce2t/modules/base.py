@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
+from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot, ExploitPath, Finding
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.transport.interfaces import DirectoryTransport
@@ -39,7 +40,7 @@ class ModuleResult:
 
 @dataclass(frozen=True, slots=True)
 class ModuleRunContext:
-    directory: DirectoryTransport
+    directory: DirectoryTransport | None
     domain: str
     username: str
     workspace: WorkspaceDatabase
@@ -51,11 +52,17 @@ class ModuleRunContext:
     ca_address: str = ""
     progress: Callable[[str], None] = field(default=lambda _: None, repr=False)
 
+    def require_directory(self) -> DirectoryTransport:
+        if self.directory is None:
+            raise ConfigurationError("This operation requires an authenticated directory session")
+        return self.directory
+
 
 class BaseModule(ABC):
     name: str
     description: str
     options: tuple[ModuleOption, ...] = ()
+    requires_session: bool = True
     # ESC findings whose references bind_finding() knows how to turn into option values.
     preset_esc_ids: frozenset[str] = frozenset()
 

@@ -13,7 +13,7 @@ class ScanAllModule(BaseModule):
 
     def run(self, context: ModuleRunContext) -> ModuleResult:
         result = self._service.run(
-            context.directory,
+            context.require_directory(),
             context.domain,
             context.username,
             context.workspace,

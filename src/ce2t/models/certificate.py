@@ -32,15 +32,6 @@ class ResubmitOutcome:
 
 
 @dataclass(frozen=True, slots=True)
-class CertificateIdentity:
-    """Who the domain controller says the certificate is, if it accepted it at all."""
-
-    authenticated: bool
-    identity: str = ""
-    errors: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class PkinitResult:
     """A PKINIT exchange outcome; credential material must never appear in repr."""
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import stat
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,7 +21,6 @@ from ce2t.codecs.certificate import (
 )
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import (
-    CertificateIdentity,
     Disposition,
     EnrollmentOutcome,
     PkinitResult,
@@ -33,6 +33,7 @@ from ce2t.models.constants import (
 )
 from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
+from ce2t.transport.cert_auth import SchannelSession
 from ce2t.workspace.store import WorkspaceStore
 
 SETTINGS = ConnectionSettings(
@@ -333,14 +334,41 @@ def test_request_applies_the_matching_ca_address_override(tmp_path: Path) -> Non
     assert enroller.calls[0]["ca_host"] == "ca01.example.test"
 
 
-class FakeAuthenticator:
-    def __init__(self, identity: CertificateIdentity) -> None:
-        self.identity = identity
+class FakeSchannel:
+    def __init__(
+        self,
+        *,
+        authenticated: bool = True,
+        identity: str = "u:EXAMPLE\\administrator",
+        errors: tuple[str, ...] = (),
+        connection: object = None,
+    ) -> None:
+        self._session = SchannelSession(
+            authenticated=authenticated,
+            identity=identity,
+            base_dn="DC=example,DC=test",
+            connection=connection,
+            errors=errors,
+        )
 
-    def authenticate(self, settings, certificate_pem, key_pem) -> CertificateIdentity:
+    @contextmanager
+    def session(self, settings, certificate_pem, key_pem):
         assert certificate_pem.startswith(b"-----BEGIN CERTIFICATE-----")
         assert key_pem.startswith(b"-----BEGIN PRIVATE KEY-----")
-        return self.identity
+        yield self._session
+
+
+def _script(lines: list[str]):
+    """A shell reader that returns queued lines, then signals end of input."""
+    pending = iter(lines)
+
+    def read(_prompt: str) -> str:
+        try:
+            return next(pending)
+        except StopIteration:
+            raise EOFError from None
+
+    return read
 
 
 def _pfx(tmp_path: Path, password: str = "") -> Path:
@@ -350,12 +378,10 @@ def _pfx(tmp_path: Path, password: str = "") -> Path:
     return path
 
 
-def test_schannel_authentication_reports_the_mapped_identity(tmp_path: Path) -> None:
+def test_schannel_launches_an_ldap_shell_as_the_mapped_identity(tmp_path: Path) -> None:
     context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
     service = CertAuthService(
-        FakeAuthenticator(
-            CertificateIdentity(authenticated=True, identity="u:EXAMPLE\\administrator")
-        )
+        FakeSchannel(connection=object()), shell_reader=_script(["exit"])
     )
     try:
         result = service.run(context)
@@ -364,14 +390,12 @@ def test_schannel_authentication_reports_the_mapped_identity(tmp_path: Path) -> 
 
     assert result.status == "ok"
     assert "u:EXAMPLE\\administrator" in result.messages[0]
-    assert "no credential material was recovered" in result.messages[1]
+    assert "0 change(s)" in result.messages[0]
 
 
 def test_rejected_certificate_reports_an_error(tmp_path: Path) -> None:
     context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
-    service = CertAuthService(
-        FakeAuthenticator(CertificateIdentity(authenticated=False, errors=("rejected",)))
-    )
+    service = CertAuthService(FakeSchannel(authenticated=False, errors=("rejected",)))
     try:
         result = service.run(context)
     finally:
@@ -396,7 +420,7 @@ class FakePkinit:
 
 def _pkinit_service(result: PkinitResult) -> tuple[CertAuthService, FakePkinit]:
     fake = FakePkinit(result)
-    return CertAuthService(FakeAuthenticator(CertificateIdentity(True)), fake), fake
+    return CertAuthService(FakeSchannel(), fake), fake
 
 
 def _pkinit_values(tmp_path: Path, **overrides: str) -> dict[str, str]:
@@ -620,7 +644,7 @@ def test_unknown_method_is_rejected(tmp_path: Path) -> None:
     context = _context(tmp_path, {"PFX": str(_pfx(tmp_path)), "METHOD": "nonsense"})
     try:
         with pytest.raises(ConfigurationError, match="METHOD must be"):
-            CertAuthService(FakeAuthenticator(CertificateIdentity(True))).run(context)
+            CertAuthService(FakeSchannel()).run(context)
     finally:
         context.workspace.close()
 
@@ -629,7 +653,7 @@ def test_encrypted_pfx_without_a_passphrase_says_so(tmp_path: Path) -> None:
     context = _context(tmp_path, {"PFX": str(_pfx(tmp_path, "secret"))})
     try:
         with pytest.raises(ConfigurationError, match="set PFX_PASSWORD"):
-            CertAuthService(FakeAuthenticator(CertificateIdentity(True))).run(context)
+            CertAuthService(FakeSchannel()).run(context)
     finally:
         context.workspace.close()
 

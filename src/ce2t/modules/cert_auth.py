@@ -6,7 +6,11 @@ from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunC
 
 class CertAuthModule(BaseModule):
     name = "cert/auth"
-    description = "Authenticate with a certificate and report the identity it maps to"
+    requires_session = False
+    description = (
+        "Authenticate with a certificate: pkinit for a TGT, or schannel for an LDAP shell "
+        "as the mapped identity"
+    )
     options = (
         ModuleOption(name="PFX", required=True, description="PKCS#12 certificate and key file."),
         ModuleOption(
@@ -15,7 +19,10 @@ class CertAuthModule(BaseModule):
         ModuleOption(
             name="METHOD",
             default="schannel",
-            description="schannel (LDAPS client certificate) or pkinit (Kerberos TGT).",
+            description=(
+                "schannel (LDAPS client cert; opens an LDAP shell as the mapped identity) "
+                "or pkinit (Kerberos TGT)."
+            ),
         ),
         ModuleOption(
             name="OUTPUT", description="pkinit: path for the obtained TGT (ccache)."
