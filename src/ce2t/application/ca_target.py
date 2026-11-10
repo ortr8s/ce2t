@@ -1,9 +1,9 @@
 """Resolve a collected CA and the operator's matching address override."""
 from __future__ import annotations
 
+from ce2t.application.contract import ModuleRunContext
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
-from ce2t.modules.base import ModuleRunContext
 
 
 def workspace_authority(context: ModuleRunContext, name: str) -> CertificateAuthority:

@@ -3,9 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ce2t.application.ca_rollback import describe_ca_record, restore_ca_record
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.options import boolean_option
 from ce2t.exceptions import CE2TError, ConfigurationError, ObjectMissingError, TransportError
-from ce2t.modules.base import ModuleResult, ModuleRunContext
 from ce2t.transport.ca_security import CASecurityTransport
 from ce2t.transport.ldap_write import AttributeValues, Ldap3DirectoryWriter
 from ce2t.workspace.store import DirectoryModification

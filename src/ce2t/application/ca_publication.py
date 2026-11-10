@@ -5,13 +5,13 @@ from ldap3.utils.conv import escape_filter_chars
 from ce2t.analysis.ca_policy_access import ca_service_access
 from ce2t.application.ca_change import apply_ca_change
 from ce2t.application.ca_target import authority_address, workspace_authority
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.operation_actor import resolve_operation_actor
 from ce2t.application.options import boolean_option
 from ce2t.codecs.ca_templates import encode_templates, parse_templates, same_templates
 from ce2t.enumeration.normalization import string_value
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.constants import CA_ACCESS_ADMIN
-from ce2t.modules.base import ModuleResult, ModuleRunContext
 from ce2t.transport.ca_security import CASecurityTarget, CASecurityTransport
 
 

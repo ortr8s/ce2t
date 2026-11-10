@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
+from ce2t.shell.session_context import RuntimeContext
 
 
 def test_sensitive_options_cannot_enter_context(tmp_path: Path) -> None:

@@ -6,10 +6,10 @@ import pytest
 from test_cert_modules import _context
 
 from ce2t.application.cert_resubmit import CertResubmitService
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import ResubmitOutcome
+from ce2t.shell.session_context import RuntimeContext
 
 
 class FakeAdministrator:

@@ -3,8 +3,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
+from ce2t.application.contract import ModuleRunContext
 from ce2t.exceptions import CE2TError, TransportError
-from ce2t.modules.base import ModuleRunContext
 from ce2t.workspace.store import CAModification
 
 

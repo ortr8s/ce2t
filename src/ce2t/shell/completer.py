@@ -5,8 +5,8 @@ from collections.abc import Iterable
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.shell.command_registry import CommandRegistry
+from ce2t.shell.session_context import RuntimeContext
 
 OPTION_VALUES = {
     "USE_LDAPS": ("true", "false"),

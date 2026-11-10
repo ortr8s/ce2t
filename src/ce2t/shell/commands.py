@@ -5,11 +5,11 @@ from collections.abc import Callable
 from ce2t.application.ca_rollback import describe_ca_record
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.rollback import describe_record
-from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
+from ce2t.shell.session_context import CONNECTION_OPTION_HELP, RuntimeContext
 from ce2t.transport.auth import AuthMethod, CredentialMaterial
 
 USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"

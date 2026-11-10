@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+from ce2t.application.contract import ModuleRunContext
 from ce2t.enumeration.principal_resolver import PrincipalResolver
 from ce2t.exceptions import CollectionError, ConfigurationError, TransportError
 from ce2t.models import DomainInfo, Principal
-from ce2t.modules.base import ModuleRunContext
 
 
 def resolve_operation_actor(context: ModuleRunContext, domain: DomainInfo) -> Principal:

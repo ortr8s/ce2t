@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from ce2t.application.cert_resubmit import CertResubmitService
-from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunContext
+from ce2t.application.contract import ModuleResult, ModuleRunContext
+from ce2t.modules.base import BaseModule, ModuleOption
 
 
 class CertResubmitModule(BaseModule):

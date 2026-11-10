@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.rollback import RollbackService
-from ce2t.modules.base import BaseModule, ModuleOption, ModuleResult, ModuleRunContext
+from ce2t.modules.base import BaseModule, ModuleOption
 
 
 class RollbackModule(BaseModule):

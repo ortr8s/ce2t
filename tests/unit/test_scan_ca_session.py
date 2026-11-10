@@ -8,13 +8,13 @@ from test_esc3_verification import verified_snapshot
 from test_session_manager import FakeDirectory
 
 from ce2t.application.ca_assessment import CAAssessmentCollector
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.application.scan_service import ScanService
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.interactive_shell import InteractiveShell
+from ce2t.shell.session_context import RuntimeContext
 from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.ca_policy import CAPolicyReader
 

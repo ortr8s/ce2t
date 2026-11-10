@@ -3,12 +3,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from ce2t.application.module_registry import ModuleRegistry
+from ce2t.application.contract import ModuleRunContext
 from ce2t.application.session_manager import SessionManager
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import Finding
-from ce2t.modules.base import BaseModule, ModuleRunContext
+from ce2t.modules.base import BaseModule
+from ce2t.modules.registry import ModuleRegistry
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.workspace.store import WorkspaceStore
 

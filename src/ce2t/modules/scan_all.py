@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.scan_service import ScanService
-from ce2t.modules.base import BaseModule, ModuleResult, ModuleRunContext
+from ce2t.modules.base import BaseModule
 
 
 class ScanAllModule(BaseModule):

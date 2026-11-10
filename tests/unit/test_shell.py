@@ -6,10 +6,10 @@ from pathlib import Path
 import pytest
 from rich.console import Console
 
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.interactive_shell import InteractiveShell
+from ce2t.shell.session_context import RuntimeContext
 
 
 class DisconnectedSession:
@@ -189,8 +189,9 @@ def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkey
 
 
 def test_module_without_a_snapshot_keeps_the_active_findings(tmp_path: Path) -> None:
-    from ce2t.application.module_registry import ModuleRegistry
-    from ce2t.modules.base import Artifact, BaseModule, ModuleResult
+    from ce2t.application.contract import Artifact, ModuleResult
+    from ce2t.modules.base import BaseModule
+    from ce2t.modules.registry import ModuleRegistry
     from ce2t.transport.auth import CredentialMaterial
 
     class ConnectedSession(DisconnectedSession):

@@ -12,6 +12,7 @@ from test_pkcs7_codec import inner_request
 
 from ce2t.application.cert_auth import CertAuthService
 from ce2t.application.cert_request import CertRequestService
+from ce2t.application.contract import ModuleRunContext
 from ce2t.codecs.certificate import (
     build_pfx,
     build_request,
@@ -31,7 +32,6 @@ from ce2t.models.constants import (
     DEFAULT_RSA_KEY_SIZE,
     PKINIT_CLIENT_AUTH_OID,
 )
-from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.transport.cert_auth import SchannelSession
 from ce2t.workspace.store import WorkspaceStore

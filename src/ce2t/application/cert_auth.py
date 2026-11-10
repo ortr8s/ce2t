@@ -4,13 +4,13 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.ldap_shell import LdapShell
 from ce2t.application.options import boolean_option
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import describe, load_pfx, load_pfx_der
 from ce2t.exceptions import ConfigurationError
-from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.auth import ConnectionSettings
 from ce2t.transport.cert_auth import PkinitAuthenticator, SchannelAuthenticator
 

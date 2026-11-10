@@ -4,9 +4,9 @@ from collections.abc import Callable
 from functools import partial
 from operator import eq
 
+from ce2t.application.contract import ModuleRunContext
 from ce2t.codecs.ca_templates import parse_templates, same_templates
 from ce2t.exceptions import CE2TError, ConfigurationError, TransportError
-from ce2t.modules.base import ModuleRunContext
 from ce2t.transport.ca_security import CASecurityTarget, CASecurityTransport
 from ce2t.workspace.store import CAModification
 

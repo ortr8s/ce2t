@@ -7,6 +7,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from ce2t.application.ca_target import authority_address, workspace_authority
+from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.outputs import create_private
 from ce2t.codecs.certificate import (
     CertificateMapping,
@@ -24,7 +25,6 @@ from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
-from ce2t.modules.base import Artifact, ModuleResult, ModuleRunContext
 from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
 
 OID = re.compile(r"[0-2](?:\.(?:0|[1-9][0-9]*))+")

@@ -8,10 +8,10 @@ from conftest import snapshot_factory
 
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.checks.esc15 import ESC15Check
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import ReferenceRole, TemplatePublication
+from ce2t.shell.session_context import RuntimeContext
 
 
 def _context(tmp_path: Path, snapshot=None, findings=None) -> RuntimeContext:
