@@ -7,10 +7,10 @@ import pytest
 from rich.console import Console
 from test_cert_modules import _pfx
 
-from ce2t.application.cert_auth import CertAuthService
+from ce2t.application.cert.auth import CertAuthService
 from ce2t.config.settings import Settings
 from ce2t.models.certificate import PkinitResult
-from ce2t.modules.cert_auth import CertAuthModule
+from ce2t.modules.cert.auth import CertAuthModule
 from ce2t.modules.registry import ModuleRegistry
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.interactive_shell import InteractiveShell

@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.application.ca_assessment import CAAssessmentCollector
+from ce2t.enumeration.ca_assessment import CAAssessmentCollector
 from ce2t.enumeration.data_collector import DataCollector
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot, Finding

@@ -112,7 +112,7 @@ def test_modules_forwarding_to_cert_request_accept_every_forwarded_option(
 ) -> None:
     """A module that forwards options to cert/request must also declare them, or the
     operator cannot set them: forwarding alone never reaches the shell."""
-    from ce2t.application.cert_request import FORWARDED_OPTIONS
+    from ce2t.application.cert.request import FORWARDED_OPTIONS
 
     context = RuntimeContext(Settings(workspace_root=tmp_path))
     try:

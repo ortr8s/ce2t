@@ -10,8 +10,8 @@ from conftest import snapshot_factory
 from test_certificate_codec import self_sign
 from test_pkcs7_codec import inner_request
 
-from ce2t.application.cert_auth import CertAuthService
-from ce2t.application.cert_request import CertRequestService
+from ce2t.application.cert.auth import CertAuthService
+from ce2t.application.cert.request import CertRequestService
 from ce2t.application.contract import ModuleRunContext
 from ce2t.codecs.certificate import (
     build_pfx,
@@ -235,7 +235,7 @@ class FailingOutput:
 def test_failed_pfx_or_interrupted_submission_keeps_the_request_key(
     tmp_path: Path, monkeypatch, stage: str
 ) -> None:
-    from ce2t.application import cert_request
+    from ce2t.application.cert import request as cert_request
 
     output = tmp_path / "loot.pfx"
     enroller = _issuing_enroller()
@@ -506,7 +506,7 @@ def test_pkinit_releases_ccache_if_second_output_cannot_be_claimed(tmp_path, sam
 
 @pytest.mark.parametrize("failed_label", ["OUTPUT", "CREDENTIAL_OUTPUT"])
 def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeypatch, failed_label):
-    from ce2t.application import cert_auth
+    from ce2t.application.cert import auth as cert_auth
 
     create = cert_auth.create_private
     handles = []
@@ -731,7 +731,7 @@ def test_failed_write_after_issuance_names_the_issued_request(
     # The key is written and flushed before enrolment; only the PFX write, after issuance,
     # hits the full disk, so the run must report that the issued request's PFX is lost.
     monkeypatch.setattr(
-        "ce2t.application.cert_request.create_private",
+        "ce2t.application.cert.request.create_private",
         lambda path, _label="OUTPUT": Sink() if str(path).endswith(".key.pem") else FullDisk(),
     )
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
@@ -757,7 +757,7 @@ def test_failed_key_write_before_enrolment_requests_nothing(
             pass
 
     monkeypatch.setattr(
-        "ce2t.application.cert_request.create_private", lambda _path, _label="OUTPUT": FullDisk()
+        "ce2t.application.cert.request.create_private", lambda _path, _label="OUTPUT": FullDisk()
     )
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
     context = _context(tmp_path, _request_values(tmp_path / "loot.pfx"))

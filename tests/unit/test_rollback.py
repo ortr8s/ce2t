@@ -11,14 +11,14 @@ from test_exploit_esc4 import (
     _service,
 )
 
-from ce2t.application.rollback import RollbackService
+from ce2t.application.exploit.rollback import RollbackService
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.constants import (
     CERTIFICATE_NAME_FLAG_ATTRIBUTE,
     EXTENDED_KEY_USAGE_ATTRIBUTE,
     SERVER_AUTH_OID,
 )
-from ce2t.modules.rollback import RollbackModule
+from ce2t.modules.exploit.rollback import RollbackModule
 
 TEMPLATE_DN = (
     "CN=ESC1,CN=Certificate Templates,CN=Public Key Services,CN=Services,"

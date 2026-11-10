@@ -6,7 +6,7 @@ import pytest
 from test_cert_modules import FailingOutput, _context
 from test_certificate_codec import self_sign
 
-from ce2t.application.cert_retrieve import CertRetrieveService
+from ce2t.application.cert.retrieve import CertRetrieveService
 from ce2t.codecs.certificate import build_request, load_pfx, private_key_pem
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
@@ -145,7 +145,7 @@ def test_a_key_that_does_not_match_the_certificate_is_refused(tmp_path: Path) ->
 
 @pytest.mark.parametrize("stage", ["write", "close"])
 def test_output_errors_remove_partial_pfx_and_preserve_key(tmp_path, monkeypatch, stage):
-    from ce2t.application import cert_retrieve
+    from ce2t.application.cert import retrieve as cert_retrieve
 
     key_path, certificate = _saved_request(tmp_path)
     original_key = key_path.read_bytes()

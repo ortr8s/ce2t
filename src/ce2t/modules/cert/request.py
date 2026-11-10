@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ce2t.application.cert_request import CertRequestService
+from ce2t.application.cert.request import CertRequestService
 from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.models import ExploitPath, Finding, ReferenceRole
 from ce2t.modules.base import BaseModule, ModuleOption

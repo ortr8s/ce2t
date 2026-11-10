@@ -11,7 +11,7 @@ ALLOWED = {
     "codecs": {"models"},
     "transport": {"models", "codecs"},
     "workspace": {"models", "codecs"},
-    "enumeration": {"models", "transport"},
+    "enumeration": {"models", "codecs", "transport"},
     "analysis": {"models", "codecs"},
     "application": {"models", "codecs", "transport", "workspace", "enumeration", "analysis"},
     "modules": {"models", "application"},

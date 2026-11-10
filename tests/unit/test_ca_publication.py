@@ -13,12 +13,12 @@ from test_exploit_esc7 import (
 )
 from test_principal_resolver import PrincipalDirectory
 
-from ce2t.application.exploit_esc7 import ExploitEsc7Service
-from ce2t.application.rollback import RollbackService
+from ce2t.application.exploit.esc7 import ExploitEsc7Service
+from ce2t.application.exploit.rollback import RollbackService
 from ce2t.codecs.ca_templates import encode_templates, parse_templates, same_templates
 from ce2t.exceptions import ConfigurationError, TransportError, WorkspaceError
 from ce2t.models.constants import CA_ACCESS_ADMIN
-from ce2t.modules.exploit_esc7 import ExploitEsc7Module
+from ce2t.modules.exploit.esc7 import ExploitEsc7Module
 from ce2t.transport.interfaces import RawDirectoryEntry
 from ce2t.workspace.store import WorkspaceStore
 
