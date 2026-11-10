@@ -4,7 +4,7 @@ from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.options import boolean_option, request_id_option
 from ce2t.exceptions import ConfigurationError
-from ce2t.transport.cert_admin import CertificateAdministrator
+from ce2t.transport.enrollment.admin import CertificateAdministrator
 
 DISPOSITIONS = {2: "denied", 3: "issued", 5: "pending"}
 STATUS_DETAILS = {

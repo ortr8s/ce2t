@@ -61,7 +61,7 @@ class CASecurityTransport:
         })
         try:
             response = subprocess.run(  # noqa: S603
-                [sys.executable, "-m", "ce2t.transport.ca_security_worker"],
+                [sys.executable, "-m", "ce2t.transport.ca.security_worker"],
                 input=payload, capture_output=True, text=True, timeout=60, check=False,
             )
             if response.returncode:

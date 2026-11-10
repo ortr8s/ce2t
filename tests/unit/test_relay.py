@@ -6,9 +6,9 @@ from test_relay_http import ISSUED_PAGE, PENDING_PAGE, FakeCertSrv
 from test_relay_smb import Victim, authenticate
 
 from ce2t.models.certificate import Disposition
-from ce2t.transport import relay as relay_module
-from ce2t.transport.coerce import CoercionAttempt
-from ce2t.transport.relay import CoercionRecord, NtlmRelay, RelayOutcome, relay, to_dict
+from ce2t.transport.relay import ntlm_relay as relay_module
+from ce2t.transport.relay.coerce import CoercionAttempt
+from ce2t.transport.relay.ntlm_relay import CoercionRecord, NtlmRelay, RelayOutcome, relay, to_dict
 
 VICTIM = "127.0.0.1"
 

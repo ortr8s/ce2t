@@ -9,9 +9,10 @@ from test_cert_admin import FakeConnection, FakeInterface, WireDce
 
 from ce2t.codecs.ca_templates import encode_templates, parse_templates
 from ce2t.exceptions import TransportError
-from ce2t.transport import ca_csra, ca_security_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_security import CASecurityTarget, CASecurityTransport
+from ce2t.transport.ca import csra_worker as ca_csra
+from ce2t.transport.ca import security_worker as ca_security_worker
+from ce2t.transport.ca.security import CASecurityTarget, CASecurityTransport
 
 
 class SequenceDce(WireDce):
@@ -115,7 +116,7 @@ def test_driver_passes_property_and_credentials_over_stdin(monkeypatch):
             "security": PUBLISHED.hex(), "error": "",
         }), "")
 
-    monkeypatch.setattr("ce2t.transport.ca_security.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.ca.security.subprocess.run", run)
     actual = CASecurityTransport().write_templates(
         TARGET, CREDENTIALS, expected=ORIGINAL, templates=PUBLISHED,
     )
@@ -144,7 +145,7 @@ def test_driver_errors_are_redacted_and_writes_not_retried(monkeypatch, failure)
         })
         return subprocess.CompletedProcess(argv, 0, output, CREDENTIALS.secret)
 
-    monkeypatch.setattr("ce2t.transport.ca_security.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.ca.security.subprocess.run", run)
     with pytest.raises(TransportError) as error:
         CASecurityTransport().write_templates(
             TARGET, CREDENTIALS, expected=ORIGINAL, templates=PUBLISHED,

@@ -9,9 +9,9 @@ from impacket.dcerpc.v5.dtypes import NULL
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPC_v5
 from impacket.uuid import uuidtup_to_bin
 
-from ce2t.transport import cert_admin_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.cert_admin import CertificateAdministrator
+from ce2t.transport.enrollment import admin_worker as cert_admin_worker
+from ce2t.transport.enrollment.admin import CertificateAdministrator
 
 SECRET = "never-log-this-password"
 
@@ -34,13 +34,13 @@ def test_driver_passes_credentials_only_on_stdin_and_keeps_raw_disposition(monke
         seen.append((argv, kwargs))
         return _completed({"disposition": 0x80094003, "errors": []})
 
-    monkeypatch.setattr("ce2t.transport.cert_admin.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.enrollment.admin.subprocess.run", run)
     result = _driver()
 
     assert result.disposition == 0x80094003
     assert len(seen) == 1
     argv, kwargs = seen[0]
-    assert argv[-2:] == ["-m", "ce2t.transport.cert_admin_worker"]
+    assert argv[-2:] == ["-m", "ce2t.transport.enrollment.admin_worker"]
     assert SECRET not in " ".join(argv)
     assert kwargs["timeout"] == 60
     assert json.loads(kwargs["input"]) == {
@@ -58,7 +58,7 @@ def test_driver_passes_credentials_only_on_stdin_and_keeps_raw_disposition(monke
 ])
 def test_driver_rejects_malformed_outcomes(monkeypatch, payload):
     monkeypatch.setattr(
-        "ce2t.transport.cert_admin.subprocess.run", lambda *a, **kw: _completed(payload)
+        "ce2t.transport.enrollment.admin.subprocess.run", lambda *a, **kw: _completed(payload)
     )
     result = _driver()
     assert result.disposition is None
@@ -78,7 +78,7 @@ def test_driver_failure_is_unknown_and_never_retried(monkeypatch, failure):
             return _completed(SECRET, returncode=1)
         return subprocess.CompletedProcess([], 0, SECRET, SECRET)
 
-    monkeypatch.setattr("ce2t.transport.cert_admin.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.enrollment.admin.subprocess.run", run)
     result = _driver()
     assert result.disposition is None
     assert result.errors

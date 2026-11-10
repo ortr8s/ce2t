@@ -12,8 +12,8 @@ from impacket.dcerpc.v5.rpcrt import DCERPCException
 from impacket.uuid import uuidtup_to_bin
 
 from ce2t.exceptions import ConfigurationError
-from ce2t.transport import coerce as coercion
-from ce2t.transport.coerce import METHODS, CoercionAttempt, coerce
+from ce2t.transport.relay import coerce as coercion
+from ce2t.transport.relay.coerce import METHODS, CoercionAttempt, coerce
 
 PAYLOAD = {
     "address": "192.168.30.200",

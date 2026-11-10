@@ -37,11 +37,11 @@ class CAPolicyReader:
                 "method": credentials.method.value,
             }
         )
-        primary = self._worker("ce2t.transport.ca_csra", payload, timeout)
+        primary = self._worker("ce2t.transport.ca.csra_worker", payload, timeout)
         sources = {name: "MS-CSRA" for name in _available_fields(primary)}
         if _needs_fallback(primary):
             progress(f"MS-CSRA evidence incomplete for {ca.name}; trying Remote Registry (RRP)")
-            fallback = self._worker("ce2t.transport.ca_rrp", payload, timeout)
+            fallback = self._worker("ce2t.transport.ca.rrp_worker", payload, timeout)
             for action in fallback.service_actions:
                 progress(action)
             if fallback.rrp_connection_status in REGISTRY_PIPE_UNAVAILABLE:
@@ -102,12 +102,12 @@ class CAPolicyReader:
             try:
                 settings["service_action"] = "enable"
                 enabled = self._worker(
-                    "ce2t.transport.ca_rrp_recovery", json.dumps(settings), timeout
+                    "ce2t.transport.ca.rrp_recovery_worker", json.dumps(settings), timeout
                 )
                 for action in enabled.service_actions:
                     progress(action)
                 if not enabled.errors:
-                    result = self._worker("ce2t.transport.ca_rrp", payload, timeout)
+                    result = self._worker("ce2t.transport.ca.rrp_worker", payload, timeout)
                     for action in result.service_actions:
                         progress(action)
             finally:
@@ -115,7 +115,7 @@ class CAPolicyReader:
                     progress(f"Restoring RemoteRegistry's original state on {settings['address']}")
                     settings["service_action"] = "restore"
                     restored = self._worker(
-                        "ce2t.transport.ca_rrp_recovery", json.dumps(settings), timeout
+                        "ce2t.transport.ca.rrp_recovery_worker", json.dumps(settings), timeout
                     )
                     if restored.errors:
                         state = json.loads(journal.read_text())

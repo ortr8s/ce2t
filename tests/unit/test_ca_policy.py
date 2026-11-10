@@ -20,7 +20,7 @@ from ce2t.models.ca_policy import (
     policy_to_dict,
 )
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca.policy import CAPolicyReader
 
 
 def sid_bytes(sid):
@@ -214,7 +214,7 @@ def test_rpc_failure_does_not_echo_stderr(monkeypatch):
 @pytest.mark.parametrize("username", ["operator", "different-upn@example.test"])
 @pytest.mark.parametrize("method", ["password", "ntlm_hash"])
 def test_rpc_auth_preserves_sam_and_full_upn(monkeypatch, username, method):
-    from ce2t.transport import ca_csra
+    from ce2t.transport.ca import csra_worker as ca_csra
 
     captured = {}
 
@@ -310,7 +310,7 @@ def _list_reply(vt, strings=()):
     from impacket.dcerpc.v5.dcom.oaut import BSTR, SAFEARRAYBOUND, VARENUM
     from impacket.dcerpc.v5.ndr import NULL
 
-    from ce2t.transport.ca_csra import GetConfigListResponse
+    from ce2t.transport.ca.csra_worker import GetConfigListResponse
 
     reply = GetConfigListResponse()
     reply["ORPCthat"]["flags"] = 0
@@ -388,7 +388,7 @@ FOUR_ITEM_LIST_REPLY = (
     ],
 )
 def test_csra_multi_string_decodes_captured_ca_replies(reply, expected):
-    from ce2t.transport.ca_csra import GetConfigListResponse, string_list
+    from ce2t.transport.ca.csra_worker import GetConfigListResponse, string_list
 
     parsed = GetConfigListResponse(bytes.fromhex(reply))
     assert string_list(parsed["pVariant"]) == expected
@@ -397,13 +397,13 @@ def test_csra_multi_string_decodes_captured_ca_replies(reply, expected):
 
 @pytest.mark.parametrize(("vt", "strings"), [(0x0008, ("2.5.29.17",)), (0x0000, ())])
 def test_csra_single_string_and_empty_variants_decode(vt, strings):
-    from ce2t.transport.ca_csra import string_list
+    from ce2t.transport.ca.csra_worker import string_list
 
     assert string_list(_list_reply(vt, strings)) == strings
 
 
 def test_csra_multi_string_rejects_other_variant_types():
-    from ce2t.transport.ca_csra import string_list
+    from ce2t.transport.ca.csra_worker import string_list
 
     with pytest.raises(ValueError):
         string_list({"vt": 3})

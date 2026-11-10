@@ -20,7 +20,7 @@ from test_http_endpoint import challenge_message
 
 from ce2t.exceptions import ConfigurationError, TransportError
 from ce2t.models.certificate import Disposition
-from ce2t.transport.relay_http import WebEnrollment
+from ce2t.transport.relay.web_enrollment import WebEnrollment
 
 NEGOTIATE = b"NTLMSSP\0\x01\0\0\0" + b"\0" * 20
 # A well-formed challenge, so a client that parses it can be driven against this site.

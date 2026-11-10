@@ -18,7 +18,7 @@ from impacket.spnego import SPNEGO_NegTokenInit, SPNEGO_NegTokenResp, TypesMech
 from test_http_endpoint import challenge_message
 
 from ce2t.exceptions import ConfigurationError, TransportError
-from ce2t.transport.relay_smb import RelayedIdentity, SmbRelayListener
+from ce2t.transport.relay.smb_listener import RelayedIdentity, SmbRelayListener
 
 MECH = TypesMech["NTLMSSP - Microsoft NTLM Security Support Provider"]
 VICTIM_DOMAIN = "LAB"

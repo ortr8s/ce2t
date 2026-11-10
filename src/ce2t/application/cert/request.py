@@ -25,7 +25,7 @@ from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
-from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
+from ce2t.transport.enrollment.enroller import WORKER_MODULES, CertificateEnroller
 
 OID = re.compile(r"[0-2](?:\.(?:0|[1-9][0-9]*))+")
 # Appended to OUTPUT for the key of a request the CA did not issue; cert/retrieve reads it.

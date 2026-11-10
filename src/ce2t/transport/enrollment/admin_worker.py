@@ -11,7 +11,7 @@ from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, ULONG
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import uuidtup_to_bin
 
-from ce2t.transport.ca_csra import ADMIN_CLASS
+from ce2t.transport.ca.csra_worker import ADMIN_CLASS
 from ce2t.transport.rpc_worker import account, error_text, split_secret
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.

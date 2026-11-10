@@ -9,7 +9,14 @@ from impacket.dcerpc.v5.icpr import CERTTRANSBLOB
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
 
-from ce2t.transport.icpr_worker import attributes, blob, empty_blob, failure, outcome, run
+from ce2t.transport.enrollment.icpr_worker import (
+    attributes,
+    blob,
+    empty_blob,
+    failure,
+    outcome,
+    run,
+)
 from ce2t.transport.rpc_worker import account, error_text, split_secret
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.

@@ -11,7 +11,7 @@ from impacket.smbconnection import SessionError
 from ce2t.codecs.ca_policy import descriptor_size, parse_policy_acl
 from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
 from ce2t.models.constants import MICROSOFT_DEFAULT_POLICY_MODULE
-from ce2t.transport.ca_rrp_recovery import trigger_winreg
+from ce2t.transport.ca.rrp_recovery_worker import trigger_winreg
 from ce2t.transport.rpc_worker import (
     REGISTRY_PIPE_UNAVAILABLE,
     error_code,

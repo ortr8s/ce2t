@@ -13,9 +13,9 @@ from typing import Any
 from ce2t.exceptions import CE2TError
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.coerce import METHODS, coerce
-from ce2t.transport.relay_http import WebEnrollment
-from ce2t.transport.relay_smb import SMB_PORT, SmbRelayListener
+from ce2t.transport.relay.coerce import METHODS, coerce
+from ce2t.transport.relay.smb_listener import SMB_PORT, SmbRelayListener
+from ce2t.transport.relay.web_enrollment import WebEnrollment
 
 # How long the worker may outlive the relay deadline while it finishes enrolling.
 WORKER_MARGIN = 45
@@ -89,7 +89,7 @@ class NtlmRelay:
         try:
             # Fixed interpreter and module; the secret travels on stdin only.
             process = subprocess.Popen(  # noqa: S603
-                [sys.executable, "-m", "ce2t.transport.relay"],
+                [sys.executable, "-m", "ce2t.transport.relay.ntlm_relay"],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,

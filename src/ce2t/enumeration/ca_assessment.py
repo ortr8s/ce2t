@@ -11,7 +11,7 @@ from ce2t.enumeration.principal_resolver import PrincipalResolver
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot, EndpointProtocol, EnrollmentEndpoint
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca.policy import CAPolicyReader
 from ce2t.transport.http_endpoint import HTTPEndpointProber
 from ce2t.transport.interfaces import DirectoryTransport
 

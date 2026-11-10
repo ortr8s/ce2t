@@ -16,7 +16,7 @@ from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.interactive_shell import InteractiveShell
 from ce2t.shell.session_context import RuntimeContext
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca.policy import CAPolicyReader
 
 
 @pytest.mark.parametrize("selected_target", ["", "target@example.test"])

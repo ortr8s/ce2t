@@ -6,15 +6,15 @@ import subprocess
 import pytest
 
 from ce2t.models.certificate import Disposition
-from ce2t.transport import icpr_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.cert_enrollment import CertificateEnroller
+from ce2t.transport.enrollment import icpr_worker
+from ce2t.transport.enrollment.enroller import CertificateEnroller
 
 SECRET = "do-not-leak"
 
 
 def _request(monkeypatch, run) -> object:
-    monkeypatch.setattr("ce2t.transport.cert_enrollment.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.enrollment.enroller.subprocess.run", run)
     return CertificateEnroller().request(
         ca_name="TEST-CA",
         ca_host="ca01.example.test",
@@ -151,14 +151,14 @@ def test_driver_runs_the_worker_of_the_chosen_protocol(monkeypatch) -> None:
         seen["argv"] = argv
         return _completed('{"disposition": "denied"}')
 
-    monkeypatch.setattr("ce2t.transport.cert_enrollment.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.enrollment.enroller.subprocess.run", run)
     CertificateEnroller().request(
         ca_name="TEST-CA", ca_host="ca01.example.test", address="", template="ESC1",
         csr=b"\x30\x00", domain="example.test", credentials=CredentialMaterial("op", SECRET),
         protocol="wcce",
     )
 
-    assert seen["argv"][-1] == "ce2t.transport.wcce_worker"
+    assert seen["argv"][-1] == "ce2t.transport.enrollment.wcce_worker"
 
 
 class FakeRemote:
@@ -195,7 +195,7 @@ class FakeConnection:
 
 
 def _wcce(monkeypatch, remote: FakeRemote, **payload) -> tuple[dict, FakeConnection]:
-    from ce2t.transport import wcce_worker
+    from ce2t.transport.enrollment import wcce_worker
 
     connection = FakeConnection(remote)
     monkeypatch.setattr(wcce_worker, "DCOMConnection", lambda address, **kw: connection)
@@ -210,7 +210,7 @@ def _wcce(monkeypatch, remote: FakeRemote, **payload) -> tuple[dict, FakeConnect
 def test_wcce_worker_sends_attributes_as_a_string_and_maps_the_reply(monkeypatch) -> None:
     from impacket.dcerpc.v5.ndr import NULL
 
-    from ce2t.transport import wcce_worker
+    from ce2t.transport.enrollment import wcce_worker
 
     reply = wcce_worker.RequestResponse()
     reply["ORPCthat"]["flags"] = 0
@@ -295,7 +295,7 @@ def test_a_bare_request_still_carries_only_the_template() -> None:
 def test_wcce_worker_serializes_the_sid_url_request_attribute(monkeypatch) -> None:
     from impacket.dcerpc.v5.ndr import NULL
 
-    from ce2t.transport import wcce_worker
+    from ce2t.transport.enrollment import wcce_worker
 
     reply = wcce_worker.RequestResponse()
     reply["ORPCthat"]["flags"] = 0
@@ -333,7 +333,7 @@ def test_retrieve_sends_the_request_id_and_operation_on_stdin(monkeypatch) -> No
             )
         )
 
-    monkeypatch.setattr("ce2t.transport.cert_enrollment.subprocess.run", run)
+    monkeypatch.setattr("ce2t.transport.enrollment.enroller.subprocess.run", run)
     outcome = CertificateEnroller().retrieve(
         ca_name="TEST-CA",
         ca_host="ca01.example.test",

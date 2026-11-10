@@ -16,7 +16,7 @@ from ce2t.codecs.certificate import (
 )
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import Disposition
-from ce2t.transport.cert_enrollment import WORKER_MODULES, CertificateEnroller
+from ce2t.transport.enrollment.enroller import WORKER_MODULES, CertificateEnroller
 
 
 class CertRetrieveService:

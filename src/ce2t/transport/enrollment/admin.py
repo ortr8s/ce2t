@@ -32,7 +32,7 @@ class CertificateAdministrator:
         })
         try:
             result = subprocess.run(  # noqa: S603
-                [sys.executable, "-m", "ce2t.transport.cert_admin_worker"],
+                [sys.executable, "-m", "ce2t.transport.enrollment.admin_worker"],
                 input=payload,
                 capture_output=True,
                 text=True,

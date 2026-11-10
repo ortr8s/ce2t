@@ -10,8 +10,8 @@ from ce2t.transport.auth import CredentialMaterial
 
 # MS-ICPR uses the \\cert named pipe (445); MS-WCCE uses DCOM (135 and a dynamic port).
 WORKER_MODULES = {
-    "icpr": "ce2t.transport.icpr_worker",
-    "wcce": "ce2t.transport.wcce_worker",
+    "icpr": "ce2t.transport.enrollment.icpr_worker",
+    "wcce": "ce2t.transport.enrollment.wcce_worker",
 }
 
 

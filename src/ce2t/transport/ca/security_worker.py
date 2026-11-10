@@ -12,7 +12,7 @@ from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCExcept
 
 from ce2t.codecs.ca_policy import parse_policy_acl
 from ce2t.codecs.ca_templates import parse_templates, same_templates
-from ce2t.transport.ca_csra import (
+from ce2t.transport.ca.csra_worker import (
     ADMIN_CLASS,
     ADMIN_INTERFACE,
     GetCAProperty,

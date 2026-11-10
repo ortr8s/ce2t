@@ -9,7 +9,7 @@ from ce2t.enumeration.data_collector import DataCollector
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot, Finding
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca.policy import CAPolicyReader
 from ce2t.transport.interfaces import DirectoryTransport
 from ce2t.workspace.store import WorkspaceDatabase
 
