@@ -10,6 +10,7 @@ from ce2t.modules.cert_retrieve import CertRetrieveModule
 from ce2t.modules.exploit_esc4 import ExploitEsc4Module
 from ce2t.modules.exploit_esc5 import ExploitEsc5Module
 from ce2t.modules.exploit_esc7 import ExploitEsc7Module
+from ce2t.modules.exploit_esc8 import ExploitEsc8Module
 from ce2t.modules.rollback import RollbackModule
 from ce2t.modules.scan_all import ScanAllModule
 
@@ -28,6 +29,7 @@ class ModuleRegistry:
                 ExploitEsc4Module(),
                 ExploitEsc5Module(),
                 ExploitEsc7Module(),
+                ExploitEsc8Module(),
                 RollbackModule(),
             )
         )

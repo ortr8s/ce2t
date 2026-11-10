@@ -13,7 +13,10 @@ from ce2t.models import (
     EnrollmentEndpoint,
     Evidence,
     ExploitabilityStatus,
+    ExploitPath,
     Finding,
+    ObjectReference,
+    ReferenceRole,
 )
 from ce2t.models.constants import (
     AUTHENTICATED_USERS_SID,
@@ -122,6 +125,29 @@ class ESC8Check(BaseCheck):
                         "for IIS where possible (KB5005413)."
                     ),
                     evidence=tuple(evidence),
+                    # One path per template a relay victim can enroll in; each is
+                    # independently requestable once an authentication is relayed. The
+                    # endpoint stays in evidence: web enrollment is not published in the
+                    # directory, so the collected CES URLs are not the relay target.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                            )
+                        )
+                        for template, _ in templates
+                    ),
                     prerequisites=(
                         "The actor can induce a user or computer account to authenticate to a "
                         "relay host",
