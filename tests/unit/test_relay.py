@@ -1,12 +1,5 @@
-"""The whole ESC8 relay in one process: coercion, listener, relay and enrollment.
-
-The coercion step is replaced by a function that actually performs a victim's SMB2
-authentication against the bound listener. That substitution is what makes the run
-testable locally, and it also pins down the ordering the relay depends on: coercion is
-only triggered once the listener is bound, so the stand-in can connect immediately.
-"""
-
 import socket
+import time
 
 import pytest
 from test_relay_http import ISSUED_PAGE, PENDING_PAGE, FakeCertSrv
@@ -214,6 +207,42 @@ def test_coercion_attempts_survive_a_relay_that_fails_at_once(certsrv, coercion,
     assert outcome.enrollment is None
     assert outcome.errors
     # The attempt is reported even though the relay raised before the thread returned.
+    assert outcome.coercion == (
+        CoercionRecord("petitpotam", True, "call returned the expected error"),
+    )
+
+
+def test_coercion_goes_quiet_once_the_victim_arrived(certsrv, coercion, material, monkeypatch):
+    """The victim answers before its call returns, so that reply lands mid-enrollment."""
+    csr, _ = material
+    server = certsrv()
+    port = free_port()
+    coercion["port"] = port
+    authenticating = relay_module.coerce
+
+    def reply_late(
+        victim_payload, address, *, methods=(), stop=lambda: False, announce=lambda _: None
+    ):
+        attempts = authenticating(
+            victim_payload, address, methods=methods, stop=stop, announce=announce
+        )
+        while not stop():
+            time.sleep(0.01)
+        announce("petitpotam: dispatched (call returned the expected error)")
+        return attempts
+
+    monkeypatch.setattr(relay_module, "coerce", reply_late)
+    reported: list[str] = []
+
+    outcome = relay(payload(server, csr, port), report=reported.append)
+
+    assert reported[-4:] == [
+        "Coercing with petitpotam",
+        "Relayed the authentication of LAB\\DC02$",
+        "Requesting Machine",
+        "The CA answered issued",
+    ]
+    # The late reply is dropped from the live report only; the outcome still carries it.
     assert outcome.coercion == (
         CoercionRecord("petitpotam", True, "call returned the expected error"),
     )
