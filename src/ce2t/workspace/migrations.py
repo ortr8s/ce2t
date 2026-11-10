@@ -264,3 +264,14 @@ CREATE TABLE IF NOT EXISTS ca_modifications (
 CREATE UNIQUE INDEX IF NOT EXISTS ca_modifications_open
     ON ca_modifications(domain, ca_host, ca_name) WHERE state != 'restored';
 """
+
+SCHEMA_V10 = """
+BEGIN IMMEDIATE;
+ALTER TABLE ca_modifications ADD COLUMN operation TEXT NOT NULL DEFAULT 'GRANT_OFFICER'
+    CHECK(operation IN ('GRANT_OFFICER', 'PUBLISH_TEMPLATE'));
+DROP INDEX ca_modifications_open;
+CREATE UNIQUE INDEX ca_modifications_open
+    ON ca_modifications(domain, ca_host, ca_name, operation) WHERE state != 'restored';
+INSERT INTO schema_migrations(version) VALUES (10);
+COMMIT;
+"""

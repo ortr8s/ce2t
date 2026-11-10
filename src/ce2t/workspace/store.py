@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from ce2t.codecs.ca_policy import parse_policy_acl
+from ce2t.codecs.ca_templates import parse_templates
 from ce2t.exceptions import WorkspaceError
 from ce2t.models import (
     AccessControlEntry,
@@ -44,6 +45,7 @@ from ce2t.workspace.migrations import (
     SCHEMA_V7,
     SCHEMA_V8,
     SCHEMA_V9,
+    SCHEMA_V10,
 )
 
 WORKSPACE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
@@ -120,7 +122,7 @@ class DirectoryModification:
 
 @dataclass(frozen=True, slots=True)
 class CAModification:
-    """Original and intended full CA security descriptors, committed before RPC."""
+    """Original and intended CA property values, committed before RPC."""
 
     id: int
     module_name: str
@@ -135,6 +137,7 @@ class CAModification:
     state: str
     detail: str
     created_at: str
+    operation: str = "GRANT_OFFICER"
 
 
 def _modification_values(payload: str) -> dict[str, tuple[str, ...] | None]:
@@ -214,6 +217,10 @@ class WorkspaceDatabase:
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (9)"
                 )
+                if self._connection.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version = 10"
+                ).fetchone() is None:
+                    self._connection.executescript(SCHEMA_V10)
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -1013,20 +1020,27 @@ class WorkspaceDatabase:
     def record_ca_modification(
         self, *, module_name: str, ca_id: str, domain: str, ca_name: str,
         ca_host: str, address: str, actor_sid: str, original: bytes, applied: bytes,
+        operation: str = "GRANT_OFFICER",
     ) -> CAModification:
-        parse_policy_acl(original)
-        parse_policy_acl(applied)
+        if operation == "GRANT_OFFICER":
+            parse_policy_acl(original)
+            parse_policy_acl(applied)
+        elif operation == "PUBLISH_TEMPLATE":
+            parse_templates(original)
+            parse_templates(applied)
+        else:
+            raise WorkspaceError(f"Unknown CA operation: {operation}")
         try:
             with self._connection:
                 cursor = self._connection.execute(
                     """
                     INSERT INTO ca_modifications(
                         module_name, ca_id, domain, ca_name, ca_host, address,
-                        actor_sid, original, applied, state
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned')
+                        actor_sid, original, applied, state, operation
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'planned', ?)
                     """,
                     (module_name, ca_id, domain, ca_name, ca_host, address,
-                     actor_sid, original, applied),
+                     actor_sid, original, applied, operation),
                 )
             return next(record for record in self.open_ca_modifications()
                         if record.id == cursor.lastrowid)
@@ -1051,7 +1065,7 @@ class WorkspaceDatabase:
     def open_ca_modifications(self) -> tuple[CAModification, ...]:
         rows = self._connection.execute(
             """SELECT id, module_name, ca_id, domain, ca_name, ca_host, address,
-                      actor_sid, original, applied, state, detail, created_at
+                      actor_sid, original, applied, state, detail, created_at, operation
                FROM ca_modifications WHERE state != 'restored' ORDER BY id"""
         ).fetchall()
         return tuple(CAModification(*row) for row in rows)

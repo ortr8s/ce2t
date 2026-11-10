@@ -52,7 +52,7 @@ class RollbackService:
                     messages.extend(restore_record(context, writer, record))
         if ca_records:
             transport = self._transport_factory()
-            for ca_record in ca_records:
+            for ca_record in reversed(ca_records):
                 messages.extend(restore_ca_record(context, transport, ca_record))
         failed = any(message.startswith("[WARNING]") for message in messages)
         return ModuleResult(status="error" if failed else "ok", messages=tuple(messages))

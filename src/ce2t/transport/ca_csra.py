@@ -6,7 +6,7 @@ from typing import Any
 
 from impacket.dcerpc.v5.dcom.oaut import SAFEARRAY, VARENUM, VARIANT, varUnion, wireVARIANTStr
 from impacket.dcerpc.v5.dcomrt import DCOMANSWER, DCOMCALL, DCOMConnection, IRemUnknown
-from impacket.dcerpc.v5.dtypes import DWORD, LPWSTR, PBYTE, ULONG, WSTR
+from impacket.dcerpc.v5.dtypes import DWORD, LONG, LPWSTR, PBYTE, ULONG, WSTR
 from impacket.dcerpc.v5.ndr import NDRPOINTER, NDRSTRUCT
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 from impacket.uuid import string_to_bin, uuidtup_to_bin
@@ -24,6 +24,26 @@ ERROR_FILE_NOT_FOUND = 0x80070002  # HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
 
 class CertBlob(NDRSTRUCT):  # type: ignore[misc]
     structure = (("cb", ULONG), ("pb", PBYTE))
+
+
+class GetCAProperty(DCOMCALL):  # type: ignore[misc]
+    opnum = 32
+    structure = (
+        ("pwszAuthority", LPWSTR), ("PropId", LONG), ("PropIndex", LONG), ("PropType", LONG),
+    )
+
+
+class GetCAPropertyResponse(DCOMANSWER):  # type: ignore[misc]
+    structure = (("pctbPropertyValue", CertBlob), ("ErrorCode", ULONG))
+
+
+class SetCAProperty(DCOMCALL):  # type: ignore[misc]
+    opnum = 33
+    structure = (*GetCAProperty.structure, ("pctbPropertyValue", CertBlob))
+
+
+class SetCAPropertyResponse(DCOMANSWER):  # type: ignore[misc]
+    structure = (("ErrorCode", ULONG),)
 
 
 class GetCASecurity(DCOMCALL):  # type: ignore[misc]
