@@ -5,7 +5,7 @@ from conftest import snapshot_factory
 from test_ca_policy import ace, descriptor
 
 from ce2t.analysis.checks.esc1 import ESC1Check
-from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.analysis.exploitability.evaluator import ExploitabilityEvaluator
 from ce2t.models import TemplatePublication
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import MICROSOFT_DEFAULT_POLICY_MODULE

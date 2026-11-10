@@ -7,7 +7,7 @@ from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc6 import ca_admits, san_templates
 from ce2t.analysis.checks.esc9 import SID_SAN_NOTE, UNVERIFIED_BINDING_REASON
 from ce2t.analysis.checks.evidence_labels import principal_labels
-from ce2t.analysis.checks.template_exposure import low_privileged_principals
+from ce2t.analysis.template_exposure import low_privileged_principals
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
 from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT
 

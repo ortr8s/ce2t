@@ -4,7 +4,7 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc6 import ca_admits
-from ce2t.analysis.checks.template_exposure import published_ca_ids
+from ce2t.analysis.template_exposure import published_ca_ids
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,

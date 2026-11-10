@@ -4,7 +4,7 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
     publishing_authorities,
 )

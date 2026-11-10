@@ -6,7 +6,7 @@ from textwrap import indent
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import owner_label, policy_labels
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_principals,
     publishing_authorities,
 )

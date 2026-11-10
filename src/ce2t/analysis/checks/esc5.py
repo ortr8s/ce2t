@@ -7,7 +7,7 @@ from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
 from ce2t.analysis.checks.evidence_labels import owner_label
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_principals,
     pki_directory_objects,
 )

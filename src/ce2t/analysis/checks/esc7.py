@@ -4,7 +4,7 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
-from ce2t.analysis.checks.template_exposure import low_privileged_principals, published_ca_ids
+from ce2t.analysis.template_exposure import low_privileged_principals, published_ca_ids
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,

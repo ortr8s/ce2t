@@ -7,7 +7,7 @@ from test_esc8 import _with_unresolved_template
 
 from ce2t.analysis.checks.esc11 import ESC11Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.analysis.exploitability.evaluator import ExploitabilityEvaluator
 from ce2t.models import ExploitabilityStatus
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import (
