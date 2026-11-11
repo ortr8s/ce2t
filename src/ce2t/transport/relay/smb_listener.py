@@ -1,4 +1,4 @@
-"""A minimal SMB2 server that relays one victim's NTLM authentication onward (ESC8).
+"""A minimal SMB2 server that relays one victim's NTLM authentication onward (ESC8, ESC11).
 
 Only the three messages an authentication needs are answered: NEGOTIATE and the two
 SESSION_SETUP rounds. No share, tree connect or file operation is served, and the
@@ -62,7 +62,7 @@ class RelayedIdentity:
 
 
 class RelayTarget(Protocol):
-    """What the listener forwards to; the web enrollment connection satisfies it."""
+    """What the listener forwards to; the web enrollment and ICPR connections satisfy it."""
 
     def challenge(self, negotiate_message: bytes) -> bytes: ...
 

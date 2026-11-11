@@ -364,3 +364,105 @@ def test_the_relay_releases_its_port(certsrv, coercion, material):
     outcome = relay(payload(server, csr, port))
     assert outcome.enrollment is not None
     assert ISSUED_PAGE  # the fake site issues on every submission
+
+
+@pytest.fixture
+def icpr_ca(material, monkeypatch):
+    """A CA whose ICPR endpoint the endpoint mapper lookup resolves to."""
+    from test_relay_rpc import FakeIcpr
+
+    from ce2t.transport.relay import icpr_enrollment
+
+    server = FakeIcpr(certificate=material[1])
+    monkeypatch.setattr(icpr_enrollment, "ENDPOINT_MAPPER_PORT", server.port)
+    monkeypatch.setattr(icpr_enrollment.epm, "hept_map", lambda *args, **kwargs: server.binding)
+    yield server
+    server.close()
+
+
+def rpc_payload(csr, port, **changes):
+    return {
+        "protocol": "rpc",
+        "ca_host": "ca01.lab.com",
+        "ca_name": "LAB-CA",
+        "endpoint_address": "127.0.0.1",
+        "template": "Machine",
+        "csr": csr.hex(),
+        "victim": VICTIM,
+        "listener": VICTIM,
+        "bind_address": "127.0.0.1",
+        "port": port,
+        "mode": "auto",
+        "methods": ["petitpotam"],
+        "timeout": 5,
+        "domain": "lab.com",
+        "username": "bwayne",
+        "secret": "private-test-secret",
+        "method": "password",
+        **changes,
+    }
+
+
+def test_a_coerced_authentication_yields_a_certificate_over_rpc(icpr_ca, coercion, material):
+    csr, certificate = material
+    port = free_port()
+    coercion["port"] = port
+    stages = []
+
+    outcome = relay(rpc_payload(csr, port), report=stages.append)
+
+    assert outcome.errors == ()
+    assert outcome.identity == "LAB\\DC02$"
+    assert outcome.enrollment is not None
+    assert outcome.enrollment.disposition is Disposition.ISSUED
+    assert outcome.enrollment.certificate == certificate
+    # The request was submitted as the relayed victim, on the relayed connection.
+    assert icpr_ca.requests == [("LAB-CA", "CertificateTemplate:Machine", csr)]
+    assert len(icpr_ca.authentications) == 1
+    assert stages[:2] == [
+        "Resolving the ICPR endpoint of ca01.lab.com",
+        f"ICPR answers on {icpr_ca.binding}",
+    ]
+
+
+def test_an_unreachable_icpr_endpoint_stops_the_relay_before_coercion(
+    coercion, material, monkeypatch
+):
+    from ce2t.transport.relay import icpr_enrollment
+
+    csr, _ = material
+    monkeypatch.setattr(icpr_enrollment, "ENDPOINT_MAPPER_PORT", free_port())
+
+    outcome = relay(rpc_payload(csr, free_port()))
+
+    assert outcome.enrollment is None
+    assert any("endpoint mapper" in error for error in outcome.errors)
+    # No victim is triggered for a target that cannot be relayed to.
+    assert coercion["calls"] == []
+
+
+def test_the_worker_is_told_to_relay_over_rpc(material):
+    """The real subprocess: the RPC target must survive the worker boundary."""
+    csr, _ = material
+    reported: list[str] = []
+
+    outcome = NtlmRelay().run(
+        protocol="rpc",
+        ca_host="ca01.lab.com",
+        ca_name="LAB-CA",
+        # Nothing here serves ICPR, so the run ends at the endpoint check.
+        endpoint_address="127.0.0.1",
+        template="Machine",
+        csr=csr,
+        victim="127.0.0.1",
+        listener="127.0.0.1",
+        bind_address="127.0.0.1",
+        port=free_port(),
+        mode="listen",
+        timeout=1,
+        progress=reported.append,
+    )
+
+    assert reported == ["Resolving the ICPR endpoint of ca01.lab.com"]
+    assert outcome.enrollment is None
+    assert any("ca01.lab.com" in error for error in outcome.errors)

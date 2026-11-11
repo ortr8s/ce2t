@@ -11,6 +11,7 @@ from ce2t.modules.exploit.esc4 import ExploitEsc4Module
 from ce2t.modules.exploit.esc5 import ExploitEsc5Module
 from ce2t.modules.exploit.esc7 import ExploitEsc7Module
 from ce2t.modules.exploit.esc8 import ExploitEsc8Module
+from ce2t.modules.exploit.esc11 import ExploitEsc11Module
 from ce2t.modules.exploit.rollback import RollbackModule
 from ce2t.modules.scan.all import ScanAllModule
 
@@ -30,6 +31,7 @@ class ModuleRegistry:
                 ExploitEsc5Module(),
                 ExploitEsc7Module(),
                 ExploitEsc8Module(),
+                ExploitEsc11Module(),
                 RollbackModule(),
             )
         )
