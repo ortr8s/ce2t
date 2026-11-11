@@ -9,6 +9,7 @@ from test_cert_modules import _pfx
 
 from ce2t.application.cert.auth import CertAuthService
 from ce2t.config.settings import Settings
+from ce2t.exceptions import ConfigurationError
 from ce2t.models.certificate import PkinitResult
 from ce2t.modules.cert.auth import CertAuthModule
 from ce2t.modules.registry import ModuleRegistry
@@ -132,7 +133,7 @@ def test_standalone_schannel_resolves_missing_dc_metadata_without_credentials(
     context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
     context = replace(
         context, username="", credentials=None,
-        connection=replace(context.connection, dc_host_name="", domain=""),
+        connection=replace(context.connection, dc_host_name="", domain="", verify_tls=False),
     )
     try:
         service = CertAuthService(FakeSchannel(connection=object()), shell_reader=lambda _: "exit")
@@ -174,3 +175,21 @@ def test_cert_auth_missing_options_do_not_fall_back_to_connect(tmp_path):
         assert "run connect first" not in output.getvalue()
     finally:
         context.close()
+
+
+def test_standalone_schannel_with_tls_verification_requires_dc_host_name(tmp_path, monkeypatch):
+    from test_cert_modules import FakeSchannel, _context
+
+    reader = Mock(side_effect=AssertionError("the DC must not be asked for its own name"))
+    monkeypatch.setattr("ce2t.application.dc_resolution.read_root_dse", reader)
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
+    context = replace(
+        context, username="", credentials=None,
+        connection=replace(context.connection, dc_host_name=""),
+    )
+    try:
+        service = CertAuthService(FakeSchannel(connection=object()), shell_reader=lambda _: "exit")
+        with pytest.raises(ConfigurationError, match="Set DC_HOST_NAME"):
+            service.run(context)
+    finally:
+        context.workspace.close()

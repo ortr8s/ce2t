@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -10,6 +11,20 @@ from ce2t.exceptions import ConfigurationError
 class AuthMethod(StrEnum):
     PASSWORD = "password"  # noqa: S105 - authentication mode, not a credential
     NTLM_HASH = "ntlm_hash"
+
+
+_EMPTY_LM_HASH = "aad3b435b51404eeaad3b435b51404ee"
+_NTLM_HASH = re.compile(r"(?:([0-9a-f]{32})?:)?([0-9a-f]{32})", re.IGNORECASE)
+
+
+def normalize_ntlm_hash(secret: str) -> str:
+    """Return LM:NT for an LM:NT, :NT or bare NT hash: the one form every transport parses."""
+    match = _NTLM_HASH.fullmatch(secret.strip())
+    if match is None:
+        raise ConfigurationError(
+            "The hash must be NT, :NT or LM:NT, each part 32 hexadecimal characters"
+        )
+    return f"{match[1] or _EMPTY_LM_HASH}:{match[2]}"
 
 
 @dataclass(slots=True)

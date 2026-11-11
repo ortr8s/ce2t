@@ -16,7 +16,10 @@ def resolve_domain_controller(
     settings: ConnectionSettings,
     root_dse_reader: Callable[[ConnectionSettings], RawDirectoryEntry] | None = None,
 ) -> tuple[ConnectionSettings, tuple[str, ...]]:
-    """Fill unset DC_IP via the system resolver and DC_HOST_NAME/DOMAIN via RootDSE."""
+    """Fill unset DC_IP via the system resolver and DC_HOST_NAME/DOMAIN via RootDSE.
+
+    Verified LDAPS never takes DC_HOST_NAME from RootDSE: the operator must supply it.
+    """
     ip, host, domain = settings.dc_ip, settings.dc_host_name, settings.domain
     notes: list[str] = []
     if not ip and not host:
@@ -28,10 +31,16 @@ def resolve_domain_controller(
             raise ConfigurationError(
                 "DC_IP must be an IP address; set a host name as DC_HOST_NAME"
             ) from exc
+        if not host and settings.use_ldaps and settings.verify_tls:
+            # A name the server reports about itself cannot authenticate that server.
+            raise ConfigurationError(
+                "Set DC_HOST_NAME: with TLS_VERIFY true the LDAPS certificate is checked against "
+                "a name you supply, not one the DC reports; or set TLS_VERIFY false"
+            )
     else:
         ip = _address(host)
         notes.append(f"DC_IP resolved from {host}: {ip}")
-    # The host name only serves LDAPS certificate validation.
+    # Unverified LDAPS still needs a host name, and may take it from the DC.
     failure = ""
     if (not host and settings.use_ldaps) or not domain:
         try:
@@ -50,8 +59,7 @@ def resolve_domain_controller(
     reason = f" ({failure})" if failure else ""
     if not host and settings.use_ldaps:
         raise ConfigurationError(
-            f"DC host name could not be read from {ip}{reason}; set DC_HOST_NAME for "
-            "LDAPS certificate validation"
+            f"DC host name could not be read from {ip}{reason}; set DC_HOST_NAME"
         )
     if not domain:
         if "." not in host:

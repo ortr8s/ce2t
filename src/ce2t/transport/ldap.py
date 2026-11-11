@@ -1,17 +1,32 @@
 from __future__ import annotations
 
+import re
 import ssl
 import struct
 from collections.abc import Sequence
 from contextlib import suppress
 
 from ldap3 import BASE, NONE, NTLM, SIMPLE, SUBTREE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPException
+from ldap3.core.exceptions import LDAPCertificateError, LDAPException, LDAPOperationResult
 from ldap3.protocol.microsoft import security_descriptor_control
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
 from ce2t.transport.interfaces import RawDirectoryEntry
+
+# The sub-code AD puts in a rejected bind's diagnostic message ("... data 775, v4f7c").
+_AD_BIND_DATA = re.compile(r"\bdata ([0-9a-f]+)\b", re.IGNORECASE)
+_AD_BIND_FAILURES = {
+    "525": "user not found",
+    "52e": "wrong user name or password",
+    "530": "logon not permitted at this time",
+    "531": "logon not permitted from this workstation",
+    "532": "password expired",
+    "533": "account disabled",
+    "701": "account expired",
+    "773": "password must be changed",
+    "775": "account locked out",
+}
 
 
 class Ldap3DirectoryTransport:
@@ -37,9 +52,10 @@ class Ldap3DirectoryTransport:
         self._connection = open_connection(self._settings, self._credentials, read_only=True)
 
     def close(self) -> None:
-        if self._connection is not None:
-            self._connection.unbind()
-            self._connection = None
+        connection, self._connection = self._connection, None
+        if connection is not None:
+            # The peer may already have reset the socket; the session is over either way.
+            _safe_unbind(connection)
 
     def search(
         self,
@@ -159,7 +175,7 @@ def open_connection(
         _safe_unbind(connection)
         protocol = "LDAPS" if settings.use_ldaps else "LDAP"
         raise TransportError(
-            f"{protocol} connection failed ({exc.__class__.__name__}); "
+            f"{protocol} connection failed ({_failure_reason(exc)}); "
             "credentials were not logged"
         ) from exc
     finally:
@@ -170,7 +186,7 @@ def open_connection(
 def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
     """Read RootDSE anonymously from DC_IP without certificate validation.
 
-    The authenticated connection validates TLS against the discovered host name.
+    The result is unauthenticated: a verified connection never takes its host name from it.
     """
     tls = (
         Tls(validate=ssl.CERT_NONE, version=ssl.PROTOCOL_TLS_CLIENT)
@@ -206,7 +222,7 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
             None,
         )
     except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
-        raise TransportError(f"RootDSE read failed ({exc.__class__.__name__})") from exc
+        raise TransportError(f"RootDSE read failed ({_failure_reason(exc)})") from exc
     finally:
         _safe_unbind(connection)
     if result is None:
@@ -216,6 +232,24 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
         attributes=dict(result.get("attributes", {})),
         raw_attributes=dict(result.get("raw_attributes", {})),
     )
+
+
+def _failure_reason(exc: Exception) -> str:
+    """Name why a connection failed from structured fields, never the exception text."""
+    if isinstance(exc, LDAPOperationResult):
+        description = exc.description or exc.__class__.__name__
+        code = _AD_BIND_DATA.search(str(exc.message))
+        meaning = _AD_BIND_FAILURES.get(code[1].lower()) if code else None
+        return f"{description}: {meaning} (AD code {code[1]})" if code and meaning else description
+    if isinstance(exc, LDAPCertificateError):
+        return "certificate does not match DC_IP or DC_HOST_NAME"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "certificate is not trusted"
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    if isinstance(exc, ConnectionRefusedError):
+        return "connection refused"
+    return exc.__class__.__name__
 
 
 def _safe_unbind(connection: Connection) -> None:

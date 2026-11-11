@@ -271,3 +271,110 @@ def test_root_dse_failure_is_a_transport_error(monkeypatch) -> None:
         read_root_dse(
             ConnectionSettings(dc_ip="192.0.2.10", dc_host_name="", domain="", use_ldaps=False)
         )
+
+
+def test_close_tolerates_a_session_socket_the_peer_reset() -> None:
+    from ldap3.core.exceptions import LDAPSocketSendError
+
+    class ResetConnection:
+        bound = True
+
+        def unbind(self):
+            raise LDAPSocketSendError("socket sending error[Errno 104] Connection reset by peer")
+
+    transport = Ldap3DirectoryTransport(
+        ConnectionSettings(
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
+        ),
+        CredentialMaterial(username="operator@example.test", secret="temporary-secret"),
+    )
+    transport._connection = ResetConnection()  # type: ignore[assignment]
+
+    transport.close()
+
+    assert not transport.connected
+
+
+def _bind_result(code: int, description: str, message: str) -> Exception:
+    from ldap3.core.exceptions import LDAPOperationResult
+
+    return LDAPOperationResult(result=code, description=description, message=message)
+
+
+def _socket_error(cause: Exception) -> Exception:
+    from ldap3.core.exceptions import LDAPSocketOpenError, communication_exception_factory
+
+    return communication_exception_factory(LDAPSocketOpenError, cause)("fixture detail")
+
+
+def _certificate_mismatch() -> Exception:
+    from ldap3.core.exceptions import LDAPCertificateError
+
+    return _socket_error(LDAPCertificateError("fixture detail"))
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (
+            _bind_result(
+                49,
+                "invalidCredentials",
+                "80090308: LdapErr: DSID-0C090447, comment: AcceptSecurityContext error, "
+                "data 775, v4f7c\x00",
+            ),
+            "invalidCredentials: account locked out (AD code 775)",
+        ),
+        (
+            _bind_result(49, "invalidCredentials", "80090308: LdapErr: comment, data 52e, v4f7c"),
+            "invalidCredentials: wrong user name or password (AD code 52e)",
+        ),
+        (
+            _bind_result(8, "strongerAuthRequired", "00002028: LdapErr: comment, data 0, v4f7c"),
+            "strongerAuthRequired",
+        ),
+        (_certificate_mismatch(), "certificate does not match DC_IP or DC_HOST_NAME"),
+        (
+            _socket_error(ssl.SSLCertVerificationError("fixture detail")),
+            "certificate is not trusted",
+        ),
+        (_socket_error(ConnectionRefusedError("fixture detail")), "connection refused"),
+        (_socket_error(TimeoutError("fixture detail")), "timed out"),
+    ],
+)
+def test_connection_failure_names_the_reason_without_the_exception_text(
+    monkeypatch, failure, reason
+) -> None:
+    class FailingConnection(FakeConnection):
+        def open(self):
+            raise failure
+
+    monkeypatch.setattr("ce2t.transport.ldap.Tls", FakeTls)
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", FailingConnection)
+    transport = Ldap3DirectoryTransport(
+        ConnectionSettings(
+            dc_ip="192.0.2.10", dc_host_name="dc.example.test", domain="example.test"
+        ),
+        CredentialMaterial(username="operator@example.test", secret="temporary-secret"),
+    )
+
+    with pytest.raises(TransportError) as raised:
+        transport.connect()
+
+    assert str(raised.value) == (
+        f"LDAPS connection failed ({reason}); credentials were not logged"
+    )
+
+
+def test_root_dse_failure_names_the_reason(monkeypatch) -> None:
+    class RefusedConnection(AnonymousConnection):
+        def open(self):
+            raise _socket_error(ConnectionRefusedError("fixture detail"))
+
+    monkeypatch.setattr("ce2t.transport.ldap.Tls", FakeTls)
+    monkeypatch.setattr("ce2t.transport.ldap.Server", FakeServer)
+    monkeypatch.setattr("ce2t.transport.ldap.Connection", RefusedConnection)
+
+    with pytest.raises(TransportError, match=r"RootDSE read failed \(connection refused\)"):
+        read_root_dse(ConnectionSettings(dc_ip="192.0.2.10", dc_host_name="", domain=""))

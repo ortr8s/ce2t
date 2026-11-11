@@ -241,3 +241,99 @@ def test_module_without_a_snapshot_keeps_the_active_findings(tmp_path: Path) -> 
         assert "Collected" not in output.getvalue()
     finally:
         context.close()
+
+
+class RecordingSession(PlaintextSession):
+    """Keeps the secret connect handed over, before the session clears it."""
+
+    secret: str | None = None
+
+    def connect(self, settings, credentials):
+        self.secret = credentials.secret
+        return super().connect(settings, credentials)
+
+
+def _connect_shell(tmp_path: Path, secret: str):
+    session = RecordingSession()
+    output = StringIO()
+    prompts: list[str] = []
+
+    def reader(prompt: str) -> str:
+        prompts.append(prompt)
+        return secret
+
+    context = RuntimeContext(Settings(workspace_root=tmp_path), session_manager=session)
+    renderer = ConsoleRenderer(Console(file=output, force_terminal=False, color_system=None))
+    shell = InteractiveShell(context, renderer, secret_reader=reader)
+    for line in ("set DC_IP 192.0.2.10", "set DOMAIN example.test", "set USERNAME operator"):
+        shell.dispatch(line)
+    return shell, context, session, output, prompts
+
+
+@pytest.mark.parametrize(
+    ("lines", "message"),
+    [
+        (("unset DC_IP",), "Set DC_IP or DC_HOST_NAME"),
+        (("set USE_LDAPS yes",), "USE_LDAPS must be true or false"),
+        (
+            ("set DC_HOST_NAME dc.example.test", "set CA_TLS_CERT /nonexistent/ca.pem"),
+            "CA_TLS_CERT does not exist",
+        ),
+    ],
+)
+def test_connect_validates_settings_before_prompting_for_the_secret(
+    tmp_path: Path, lines, message
+) -> None:
+    shell, context, session, output, prompts = _connect_shell(tmp_path, "temporary-secret")
+    try:
+        for line in lines:
+            shell.dispatch(line)
+        shell.dispatch("connect")
+        assert message in output.getvalue()
+        assert prompts == []
+        assert not session.connected
+    finally:
+        context.close()
+
+
+NT_HASH = "8846f7eaee8fb117ad06bdd830b7586c"
+LM_HASH = "0123456789abcdef0123456789ABCDEF"
+EMPTY_LM_HASH = "aad3b435b51404eeaad3b435b51404ee"
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        (NT_HASH, f"{EMPTY_LM_HASH}:{NT_HASH}"),
+        (f":{NT_HASH}", f"{EMPTY_LM_HASH}:{NT_HASH}"),
+        (f"{LM_HASH}:{NT_HASH}", f"{LM_HASH}:{NT_HASH}"),
+        (f"  {NT_HASH}\n", f"{EMPTY_LM_HASH}:{NT_HASH}"),
+    ],
+)
+def test_connect_hands_every_accepted_hash_form_over_as_lm_nt(
+    tmp_path: Path, typed, expected
+) -> None:
+    shell, context, session, _, _ = _connect_shell(tmp_path, typed)
+    try:
+        shell.dispatch("set USE_LDAPS false")
+        shell.dispatch("set AUTH_METHOD ntlm_hash")
+        shell.dispatch("connect")
+        assert session.secret == expected
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(
+    "typed", ["z" * 32 + ":" + "z" * 32, NT_HASH[:-1], f"{NT_HASH}:", f"a:b:{NT_HASH}"]
+)
+def test_connect_rejects_a_malformed_hash_without_connecting(tmp_path: Path, typed) -> None:
+    shell, context, session, output, _ = _connect_shell(tmp_path, typed)
+    try:
+        shell.dispatch("set USE_LDAPS false")
+        shell.dispatch("set AUTH_METHOD ntlm_hash")
+        shell.dispatch("connect")
+        assert "32 hexadecimal characters" in output.getvalue()
+        assert typed not in output.getvalue()
+        assert not session.connected
+    finally:
+        context.close()

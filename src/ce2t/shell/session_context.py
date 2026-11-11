@@ -42,8 +42,8 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     ),
     "DC_HOST_NAME": (
         "one of",
-        "Domain controller FQDN, validated against its LDAPS certificate. Read from the "
-        "DC's RootDSE when unset; set it explicitly for strict validation.",
+        "Domain controller FQDN, validated against its LDAPS certificate. Required for "
+        "LDAPS while TLS_VERIFY is true; otherwise read from the DC's RootDSE when unset.",
     ),
     "DOMAIN": ("no", "AD DNS domain. Read from the DC's RootDSE when unset."),
     "USERNAME": ("yes", "Account to authenticate as (sAMAccountName or UPN)."),

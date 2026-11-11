@@ -10,7 +10,7 @@ from ce2t.models import CollectionSnapshot
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.shell.session_context import CONNECTION_OPTION_HELP, RuntimeContext
-from ce2t.transport.auth import AuthMethod, CredentialMaterial
+from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
 
 USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"
 
@@ -82,11 +82,9 @@ class ConnectCommand(Command):
             method = AuthMethod(method_text)
         except ValueError as exc:
             raise ConfigurationError("AUTH_METHOD must be password or ntlm_hash") from exc
-        prompt = "Password: " if method is AuthMethod.PASSWORD else "LM:NT hash: "
-        secret = self._secret_reader(prompt)
-        if not secret:
-            raise ConfigurationError("A credential secret is required")
+        # Settle every setting before asking for the secret.
         settings, notes = resolve_domain_controller(self.context.connection_settings())
+        settings.validate()
         for note in notes:
             self.renderer.message(note)
         if not settings.use_ldaps:
@@ -98,6 +96,12 @@ class ConnectCommand(Command):
             self.renderer.message(
                 "[WARNING]: TLS certificate verification is explicitly disabled", "bold red"
             )
+        prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
+        secret = self._secret_reader(prompt)
+        if not secret:
+            raise ConfigurationError("A credential secret is required")
+        if method is AuthMethod.NTLM_HASH:
+            secret = normalize_ntlm_hash(secret)
         directory = self.context.session_manager.connect(
             settings,
             CredentialMaterial(username=username, secret=secret, method=method),
