@@ -1297,3 +1297,97 @@ def test_an_unreadable_policy_extension_is_reported_and_the_pfx_kept(tmp_path: P
     # Nothing is claimed either way about a value that could not be read.
     assert "The issued certificate carries the requested" not in messages
     assert "without the requested" not in messages
+
+
+BAD_REQUEST_OPTIONS = [
+    ("PROTOCOL", "nope", "PROTOCOL must be one of"),
+    ("SAN", "nope", "SAN must be one of"),
+    ("SID", "S-1-5", "not a SID"),
+    ("UPN", "a&b@example.test", "must not contain '&'"),
+    ("SUBJECT", "x" * 65, "SUBJECT must be"),
+    ("SUBJECT", "a\tb", "SUBJECT must be"),
+    ("APPLICATION_POLICIES", "1.40.1", "neither a dotted OID"),
+]
+
+
+@pytest.mark.parametrize(("option", "value", "message"), BAD_REQUEST_OPTIONS)
+def test_request_refuses_a_bad_option_before_contacting_the_ca(
+    tmp_path: Path, option, value, message
+) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), option: value}
+    )
+    try:
+        with pytest.raises(ConfigurationError, match=message):
+            CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(("option", "value", "message"), BAD_REQUEST_OPTIONS)
+def test_check_refuses_what_the_request_would_refuse(
+    tmp_path: Path, option, value, message
+) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "out.pfx"), option: value},
+    )
+    try:
+        with pytest.raises(ConfigurationError, match=message):
+            CertRequestService(enroller).check(context)
+    finally:
+        context.workspace.close()
+
+
+def test_check_refuses_an_output_that_could_not_be_claimed(tmp_path: Path) -> None:
+    taken = tmp_path / "taken.pfx"
+    taken.write_bytes(b"keep me")
+    # The key of an unissued request is written next to the PFX.
+    (tmp_path / "other.pfx.key.pem").write_bytes(b"keep me")
+    service = CertRequestService(FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED)))
+    context = _context(tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1"})
+    try:
+        for output, message in (
+            (taken, "already exists"),
+            (tmp_path / "missing" / "out.pfx", "cannot be created"),
+            (tmp_path / "other.pfx", "key file .* already exists"),
+        ):
+            values = {**context.values, "OUTPUT": str(output)}
+            with pytest.raises(ConfigurationError, match=message):
+                service.check(replace(context, values=values))
+    finally:
+        context.workspace.close()
+
+    assert taken.read_bytes() == b"keep me"
+    assert not (tmp_path / "missing").exists()
+    assert not (tmp_path / "other.pfx").exists()
+
+
+def test_check_passes_a_valid_request_and_touches_nothing(tmp_path: Path) -> None:
+    output = tmp_path / "out.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), "SUBJECT": "x" * 64},
+    )
+    try:
+        CertRequestService(enroller).check(context)
+    finally:
+        context.workspace.close()
+
+    assert enroller.calls == []
+    assert not output.exists()
+    assert not output.with_name(output.name + ".key.pem").exists()
+
+
+def test_an_output_path_the_system_cannot_express_is_a_configuration_error(tmp_path) -> None:
+    from ce2t.application.outputs import create_private
+
+    with pytest.raises(ConfigurationError, match="OUTPUT .* cannot be created"):
+        create_private(tmp_path / "a\x00b")

@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
-from ce2t.application.outputs import create_private
+from ce2t.application.options import subject_option
+from ce2t.application.outputs import create_private, require_creatable
 from ce2t.codecs.certificate import (
     CertificateMapping,
     InvalidSidError,
@@ -24,6 +27,7 @@ from ce2t.codecs.certificate import (
 )
 from ce2t.codecs.pkcs7 import build_on_behalf_of_request
 from ce2t.exceptions import ConfigurationError
+from ce2t.models import CertificateAuthority
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, SZOID_NTDS_CA_SECURITY_EXT
 from ce2t.transport.enrollment.enroller import WORKER_MODULES, CertificateEnroller
@@ -47,13 +51,48 @@ FORWARDED_OPTIONS = (
 )
 
 
+class _Options(NamedTuple):
+    """The request as the operator described it, parsed and validated."""
+
+    authority: CertificateAuthority
+    template: str
+    upn: str
+    requested_sid: str
+    sid_uri: str
+    channel: str
+    policies: tuple[str, ...]
+    requester: str
+    agent: tuple[bytes, rsa.RSAPrivateKey] | None
+    protocol: str
+    subject: str
+    output: Path
+
+
+def forwarded_context(context: ModuleRunContext) -> ModuleRunContext:
+    """The context a module that prepares a template hands to cert/request."""
+    values = {
+        name: context.values[name] for name in FORWARDED_OPTIONS if context.values.get(name)
+    }
+    return replace(context, values=values)
+
+
 class CertRequestService:
     def __init__(self, enroller: CertificateEnroller | None = None) -> None:
         self._enroller = enroller or CertificateEnroller()
 
-    def run(self, context: ModuleRunContext) -> ModuleResult:
+    def check(self, context: ModuleRunContext) -> None:
+        """Refuse what run() would refuse before contacting the CA, and touch nothing.
+
+        A module that changes the directory for the sake of this request calls it first,
+        so a mistyped option costs no write.
+        """
         if context.credentials is None:
             raise ConfigurationError("Certificate enrollment needs the connected credentials")
+        output = self._options(context).output
+        require_creatable(output)
+        require_creatable(output.with_name(output.name + KEY_SUFFIX), "OUTPUT key file")
+
+    def _options(self, context: ModuleRunContext) -> _Options:
         values = context.values
         authority = workspace_authority(context, values["CA"].strip())
         # Both are joined into the newline-separated request attributes.
@@ -69,8 +108,21 @@ class CertRequestService:
         protocol = values.get("PROTOCOL", "icpr").strip().casefold() or "icpr"
         if protocol not in WORKER_MODULES:
             raise ConfigurationError(f"PROTOCOL must be one of {', '.join(WORKER_MODULES)}")
-        subject = values.get("SUBJECT", "").strip() or context.username.split("@")[0]
+        subject = subject_option(values, context.username.split("@")[0])
         output = Path(values["OUTPUT"].strip()).expanduser()
+        return _Options(
+            authority, template, upn, requested_sid, sid_uri, channel, policies,
+            requester, agent, protocol, subject, output,
+        )
+
+    def run(self, context: ModuleRunContext) -> ModuleResult:
+        if context.credentials is None:
+            raise ConfigurationError("Certificate enrollment needs the connected credentials")
+        values = context.values
+        (
+            authority, template, upn, requested_sid, sid_uri, channel, policies,
+            requester, agent, protocol, subject, output,
+        ) = self._options(context)
 
         # Claim the output before enrolling: if the key could not be saved afterwards it
         # would be lost, while the CA keeps the issuance on record.
