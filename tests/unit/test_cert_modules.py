@@ -1131,3 +1131,58 @@ def test_a_request_without_a_sid_is_unchanged(tmp_path: Path) -> None:
     call = enroller.calls[0]
     assert call["sid_uri"] == ""
     assert call["san_channel"] == "both"
+
+
+def _host_certificate(common_name: str, *dns_names: str) -> bytes:
+    """A certificate as a computer template issues it: no UPN, the host in the DNS SAN."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    now = datetime.datetime.now(datetime.UTC)
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(21)
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=1))
+    )
+    if dns_names:
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.DNSName(item) for item in dns_names]),
+            critical=False,
+        )
+    return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+
+@pytest.mark.parametrize(
+    ("common_name", "dns_names", "principal"),
+    [
+        # What a relayed domain controller is issued: PKINIT must ask for its machine account.
+        ("DC02.lab.com", ("DC02.lab.com",), "DC02$"),
+        ("ignored", ("ws01.lab.com", "alias.lab.com"), "ws01$"),
+        # Neither a UPN nor a DNS name: the common name is all there is.
+        ("legacy-account", (), "legacy-account"),
+    ],
+)
+def test_pkinit_principal_of_a_host_certificate_is_its_machine_account(
+    common_name, dns_names, principal
+) -> None:
+    from ce2t.application.cert.auth import _principal
+
+    assert _principal(_host_certificate(common_name, *dns_names)) == principal
+
+
+def test_pkinit_principal_prefers_the_upn() -> None:
+    from ce2t.application.cert.auth import _principal
+
+    csr, _ = build_request("operator", "administrator@example.test")
+
+    assert _principal(self_sign(csr)) == "administrator"

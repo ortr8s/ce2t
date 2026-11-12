@@ -223,6 +223,12 @@ def describe(certificate: bytes) -> tuple[str, datetime, str]:
     return parsed.subject.rfc4514_string(), parsed.not_valid_after_utc, _upn(parsed)
 
 
+def dns_name(certificate: bytes) -> str:
+    """The first SAN dNSName of a DER certificate, as a computer template issues it, else ""."""
+    names = _san_values(x509.load_der_x509_certificate(certificate), x509.DNSName)
+    return str(names[0]) if names else ""
+
+
 def describe_mapping(certificate: bytes) -> CertificateMapping:
     """Read certificate identities without verifying that a KDC accepts their mappings."""
     parsed = x509.load_der_x509_certificate(certificate)

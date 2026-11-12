@@ -9,7 +9,7 @@ from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.ldap_shell import LdapShell
 from ce2t.application.options import boolean_option
 from ce2t.application.outputs import create_private
-from ce2t.codecs.certificate import describe, load_pfx, load_pfx_der
+from ce2t.codecs.certificate import describe, dns_name, load_pfx, load_pfx_der
 from ce2t.exceptions import ConfigurationError
 from ce2t.transport.auth import ConnectionSettings
 from ce2t.transport.cert_auth import PkinitAuthenticator, SchannelAuthenticator
@@ -158,10 +158,15 @@ def _load(
 
 
 def _principal(certificate_der: bytes) -> str:
-    """The account to authenticate as: the certificate's UPN local part, else its subject CN."""
+    """The account to authenticate as: the certificate's UPN local part, the machine
+    account of the host in its DNS SAN, else its subject CN."""
     subject, _, upn = describe(certificate_der)
     if upn:
         return upn.split("@", 1)[0]
+    host = dns_name(certificate_der)
+    if host:
+        # A computer's certificate names its host, but the KDC knows the account: DC02$.
+        return host.split(".", 1)[0] + "$"
     for component in subject.split(","):
         name, _, value = component.strip().partition("=")
         if name.upper() == "CN" and value:
