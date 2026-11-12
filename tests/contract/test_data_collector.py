@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
 from impacket.ldap import ldaptypes
 
 from ce2t.application.scan.all import ScanService
 from ce2t.enumeration.data_collector import DataCollector
+from ce2t.exceptions import ConfigurationError
 from ce2t.models import AccessControlEntry, SecurityDescriptor
 from ce2t.models.constants import (
     ADS_RIGHT_DS_CONTROL_ACCESS,
@@ -338,3 +340,71 @@ def test_esc4_raw_directory_to_analysis_to_workspace(tmp_path):
         assert database.active_findings() == list(result.findings)
     finally:
         database.close()
+
+
+def _two_ca_directory(monkeypatch) -> FakeDirectory:
+    directory = FakeDirectory()
+    monkeypatch.setattr(
+        "ce2t.enumeration.certificate_services.parse_security_descriptor",
+        lambda _: SecurityDescriptor(owner_sid="S-1-5-32-544", dacl=()),
+    )
+    original_search = directory.search
+
+    def search(*args, **kwargs):
+        entries = original_search(*args, **kwargs)
+        if "CN=Enrollment Services" in args[0]:
+            first = entries[0]
+            entries.append(
+                RawDirectoryEntry(
+                    dn=first.dn.replace("CN=EXAMPLE,", "CN=SECOND,"),
+                    attributes={
+                        **first.attributes,
+                        "cn": "SECOND",
+                        "dNSHostName": "CA02.example.test",
+                    },
+                    raw_attributes={
+                        **first.raw_attributes,
+                        "objectGUID": [bytes(range(64, 80))],
+                    },
+                )
+            )
+        return entries
+
+    directory.search = search  # type: ignore[method-assign]
+    return directory
+
+
+def test_scan_assesses_only_the_ca_named_by_ca_host(monkeypatch, tmp_path) -> None:
+    database = WorkspaceStore(tmp_path).open("one-ca")
+    try:
+        snapshot = (
+            ScanService()
+            .run(
+                _two_ca_directory(monkeypatch),
+                "example.test",
+                "operator@example.test",
+                database,
+                "scan/all",
+                ca_server="ca02.EXAMPLE.test",
+            )
+            .snapshot
+        )
+    finally:
+        database.close()
+
+    assert [ca.name for ca in snapshot.certificate_authorities] == ["SECOND"]
+    assessed = snapshot.certificate_authorities[0].stable_id
+    assert {item.ca_id for item in snapshot.publications} == {assessed}
+    assert {item.ca_id for item in snapshot.enrollment_endpoints} == {assessed}
+
+
+@pytest.mark.parametrize("ca_host", ["", "ca09.example.test"])
+def test_collector_refuses_several_cas_without_a_matching_ca_host(monkeypatch, ca_host) -> None:
+    collector = DataCollector(
+        _two_ca_directory(monkeypatch), "example.test", "operator@example.test", ca_host
+    )
+    with pytest.raises(
+        ConfigurationError,
+        match=r"Set CA_HOST_NAME.*EXAMPLE \(CA01.example.test\), SECOND \(CA02.example.test\)",
+    ):
+        collector.collect_all()

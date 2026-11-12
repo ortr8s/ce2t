@@ -24,6 +24,7 @@ from ce2t.models.constants import (
     MICROSOFT_DEFAULT_POLICY_MODULE,
     WRITE_DACL,
 )
+from ce2t.workspace.migrations import SCHEMA_V6
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
 
@@ -90,6 +91,48 @@ def test_stage3_models_round_trip_through_workspace_v2(tmp_path: Path, vulnerabl
         database.close()
 
 
+def test_v11_merges_the_reference_paths_of_stored_findings(
+    tmp_path: Path, vulnerable_snapshot
+) -> None:
+    finding = ESC1Check().evaluate(vulnerable_snapshot)[0]
+    store = WorkspaceStore(tmp_path)
+    database = store.open("lab")
+    database.save_assessment(vulnerable_snapshot, [finding], "scan/all")
+    path = database.path
+    database.close()
+    # Put the workspace back to the v10 shape: one (template, CA) path per publishing CA.
+    connection = sqlite3.connect(path)
+    try:
+        connection.execute("DROP TABLE finding_references")
+        connection.executescript(SCHEMA_V6)
+        connection.executemany(
+            "INSERT INTO finding_references VALUES (?, ?, ?, ?, ?, ?, '')",
+            [
+                (finding.id, 0, 0, "template", "template-guid", "ESC1"),
+                (finding.id, 0, 1, "issuing_ca", "ca-guid", "TEST-CA"),
+                (finding.id, 1, 0, "template", "template-guid", "ESC1"),
+                (finding.id, 1, 1, "issuing_ca", "ca-2", "SECOND-CA"),
+            ],
+        )
+        connection.execute("DELETE FROM schema_migrations WHERE version = 11")
+        connection.commit()
+    finally:
+        connection.close()
+
+    database = store.open("lab")
+    try:
+        related = database.active_findings()[0].related
+        assert [(item.role.value, item.name) for item in related] == [
+            ("template", "ESC1"),
+            ("issuing_ca", "TEST-CA"),
+            ("issuing_ca", "SECOND-CA"),
+        ]
+    finally:
+        database.close()
+    # Reopening must not run the one-time migration again.
+    store.open("lab").close()
+
+
 def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
     workspace = tmp_path / "lab"
     workspace.mkdir()
@@ -136,7 +179,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'directory_modifications'"
             ).fetchone()
-            assert versions == [(n,) for n in range(1, 11)]
+            assert versions == [(n,) for n in range(1, 12)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert modification_table == ("directory_modifications",)
             columns = migrated.execute(

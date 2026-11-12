@@ -14,7 +14,6 @@ from ce2t.models import (
     CollectionSnapshot,
     Evidence,
     ExploitabilityStatus,
-    ExploitPath,
     Finding,
     ObjectReference,
     ReferenceRole,
@@ -128,26 +127,28 @@ class ESC4Check(BaseCheck):
                         "The authentication service trusts and maps the resulting certificate",
                     ),
                     exploit_module="exploit/esc4",
-                    # One path per publishing CA: each issues independently once the
-                    # template permits it.
-                    related=tuple(
-                        ExploitPath(
-                            references=(
-                                ObjectReference(
-                                    role=ReferenceRole.TEMPLATE,
-                                    stable_id=template.stable_id,
-                                    name=template.name,
-                                    distinguished_name=template.distinguished_name,
-                                ),
+                    # The template and the CA publishing it; an unpublished template has
+                    # nothing to request from.
+                    related=(
+                        (
+                            ObjectReference(
+                                role=ReferenceRole.TEMPLATE,
+                                stable_id=template.stable_id,
+                                name=template.name,
+                                distinguished_name=template.distinguished_name,
+                            ),
+                            *(
                                 ObjectReference(
                                     role=ReferenceRole.ISSUING_CA,
                                     stable_id=authority.stable_id,
                                     name=authority.name,
                                     distinguished_name=authority.distinguished_name,
-                                ),
-                            )
+                                )
+                                for authority in authorities
+                            ),
                         )
-                        for authority in authorities
+                        if authorities
+                        else ()
                     ),
                 )
             )

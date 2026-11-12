@@ -6,7 +6,6 @@ import sqlite3
 from ce2t.models import (
     Evidence,
     ExploitabilityStatus,
-    ExploitPath,
     Finding,
     ObjectReference,
     ReferenceRole,
@@ -45,25 +44,22 @@ class FindingRecords:
                 finding.exploit_module,
             ),
         )
-        for path_ordinal, path in enumerate(finding.related):
-            for ordinal, reference in enumerate(path.references):
-                self._connection.execute(
-                    """
-                    INSERT INTO finding_references(
-                        finding_id, path_ordinal, ordinal, role, stable_id, name,
-                        distinguished_name
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        finding.id,
-                        path_ordinal,
-                        ordinal,
-                        reference.role.value,
-                        reference.stable_id,
-                        reference.name,
-                        reference.distinguished_name,
-                    ),
-                )
+        for ordinal, reference in enumerate(finding.related):
+            self._connection.execute(
+                """
+                INSERT INTO finding_references(
+                    finding_id, ordinal, role, stable_id, name, distinguished_name
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    finding.id,
+                    ordinal,
+                    reference.role.value,
+                    reference.stable_id,
+                    reference.name,
+                    reference.distinguished_name,
+                ),
+            )
         for ordinal, evidence in enumerate(finding.evidence):
             self._connection.execute(
                 """
@@ -127,26 +123,22 @@ class FindingRecords:
             )
         return findings
 
-    def _load_related(self, finding_id: str) -> tuple[ExploitPath, ...]:
+    def _load_related(self, finding_id: str) -> tuple[ObjectReference, ...]:
         rows = self._connection.execute(
             """
-            SELECT path_ordinal, role, stable_id, name, distinguished_name
-            FROM finding_references WHERE finding_id = ? ORDER BY path_ordinal, ordinal
+            SELECT role, stable_id, name, distinguished_name
+            FROM finding_references WHERE finding_id = ? ORDER BY ordinal
             """,
             (finding_id,),
         ).fetchall()
-        paths: dict[int, list[ObjectReference]] = {}
-        for path_ordinal, role, stable_id, name, distinguished_name in rows:
-            paths.setdefault(int(path_ordinal), []).append(
-                ObjectReference(
-                    role=ReferenceRole(role),
-                    stable_id=stable_id,
-                    name=name,
-                    distinguished_name=distinguished_name,
-                )
-            )
         return tuple(
-            ExploitPath(references=tuple(paths[key])) for key in sorted(paths)
+            ObjectReference(
+                role=ReferenceRole(role),
+                stable_id=stable_id,
+                name=name,
+                distinguished_name=distinguished_name,
+            )
+            for role, stable_id, name, distinguished_name in rows
         )
 
     def finding_fingerprint(self, finding_id: str) -> str | None:

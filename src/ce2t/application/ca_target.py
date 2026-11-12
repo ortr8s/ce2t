@@ -2,8 +2,19 @@
 from __future__ import annotations
 
 from ce2t.application.contract import ModuleRunContext
+from ce2t.enumeration.certificate_services import CertificateAuthorityEnumerator
+from ce2t.enumeration.environment_detector import EnvironmentDetector
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority
+from ce2t.transport.interfaces import DirectoryTransport
+
+
+def published_authorities(
+    directory: DirectoryTransport, domain: str
+) -> tuple[CertificateAuthority, ...]:
+    """The enterprise CAs the directory publishes, to choose the one to assess."""
+    context = EnvironmentDetector(directory, domain).detect().configuration_naming_context
+    return CertificateAuthorityEnumerator(directory).collect(context)[0]
 
 
 def workspace_authority(context: ModuleRunContext, name: str) -> CertificateAuthority:

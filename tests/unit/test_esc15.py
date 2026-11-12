@@ -6,7 +6,7 @@ from test_enrollment_verification import PERMIT
 
 from ce2t.analysis.checks.esc15 import UNVERIFIED_PATCH_REASON, ESC15Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.models import ExploitabilityStatus, ReferenceRole, TemplatePublication
+from ce2t.models import ExploitabilityStatus, ReferenceRole
 from ce2t.models.constants import PEND_ALL_REQUESTS
 
 SERVER_AUTH_OID = "1.3.6.1.5.5.7.3.1"
@@ -75,24 +75,10 @@ def test_fingerprint_is_stable_across_scan_revisions() -> None:
     assert first.id != second.id
 
 
-def test_v1_finding_carries_one_path_per_publishing_ca() -> None:
-    snapshot = _snapshot()
-    first = snapshot.certificate_authorities[0]
-    second = replace(first, stable_id="ca-2", name="SECOND-CA", dns_host_name="ca02.example.test")
-    template = snapshot.certificate_templates[0]
-    snapshot = replace(
-        snapshot,
-        certificate_authorities=(first, second),
-        publications=(
-            TemplatePublication(ca_id=first.stable_id, template_id=template.stable_id),
-            TemplatePublication(ca_id=second.stable_id, template_id=template.stable_id),
-        ),
-    )
+def test_v1_finding_references_its_template_and_publishing_ca() -> None:
+    finding = ESC15Check().evaluate(_snapshot())[0]
 
-    finding = ESC15Check().evaluate(snapshot)[0]
-
-    assert [path.first(ReferenceRole.ISSUING_CA).name for path in finding.related] == [
-        "SECOND-CA",
-        "TEST-CA",
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.TEMPLATE, "ESC1"),
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
     ]
-    assert finding.related[0].first(ReferenceRole.TEMPLATE).name == "ESC1"

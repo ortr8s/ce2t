@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from ce2t.application.contract import ModuleResult, ModuleRunContext
-from ce2t.models import ExploitPath, Finding
+from ce2t.models import Finding
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +31,8 @@ class BaseModule(ABC):
             if option.required and not values.get(option.name, option.default or "").strip()
         ]
 
-    def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:
-        """Option values derived from one exploit path; empty when the module has no preset."""
+    def bind_finding(self, finding: Finding) -> dict[str, str]:
+        """Option values derived from a finding; empty when the module has no preset."""
         return {}
 
     @abstractmethod

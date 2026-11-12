@@ -48,7 +48,7 @@ class ScanService:
                 raise ConfigurationError(
                     "CA credentials must match the connected assessment account"
                 )
-            snapshot = DataCollector(directory, domain, username).collect_all()
+            snapshot = DataCollector(directory, domain, username, ca_server).collect_all()
             if credentials is not None:
                 snapshot = self._ca_collector.enrich(
                     snapshot,

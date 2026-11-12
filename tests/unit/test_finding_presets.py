@@ -10,7 +10,7 @@ from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.checks.esc15 import ESC15Check
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
-from ce2t.models import ReferenceRole, TemplatePublication
+from ce2t.models import ReferenceRole
 from ce2t.shell.session_context import RuntimeContext
 
 
@@ -23,30 +23,13 @@ def _context(tmp_path: Path, snapshot=None, findings=None) -> RuntimeContext:
     return context
 
 
-def _two_ca_snapshot():
-    snapshot = snapshot_factory()
-    first = snapshot.certificate_authorities[0]
-    second = replace(first, stable_id="ca-2", name="SECOND-CA", dns_host_name="ca02.example.test")
-    template = snapshot.certificate_templates[0]
-    return replace(
-        snapshot,
-        certificate_authorities=(first, second),
-        publications=(
-            TemplatePublication(ca_id=first.stable_id, template_id=template.stable_id),
-            TemplatePublication(ca_id=second.stable_id, template_id=template.stable_id),
-        ),
-    )
+def test_esc1_finding_references_its_template_and_publishing_ca() -> None:
+    finding = ESC1Check().evaluate(snapshot_factory())[0]
 
-
-def test_esc1_finding_carries_one_path_per_publishing_ca() -> None:
-    finding = ESC1Check().evaluate(_two_ca_snapshot())[0]
-
-    assert len(finding.related) == 2
-    assert [path.first(ReferenceRole.ISSUING_CA).name for path in finding.related] == [
-        "SECOND-CA",
-        "TEST-CA",
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.TEMPLATE, "ESC1"),
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
     ]
-    assert finding.related[0].first(ReferenceRole.TEMPLATE).name == "ESC1"
 
 
 def test_binding_a_finding_fills_ca_and_template(tmp_path: Path) -> None:
@@ -67,19 +50,14 @@ def test_binding_a_finding_fills_ca_and_template(tmp_path: Path) -> None:
 
 
 def test_operator_value_wins_and_survives_rebinding(tmp_path: Path) -> None:
-    context = _context(tmp_path, snapshot=_two_ca_snapshot())
+    context = _context(tmp_path)
     try:
         finding = context.workspace.active_findings()[0]
         context.set_option("TEMPLATE", "ChosenByHand")
         context.set_option("FINDING_ID", finding.id)
 
         assert context.module_values["TEMPLATE"] == "ChosenByHand"
-        assert context.module_values["CA"] == "SECOND-CA"
-
-        context.set_option("FINDING_PATH", "2")
-
         assert context.module_values["CA"] == "TEST-CA"
-        assert context.module_values["TEMPLATE"] == "ChosenByHand"
     finally:
         context.close()
 
@@ -120,13 +98,11 @@ def test_finding_without_references_is_refused(tmp_path: Path) -> None:
         context.close()
 
 
-@pytest.mark.parametrize("path_value", ["0", "3", "first", "²"])
-def test_out_of_range_finding_path_is_refused(tmp_path: Path, path_value: str) -> None:
-    context = _context(tmp_path, snapshot=_two_ca_snapshot())
+def test_finding_path_is_no_longer_an_option(tmp_path: Path) -> None:
+    context = _context(tmp_path)
     try:
-        context.set_option("FINDING_ID", context.workspace.active_findings()[0].id)
-        with pytest.raises(ConfigurationError, match="FINDING_PATH must be between 1 and 2"):
-            context.set_option("FINDING_PATH", path_value)
+        with pytest.raises(ConfigurationError, match="Unknown module option: FINDING_PATH"):
+            context.set_option("FINDING_PATH", "1")
     finally:
         context.close()
 

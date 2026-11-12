@@ -12,7 +12,6 @@ from ce2t.models import (
     CollectionSnapshot,
     Evidence,
     ExploitabilityStatus,
-    ExploitPath,
     Finding,
     ObjectReference,
     ReferenceRole,
@@ -136,25 +135,23 @@ class ESC15Check(BaseCheck):
                         "The publishing CA lacks the CVE-2024-49019 security update",
                     ),
                     exploit_module="exploit/esc15",
-                    # One path per publishing CA: each is independently requestable.
-                    related=tuple(
-                        ExploitPath(
-                            references=(
-                                ObjectReference(
-                                    role=ReferenceRole.TEMPLATE,
-                                    stable_id=template.stable_id,
-                                    name=template.name,
-                                    distinguished_name=template.distinguished_name,
-                                ),
-                                ObjectReference(
-                                    role=ReferenceRole.ISSUING_CA,
-                                    stable_id=authority.stable_id,
-                                    name=authority.name,
-                                    distinguished_name=authority.distinguished_name,
-                                ),
+                    # The template and the CA publishing it.
+                    related=(
+                        ObjectReference(
+                            role=ReferenceRole.TEMPLATE,
+                            stable_id=template.stable_id,
+                            name=template.name,
+                            distinguished_name=template.distinguished_name,
+                        ),
+                        *(
+                            ObjectReference(
+                                role=ReferenceRole.ISSUING_CA,
+                                stable_id=authority.stable_id,
+                                name=authority.name,
+                                distinguished_name=authority.distinguished_name,
                             )
-                        )
-                        for authority in authorities
+                            for authority in authorities
+                        ),
                     ),
                 )
             )

@@ -12,7 +12,7 @@ from ce2t.enumeration.certificate_services import (
 from ce2t.enumeration.endpoint_detector import EnrollmentEndpointDetector
 from ce2t.enumeration.environment_detector import EnvironmentDetector
 from ce2t.enumeration.principal_resolver import PrincipalResolver
-from ce2t.exceptions import CollectionError, TransportError
+from ce2t.exceptions import CollectionError, ConfigurationError, TransportError
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,
@@ -28,10 +28,13 @@ from ce2t.transport.interfaces import DirectoryTransport
 class DataCollector:
     """Internal orchestrator for reusable read-only collection services."""
 
-    def __init__(self, directory: DirectoryTransport, domain: str, username: str) -> None:
+    def __init__(
+        self, directory: DirectoryTransport, domain: str, username: str, ca_host: str = ""
+    ) -> None:
         self._directory = directory
         self._domain_name = domain
         self._username = username
+        self._ca_host = ca_host.strip()
 
     def collect_all(self) -> CollectionSnapshot:
         errors: list[str] = []
@@ -44,6 +47,7 @@ class DataCollector:
             domain.configuration_naming_context
         )
         errors.extend(authority_errors)
+        authorities = self._assessed_authority(authorities)
         templates, template_errors = CertificateTemplateEnumerator(self._directory).collect(
             domain.configuration_naming_context
         )
@@ -86,6 +90,26 @@ class DataCollector:
             collection_errors=tuple(errors),
             pki_objects=pki_objects,
         )
+
+    def _assessed_authority(
+        self, authorities: tuple[CertificateAuthority, ...]
+    ) -> tuple[CertificateAuthority, ...]:
+        """A scan assesses one CA: the one CA_HOST_NAME names, or the only one published."""
+        chosen = authorities
+        if self._ca_host:
+            chosen = tuple(
+                item
+                for item in authorities
+                if item.dns_host_name.casefold() == self._ca_host.casefold()
+            )
+        if len(chosen) > 1 or (self._ca_host and not chosen):
+            published = ", ".join(
+                f"{item.name} ({item.dns_host_name})" for item in authorities
+            ) or "<none>"
+            raise ConfigurationError(
+                f"Set CA_HOST_NAME to the one CA to assess; published: {published}"
+            )
+        return chosen
 
     @staticmethod
     def _build_publications(

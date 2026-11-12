@@ -182,7 +182,7 @@ def _ca_addresses(
     """Pair comma-separated CA_HOST_NAME and CA_IP entries by position."""
     hosts = [item.strip() for item in ca_server.split(",") if item.strip()]
     addresses = [item.strip() for item in ca_address.split(",") if item.strip()]
-    if len(hosts) != len(addresses):
+    if addresses and len(hosts) != len(addresses):
         raise ConfigurationError("CA_HOST_NAME and CA_IP need the same number of entries")
     collected = {ca.dns_host_name.casefold() for ca in snapshot.certificate_authorities}
     unknown = [host for host in hosts if host.casefold() not in collected]
@@ -190,4 +190,5 @@ def _ca_addresses(
         raise ConfigurationError(
             f"CA_HOST_NAME does not match a collected CA: {', '.join(unknown)}"
         )
-    return {host.casefold(): address for host, address in zip(hosts, addresses, strict=True)}
+    # CA_HOST_NAME alone names the assessed CA and overrides no address.
+    return {host.casefold(): address for host, address in zip(hosts, addresses, strict=False)}

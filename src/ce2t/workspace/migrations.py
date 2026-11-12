@@ -275,3 +275,30 @@ CREATE UNIQUE INDEX ca_modifications_open
 INSERT INTO schema_migrations(version) VALUES (10);
 COMMIT;
 """
+
+# References stop being grouped into paths: one scan assesses one CA, so a finding holds
+# each referenced object once. Rows of the earlier paths are merged in their first order.
+SCHEMA_V11 = """
+BEGIN IMMEDIATE;
+CREATE TABLE finding_references_v11 (
+    finding_id TEXT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    ordinal INTEGER NOT NULL,
+    role TEXT NOT NULL,
+    stable_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    distinguished_name TEXT NOT NULL,
+    PRIMARY KEY (finding_id, ordinal)
+);
+INSERT INTO finding_references_v11
+SELECT finding_id,
+       ROW_NUMBER() OVER (
+           PARTITION BY finding_id ORDER BY MIN(path_ordinal), MIN(ordinal)
+       ) - 1,
+       role, stable_id, MIN(name), MIN(distinguished_name)
+FROM finding_references
+GROUP BY finding_id, role, stable_id;
+DROP TABLE finding_references;
+ALTER TABLE finding_references_v11 RENAME TO finding_references;
+INSERT INTO schema_migrations(version) VALUES (11);
+COMMIT;
+"""

@@ -15,7 +15,7 @@ from ce2t.workspace.store import WorkspaceStore
 
 SENSITIVE_OPTION_NAMES = frozenset({"PASSWORD", "HASHES", "NT_HASH", "AES_KEY", "CCACHE"})
 # Options that select which finding a preset binds; setting them re-derives the rest.
-PRESET_OPTIONS = frozenset({"FINDING_ID", "FINDING_PATH"})
+PRESET_OPTIONS = frozenset({"FINDING_ID"})
 OPERATOR_SOURCE = "operator"
 FINDING_SOURCE = "finding"
 
@@ -60,13 +60,13 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     ),
     "CA_HOST_NAME": (
         "no",
-        "CA dNSHostName(s) whose address CA_IP overrides; comma-separate several CAs. "
-        "Set with CA_IP.",
+        "dNSHostName of the one CA to assess. When unset, connect takes the only "
+        "published CA or asks which one.",
     ),
     "CA_IP": (
         "no",
-        "Address(es) used to reach CA_HOST_NAME for CA policy and enrollment endpoint "
-        "checks, paired with CA_HOST_NAME entries by position.",
+        "Address used to reach the assessed CA for CA policy and enrollment endpoint "
+        "checks.",
     ),
     "ESC3_TARGET": (
         "no",
@@ -94,6 +94,8 @@ class RuntimeContext:
         # Provenance per option: OPERATOR beats FINDING beats the module default.
         self.module_value_sources: dict[str, str] = {}
         self.connection_values = DEFAULT_CONNECTION_VALUES.copy()
+        # dNSHostName of the CA chosen at connect; an operator-set CA_HOST_NAME wins.
+        self.ca_host = ""
         self.latest_findings: list[Finding] = self.workspace.active_findings()
 
     def set_option(self, name: str, value: str) -> None:
@@ -161,8 +163,7 @@ class RuntimeContext:
             raise ConfigurationError(
                 f"{finding.id} holds no structured references; re-run scan/all to collect them"
             )
-        index = _selected_path(finding, values.get("FINDING_PATH", ""))
-        return module.bind_finding(finding, finding.related[index])
+        return module.bind_finding(finding)
 
     def _apply_finding_options(self, derived: Mapping[str, str]) -> None:
         for key, source in list(self.module_value_sources.items()):
@@ -256,7 +257,7 @@ class RuntimeContext:
             connection=self.session_manager.settings,
             credentials=credentials,
             target_user=self.connection_values["ESC3_TARGET"].strip(),
-            ca_server=self.connection_values["CA_HOST_NAME"].strip(),
+            ca_server=self.connection_values["CA_HOST_NAME"].strip() or self.ca_host,
             ca_address=self.connection_values["CA_IP"].strip(),
             progress=progress,
         )
@@ -286,15 +287,3 @@ def _boolean_option(name: str, value: str) -> bool:
     if normalized not in {"true", "false"}:
         raise ConfigurationError(f"{name} must be true or false")
     return normalized == "true"
-
-
-def _selected_path(finding: Finding, raw: str) -> int:
-    raw = raw.strip()
-    if not raw:
-        return 0
-    # isdecimal, not isdigit: superscripts pass isdigit but int() rejects them.
-    if not raw.isdecimal() or not 1 <= int(raw) <= len(finding.related):
-        raise ConfigurationError(
-            f"FINDING_PATH must be between 1 and {len(finding.related)} for {finding.id}"
-        )
-    return int(raw) - 1

@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 
+from ce2t.application.ca_target import published_authorities
 from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.exploit.ca_rollback import describe_ca_record
@@ -10,7 +11,7 @@ from ce2t.application.exploit.rollback import describe_record
 from ce2t.application.options import boolean_option
 from ce2t.application.outputs import output_pfx_password
 from ce2t.exceptions import ConfigurationError
-from ce2t.models import CollectionSnapshot
+from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
@@ -96,9 +97,11 @@ class ConnectCommand(Command):
         context: RuntimeContext,
         renderer: ConsoleRenderer,
         secret_reader: Callable[[str], str],
+        choice_reader: Callable[[str], str] = input,
     ) -> None:
         super().__init__(context, renderer)
         self._secret_reader = secret_reader
+        self._choice_reader = choice_reader
 
     def execute(self, args: list[str]) -> bool:
         if args:
@@ -131,12 +134,37 @@ class ConnectCommand(Command):
             raise ConfigurationError("A credential secret is required")
         if method is AuthMethod.NTLM_HASH:
             secret = normalize_ntlm_hash(secret)
+        self.context.ca_host = ""
         directory = self.context.session_manager.connect(
             settings,
             CredentialMaterial(username=username, secret=secret, method=method),
         )
         self.renderer.message(f"Connected using {directory.security_summary}", "green")
+        if not self.context.connection_values["CA_HOST_NAME"].strip():
+            self.context.ca_host = self._choose_authority(
+                published_authorities(directory, settings.domain)
+            )
         return True
+
+    def _choose_authority(self, authorities: tuple[CertificateAuthority, ...]) -> str:
+        """One CA is assessed per connection: the only one published, or the operator's pick."""
+        if not authorities:
+            return ""
+        chosen = authorities[0]
+        if len(authorities) > 1:
+            for number, authority in enumerate(authorities, 1):
+                self.renderer.message(f"[{number}] {authority.name} ({authority.dns_host_name})")
+            answer = self._choice_reader(
+                f"CA to assess on this connection [1-{len(authorities)}]: "
+            ).strip()
+            # isdecimal, not isdigit: superscripts pass isdigit but int() rejects them.
+            if not answer.isdecimal() or not 1 <= int(answer) <= len(authorities):
+                raise ConfigurationError(
+                    "No CA chosen; set CA_HOST_NAME or connect again to choose one"
+                )
+            chosen = authorities[int(answer) - 1]
+        self.renderer.message(f"Assessing CA {chosen.name} ({chosen.dns_host_name})")
+        return chosen.dns_host_name
 
 
 class RunCommand(Command):
@@ -413,7 +441,7 @@ def build_command_registry(
     registry.register(UseCommand(context, renderer))
     registry.register(SetCommand(context, renderer, secret_reader))
     registry.register(UnsetCommand(context, renderer))
-    registry.register(ConnectCommand(context, renderer, secret_reader))
+    registry.register(ConnectCommand(context, renderer, secret_reader, confirm_reader))
     registry.register(RunCommand(context, renderer, confirm_reader, secret_reader))
     registry.register(FindingsCommand(context, renderer))
     registry.register(ShowCommand(context, renderer))

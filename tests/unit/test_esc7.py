@@ -266,11 +266,10 @@ def test_related_carries_each_issuable_requester_subject_template() -> None:
 
     finding = ESCAnalyzer().run_check("ESC7", _snapshot())[0]
 
-    # One path per issuable template: the certificate manager and the CA it issues from.
-    assert len(finding.related) == 1
-    path = finding.related[0]
-    template = path.first(ReferenceRole.TEMPLATE)
-    authority = path.first(ReferenceRole.ISSUING_CA)
+    # The CA the certificate manager issues from, and each issuable template.
+    assert len(finding.related) == 2
+    template = finding.reference(ReferenceRole.TEMPLATE)
+    authority = finding.reference(ReferenceRole.ISSUING_CA)
     assert (template.name, template.stable_id) == ("ESC1", "template-guid")
     assert (authority.name, authority.stable_id) == ("TEST-CA", "ca-guid")
 

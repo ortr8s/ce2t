@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from ce2t.application.cert.request import CertRequestService
 from ce2t.application.contract import ModuleResult, ModuleRunContext
-from ce2t.models import ExploitPath, Finding, ReferenceRole
+from ce2t.models import Finding, ReferenceRole
 from ce2t.models.constants import APPLICATION_POLICY_NAMES, CLIENT_AUTH_OID
 from ce2t.modules.base import BaseModule, ModuleOption
 
@@ -15,10 +15,6 @@ class CertRequestModule(BaseModule):
         ModuleOption(
             name="FINDING_ID",
             description="Bind CA and TEMPLATE from a stored finding's references.",
-        ),
-        ModuleOption(
-            name="FINDING_PATH",
-            description="Which of the finding's exploit paths to bind, starting at 1.",
         ),
         ModuleOption(name="CA", required=True, description="CA common name."),
         ModuleOption(
@@ -88,15 +84,15 @@ class CertRequestModule(BaseModule):
     def __init__(self, service: CertRequestService | None = None) -> None:
         self._service = service or CertRequestService()
 
-    def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:
+    def bind_finding(self, finding: Finding) -> dict[str, str]:
         """CA and template come from the finding; the UPN to impersonate stays the operator's."""
         values = {}
         if finding.esc_id == "ESC15":
             # Without a policy the request is an ordinary enrollment. This one is the
             # impersonation variant; set Certificate Request Agent for the other.
             values["APPLICATION_POLICIES"] = APPLICATION_POLICY_NAMES[CLIENT_AUTH_OID]
-        template = path.first(ReferenceRole.TEMPLATE)
-        authority = path.first(ReferenceRole.ISSUING_CA)
+        template = finding.reference(ReferenceRole.TEMPLATE)
+        authority = finding.reference(ReferenceRole.ISSUING_CA)
         if template is not None:
             values["TEMPLATE"] = template.name
         if authority is not None:

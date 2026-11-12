@@ -4,7 +4,6 @@ from ce2t.models.endpoint import EndpointAuthType, EndpointProtocol, EnrollmentE
 from ce2t.models.finding import (
     Evidence,
     ExploitabilityStatus,
-    ExploitPath,
     Finding,
     ObjectReference,
     ReferenceRole,
@@ -24,7 +23,6 @@ __all__ = [
     "EndpointProtocol",
     "EnrollmentEndpoint",
     "Evidence",
-    "ExploitPath",
     "ExploitabilityStatus",
     "Finding",
     "ObjectReference",

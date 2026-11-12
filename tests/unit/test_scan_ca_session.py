@@ -243,10 +243,32 @@ def test_ca_overrides_pair_hosts_and_addresses_by_position(monkeypatch):
     ]
 
 
+def test_ca_host_name_without_ca_ip_overrides_no_address(monkeypatch):
+    snapshot = verified_snapshot()
+    monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
+    monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
+    reads = []
+
+    class Reader:
+        def collect(self, ca, domain, credentials, **kwargs):
+            reads.append(kwargs["address"])
+            return CAServicePolicy()
+
+    CAAssessmentCollector(reader=Reader()).enrich(
+        snapshot,
+        None,
+        "example.test",
+        CredentialMaterial("operator", "secret"),
+        ca_server=snapshot.certificate_authorities[0].dns_host_name,
+        ca_address="",
+    )
+
+    assert reads == [""]
+
+
 @pytest.mark.parametrize(
     ("ca_server", "ca_address", "message"),
     [
-        ("ca02.example.test", "", "same number of entries"),
         ("ca02.example.test,ca02.example.test", "192.0.2.60", "same number of entries"),
         ("ca02.example.test,ca09.example.test", "192.0.2.60,192.0.2.69", "ca09.example.test"),
     ],
@@ -326,5 +348,71 @@ def test_run_asks_before_mixing_domains_in_one_workspace(
         assert ("Run cancelled" in output.getvalue()) is not scanned
         expected = snapshot.domain.dns_name if scanned else previous_domain
         assert context.workspace.last_scan_domain() == expected
+    finally:
+        context.close()
+
+
+def _connected_ca_host(context: RuntimeContext) -> str:
+    copy = context.session_manager.credentials_copy()
+    try:
+        return context.module_run_context(copy).ca_server
+    finally:
+        copy.clear()
+
+
+@pytest.mark.parametrize(
+    ("published", "option", "answer", "asked", "expected"),
+    [
+        (0, "", "", False, ""),
+        (1, "", "", False, "ca01.example.test"),
+        (2, "", "2", True, "ca02.example.test"),
+        (2, "", "3", True, ""),
+        (2, "", "", True, ""),
+        (2, "ca02.example.test", "", False, "ca02.example.test"),
+    ],
+)
+def test_connect_chooses_one_ca_for_the_connection(
+    monkeypatch, tmp_path, published, option, answer, asked, expected
+):
+    authorities = _two_ca_snapshot().certificate_authorities[:published]
+    monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
+    monkeypatch.setattr(
+        "ce2t.shell.commands.published_authorities", lambda directory, domain: authorities
+    )
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    questions = []
+
+    def choice_reader(prompt):
+        questions.append(prompt)
+        return answer
+
+    output = StringIO()
+    shell = InteractiveShell(
+        context,
+        ConsoleRenderer(Console(file=output, width=180)),
+        secret_reader=lambda _: "temporary-secret",
+        confirm_reader=choice_reader,
+    )
+    context.connection_values.update(
+        DC_IP="192.0.2.10",
+        DC_HOST_NAME="dc.example.test",
+        DOMAIN="example.test",
+        USERNAME="operator@example.test",
+        CA_HOST_NAME=option,
+    )
+    try:
+        shell.dispatch("connect")
+        assert bool(questions) is asked
+        assert _connected_ca_host(context) == expected
+        assert ("No CA chosen" in output.getvalue()) is (asked and not expected)
+        if asked:
+            assert "[2] SECOND-CA (ca02.example.test)" in output.getvalue()
+
+        # The choice belongs to the connection: the next connect makes its own.
+        authorities = authorities[:1]
+        shell.dispatch("connect")
+        assert _connected_ca_host(context) == (
+            option or (authorities[0].dns_host_name if authorities else "")
+        )
     finally:
         context.close()

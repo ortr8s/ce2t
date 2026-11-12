@@ -34,6 +34,14 @@ TEMPLATE_DN = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _connect_finds_no_published_ca(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shell tests connect to fake directories; none of them publishes a CA to choose."""
+    monkeypatch.setattr(
+        "ce2t.shell.commands.published_authorities", lambda directory, domain: ()
+    )
+
+
 def snapshot_factory(
     *,
     name_flags: int = CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,

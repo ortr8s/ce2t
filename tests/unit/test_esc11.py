@@ -176,13 +176,13 @@ def test_reassessment_after_flag_is_enforced_is_not_exploitable() -> None:
     assert "InterfaceFlags" in reassessed.exploitability_reason
 
 
-def test_each_relay_victim_template_is_a_bindable_exploit_path() -> None:
+def test_the_ca_and_each_relay_victim_template_are_referenced() -> None:
     from ce2t.models import ReferenceRole
 
     finding = ESCAnalyzer().run_check("ESC11", _snapshot())[0]
 
     assert finding.exploit_module == "exploit/esc11"
-    assert [
-        (path.first(ReferenceRole.ISSUING_CA).name, path.first(ReferenceRole.TEMPLATE).name)
-        for path in finding.related
-    ] == [("TEST-CA", "ESC1")]
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
+        (ReferenceRole.TEMPLATE, "ESC1"),
+    ]

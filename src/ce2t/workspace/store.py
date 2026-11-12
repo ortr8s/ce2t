@@ -26,6 +26,7 @@ from ce2t.workspace.migrations import (
     SCHEMA_V8,
     SCHEMA_V9,
     SCHEMA_V10,
+    SCHEMA_V11,
 )
 from ce2t.workspace.snapshots import SnapshotRecords
 
@@ -162,6 +163,10 @@ class WorkspaceDatabase(SnapshotRecords, FindingRecords, ModificationJournal):
                     "SELECT 1 FROM schema_migrations WHERE version = 10"
                 ).fetchone() is None:
                     self._connection.executescript(SCHEMA_V10)
+                if self._connection.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version = 11"
+                ).fetchone() is None:
+                    self._connection.executescript(SCHEMA_V11)
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
