@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from cryptography.x509.oid import NameOID
 from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1.error import PyAsn1Error
 from pyasn1_modules import rfc5280
 
 from ce2t.models.constants import (
@@ -117,8 +118,20 @@ def build_request(
     return builder.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER), key
 
 
+def is_encodable_oid(value: str) -> bool:
+    """Whether a dotted OID can be DER-encoded; 1.40 and oversized arcs look right but cannot."""
+    try:
+        x509.ObjectIdentifier(value)
+    except ValueError:
+        return False
+    return True
+
+
 def issued_application_policies(certificate: bytes) -> tuple[str, ...]:
-    """The application policy OIDs a DER certificate carries; empty when the CA omitted them."""
+    """The application policy OIDs a DER certificate carries; empty when the CA omitted them.
+
+    Raises ValueError when the extension is present but is not a policy list.
+    """
     try:
         extension = x509.load_der_x509_certificate(certificate).extensions.get_extension_for_oid(
             x509.ObjectIdentifier(APPLICATION_POLICY_EXTENSION_OID)
@@ -127,7 +140,10 @@ def issued_application_policies(certificate: bytes) -> tuple[str, ...]:
         return ()
     if not isinstance(extension.value, x509.UnrecognizedExtension):
         return ()
-    policies, _ = der_decode(extension.value.value, asn1Spec=rfc5280.CertificatePolicies())
+    try:
+        policies, _ = der_decode(extension.value.value, asn1Spec=rfc5280.CertificatePolicies())
+    except PyAsn1Error as exc:
+        raise ValueError("The certificate's application policies extension is malformed") from exc
     return tuple(str(item["policyIdentifier"]) for item in policies)
 
 

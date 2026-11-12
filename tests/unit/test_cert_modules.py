@@ -790,6 +790,12 @@ def test_requested_application_policies_are_named_in_the_request(tmp_path: Path)
         PKINIT_CLIENT_AUTH_OID,
     )
     assert [message for message in result.messages if "WARNING" in message] == []
+    # The whole point of an ESC15 request is whether these survived, so it is said outright.
+    assert (
+        "The issued certificate carries the requested application policies "
+        f"Client Authentication ({CLIENT_AUTH_OID}), "
+        f"PKINIT Client Authentication ({PKINIT_CLIENT_AUTH_OID})"
+    ) in result.messages
 
 
 def test_a_ca_that_drops_the_requested_policy_is_reported(tmp_path: Path) -> None:
@@ -1186,3 +1192,108 @@ def test_pkinit_principal_prefers_the_upn() -> None:
     csr, _ = build_request("operator", "administrator@example.test")
 
     assert _principal(self_sign(csr)) == "administrator"
+
+
+class PolicyRewritingEnroller(FakeEnroller):
+    """A CA that writes its own Application Policies extension value into the certificate."""
+
+    def __init__(self, value: bytes) -> None:
+        super().__init__(EnrollmentOutcome(disposition=Disposition.ISSUED))
+        self.value = value
+
+    def request(self, **kwargs) -> EnrollmentOutcome:
+        import datetime
+
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        self.calls.append(kwargs)
+        request = x509.load_der_x509_csr(kwargs["csr"])
+        now = datetime.datetime.now(datetime.UTC)
+        certificate = (
+            x509.CertificateBuilder()
+            .subject_name(request.subject)
+            .issuer_name(request.subject)
+            .public_key(request.public_key())
+            .serial_number(31)
+            .not_valid_before(now - datetime.timedelta(minutes=5))
+            .not_valid_after(now + datetime.timedelta(days=30))
+            .add_extension(
+                x509.UnrecognizedExtension(
+                    x509.ObjectIdentifier(APPLICATION_POLICY_EXTENSION_OID), self.value
+                ),
+                critical=False,
+            )
+            .sign(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256())
+        )
+        return replace(
+            self.outcome, certificate=certificate.public_bytes(serialization.Encoding.DER)
+        )
+
+
+def _policy_request(tmp_path: Path, enroller, policies: str):
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC15", "OUTPUT": str(tmp_path / "out.pfx"),
+         "APPLICATION_POLICIES": policies},
+    )
+    try:
+        return CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+
+@pytest.mark.parametrize("policies", ["1.40.1", "0.40", "1.3." + "9" * 40])
+def test_an_oid_that_cannot_be_encoded_is_refused_before_the_ca_is_contacted(
+    tmp_path: Path, policies
+) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+
+    with pytest.raises(ConfigurationError, match="neither a dotted OID"):
+        _policy_request(tmp_path, enroller, policies)
+
+    assert enroller.calls == []
+    assert not (tmp_path / "out.pfx").exists()
+
+
+def test_a_policy_named_twice_is_requested_once(tmp_path: Path) -> None:
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
+
+    _policy_request(
+        tmp_path, enroller, f"Client Authentication, {CLIENT_AUTH_OID}, client authentication"
+    )
+
+    assert issued_application_policies(self_sign(enroller.calls[0]["csr"])) == (CLIENT_AUTH_OID,)
+
+
+def test_a_ca_that_keeps_only_some_policies_reports_both_halves(tmp_path: Path) -> None:
+    from cryptography import x509
+
+    kept = x509.CertificatePolicies(
+        [x509.PolicyInformation(x509.ObjectIdentifier(CLIENT_AUTH_OID), None)]
+    ).public_bytes()
+
+    result = _policy_request(
+        tmp_path,
+        PolicyRewritingEnroller(kept),
+        "Client Authentication, Certificate Request Agent",
+    )
+
+    messages = " ".join(result.messages)
+    assert "carries the requested application policy Client Authentication" in messages
+    assert "without the requested application policy Certificate Request Agent" in messages
+
+
+def test_an_unreadable_policy_extension_is_reported_and_the_pfx_kept(tmp_path: Path) -> None:
+    result = _policy_request(
+        tmp_path, PolicyRewritingEnroller(b"\x04\x02hi"), "Client Authentication"
+    )
+
+    assert result.status == "ok"
+    assert (tmp_path / "out.pfx").exists()
+    messages = " ".join(result.messages)
+    assert "could not be read" in messages
+    # Nothing is claimed either way about a value that could not be read.
+    assert "The issued certificate carries the requested" not in messages
+    assert "without the requested" not in messages

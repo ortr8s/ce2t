@@ -58,6 +58,8 @@ def test_binding_a_finding_fills_ca_and_template(tmp_path: Path) -> None:
         assert context.module_values["TEMPLATE"] == "ESC1"
         assert context.module_value_sources["TEMPLATE"] == "finding"
         assert context.module_value_sources["FINDING_ID"] == "operator"
+        # Only an ESC15 finding is about application policies.
+        assert "APPLICATION_POLICIES" not in context.module_values
         # The identity to impersonate is never derived from the finding.
         assert "UPN" not in context.module_values
     finally:
@@ -254,7 +256,7 @@ def test_run_refuses_a_binding_superseded_since_it_was_set(tmp_path: Path) -> No
         context.close()
 
 
-def test_binding_an_esc15_finding_fills_ca_and_template(tmp_path: Path) -> None:
+def test_binding_an_esc15_finding_fills_ca_template_and_a_policy(tmp_path: Path) -> None:
     snapshot = snapshot_factory()
     template = replace(snapshot.certificate_templates[0], schema_version=1)
     snapshot = replace(snapshot, certificate_templates=(template,))
@@ -265,7 +267,12 @@ def test_binding_an_esc15_finding_fills_ca_and_template(tmp_path: Path) -> None:
 
         assert context.module_values["CA"] == "TEST-CA"
         assert context.module_values["TEMPLATE"] == "ESC1"
-        # Which policy to name decides the ESC15 variant, so it stays the operator's choice.
-        assert "APPLICATION_POLICIES" not in context.module_values
+        # Without a policy the request is an ordinary enrollment and tests nothing.
+        assert context.module_values["APPLICATION_POLICIES"] == "Client Authentication"
+        assert context.module_value_sources["APPLICATION_POLICIES"] == "finding"
+        # Which policy to name decides the ESC15 variant, so the operator's choice wins.
+        context.set_option("APPLICATION_POLICIES", "Certificate Request Agent")
+        context.bind_finding_options()
+        assert context.module_values["APPLICATION_POLICIES"] == "Certificate Request Agent"
     finally:
         context.close()

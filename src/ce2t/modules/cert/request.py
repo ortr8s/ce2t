@@ -3,6 +3,7 @@ from __future__ import annotations
 from ce2t.application.cert.request import CertRequestService
 from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.models import ExploitPath, Finding, ReferenceRole
+from ce2t.models.constants import APPLICATION_POLICY_NAMES, CLIENT_AUTH_OID
 from ce2t.modules.base import BaseModule, ModuleOption
 
 
@@ -66,8 +67,9 @@ class CertRequestModule(BaseModule):
         ModuleOption(
             name="APPLICATION_POLICIES",
             description=(
-                "Application policy OIDs or names to name in the request (ESC15 paths); "
-                "only a CA without the CVE-2024-49019 fix honours them."
+                "Application policy OIDs or names to name in the request, comma-separated "
+                "(ESC15 paths); only a CA without the CVE-2024-49019 fix honours them. An "
+                "ESC15 finding presets Client Authentication."
             ),
         ),
         ModuleOption(
@@ -89,6 +91,10 @@ class CertRequestModule(BaseModule):
     def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:
         """CA and template come from the finding; the UPN to impersonate stays the operator's."""
         values = {}
+        if finding.esc_id == "ESC15":
+            # Without a policy the request is an ordinary enrollment. This one is the
+            # impersonation variant; set Certificate Request Agent for the other.
+            values["APPLICATION_POLICIES"] = APPLICATION_POLICY_NAMES[CLIENT_AUTH_OID]
         template = path.first(ReferenceRole.TEMPLATE)
         authority = path.first(ReferenceRole.ISSUING_CA)
         if template is not None:

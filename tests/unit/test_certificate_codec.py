@@ -283,3 +283,26 @@ def test_describe_mapping_reads_a_well_formed_extension_as_readable() -> None:
 
     assert mapping.security_extension_sid == VICTIM_SID
     assert mapping.security_extension_unreadable is False
+
+
+def test_a_malformed_application_policy_extension_is_a_value_error() -> None:
+    builder = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "operator")]))
+        .issuer_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Test CA")]))
+        .public_key(rsa.generate_private_key(public_exponent=65537, key_size=2048).public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime.datetime.now(datetime.UTC) - datetime.timedelta(minutes=5))
+        .not_valid_after(datetime.datetime.now(datetime.UTC) + datetime.timedelta(days=1))
+        .add_extension(
+            x509.UnrecognizedExtension(
+                x509.ObjectIdentifier(APPLICATION_POLICY_EXTENSION_OID), b"\x04\x02hi"
+            ),
+            critical=False,
+        )
+    )
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    certificate = builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
+
+    with pytest.raises(ValueError, match="application policies"):
+        issued_application_policies(certificate)

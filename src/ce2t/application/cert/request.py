@@ -15,6 +15,7 @@ from ce2t.codecs.certificate import (
     build_pfx,
     build_request,
     describe_mapping,
+    is_encodable_oid,
     issued_application_policies,
     load_agent_pfx,
     private_key_pem,
@@ -172,16 +173,7 @@ class CertRequestService:
                 mapping.not_after,
                 mapping.upn,
             )
-            # A CA carrying the CVE-2024-49019 fix drops requester-supplied policies (ESC15).
-            issued = issued_application_policies(outcome.certificate)
-            dropped = [oid for oid in policies if oid not in issued]
-            if dropped:
-                messages.append(
-                    "[WARNING]: The CA issued the certificate without the requested application "
-                    f"{'policies' if len(dropped) > 1 else 'policy'} "
-                    f"{', '.join(_policy_label(oid) for oid in dropped)}; it enforces the "
-                    "template policies instead"
-                )
+            messages.extend(_policy_messages(policies, outcome.certificate))
             messages.extend(_mapping_messages(requested_sid, mapping))
         finally:
             try:
@@ -295,13 +287,48 @@ def _application_policies(value: str) -> tuple[str, ...]:
         if not item:
             continue
         oid = by_name.get(item.casefold(), item)
-        if not OID.fullmatch(oid):
+        # The shape alone admits OIDs that cannot be encoded, such as 1.40.
+        if not OID.fullmatch(oid) or not is_encodable_oid(oid):
             raise ConfigurationError(
                 f"APPLICATION_POLICIES entry '{item}' is neither a dotted OID nor one of: "
                 f"{', '.join(sorted(APPLICATION_POLICY_NAMES.values()))}"
             )
-        policies.append(oid)
+        # A policy may be named once in the extension (RFC 5280 4.2.1.4).
+        if oid not in policies:
+            policies.append(oid)
     return tuple(policies)
+
+
+def _policy_messages(requested: tuple[str, ...], certificate: bytes) -> list[str]:
+    """Say which requested application policies the issued certificate carries (ESC15)."""
+    if not requested:
+        return []
+    try:
+        issued = issued_application_policies(certificate)
+    except ValueError:
+        return [
+            "[WARNING]: The application policies extension of the issued certificate could "
+            "not be read, so whether it carries the requested policies is unknown"
+        ]
+    messages = []
+    kept = [oid for oid in requested if oid in issued]
+    dropped = [oid for oid in requested if oid not in issued]
+    if kept:
+        messages.append(
+            f"The issued certificate carries the requested application {_policies(kept)}"
+        )
+    if dropped:
+        # A CA carrying the CVE-2024-49019 fix drops requester-supplied policies.
+        messages.append(
+            "[WARNING]: The CA issued the certificate without the requested application "
+            f"{_policies(dropped)}; it enforces the template policies instead"
+        )
+    return messages
+
+
+def _policies(oids: list[str]) -> str:
+    noun = "policies" if len(oids) > 1 else "policy"
+    return f"{noun} {', '.join(_policy_label(oid) for oid in oids)}"
 
 
 def _policy_label(oid: str) -> str:
