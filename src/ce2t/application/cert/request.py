@@ -11,7 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import subject_option
-from ce2t.application.outputs import create_private, require_creatable
+from ce2t.application.outputs import create_private, output_pfx_password, require_creatable
 from ce2t.codecs.certificate import (
     CertificateMapping,
     InvalidSidError,
@@ -47,7 +47,7 @@ FORWARDED_OPTIONS = (
     "SAN",
     "PROTOCOL",
     "OUTPUT",
-    "PFX_PASSWORD",
+    "ENCRYPT_PFX",
 )
 
 
@@ -93,6 +93,7 @@ class CertRequestService:
         require_creatable(output.with_name(output.name + KEY_SUFFIX), "OUTPUT key file")
 
     def _options(self, context: ModuleRunContext) -> _Options:
+        output_pfx_password(context)
         values = context.values
         authority = workspace_authority(context, values["CA"].strip())
         # Both are joined into the newline-separated request attributes.
@@ -118,7 +119,6 @@ class CertRequestService:
     def run(self, context: ModuleRunContext) -> ModuleResult:
         if context.credentials is None:
             raise ConfigurationError("Certificate enrollment needs the connected credentials")
-        values = context.values
         (
             authority, template, upn, requested_sid, sid_uri, channel, policies,
             requester, agent, protocol, subject, output,
@@ -201,7 +201,7 @@ class CertRequestService:
                 )
 
             try:
-                pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
+                pfx = build_pfx(outcome.certificate, key, output_pfx_password(context))
             except ValueError as exc:
                 raise ConfigurationError(
                     f"Request {outcome.request_id} was issued, but the PFX could not be "

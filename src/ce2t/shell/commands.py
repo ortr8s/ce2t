@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.exploit.ca_rollback import describe_ca_record
 from ce2t.application.exploit.rollback import describe_record
+from ce2t.application.options import boolean_option
+from ce2t.application.outputs import output_pfx_password
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot
+from ce2t.modules.base import BaseModule
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.shell.session_context import CONNECTION_OPTION_HELP, RuntimeContext
@@ -35,9 +40,33 @@ class UseCommand(Command):
 
 class SetCommand(Command):
     name = "set"
-    description = "Set a non-secret connection or module option"
+    description = "Set an option; omit the value for a secret to use a hidden prompt"
+
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        secret_reader: Callable[[str], str],
+    ) -> None:
+        super().__init__(context, renderer)
+        self._secret_reader = secret_reader
 
     def execute(self, args: list[str]) -> bool:
+        if args and self.context.current_module is not None:
+            option = next(
+                (item for item in self.context.current_module.options
+                 if item.name == args[0].upper()),
+                None,
+            )
+            if option is not None and option.sensitive:
+                if len(args) != 1:
+                    raise ConfigurationError(
+                        f"Use set {option.name} without a value to enter it at the hidden prompt"
+                    )
+                value = self._secret_reader(f"{option.name}: ")
+                self.context.set_option(option.name, value)
+                self.renderer.message(f"{option.name} => <redacted>")
+                return True
         if len(args) < 2:
             raise ConfigurationError("Usage: set KEY VALUE")
         name, value = args[0], " ".join(args[1:])
@@ -119,9 +148,11 @@ class RunCommand(Command):
         context: RuntimeContext,
         renderer: ConsoleRenderer,
         confirm_reader: Callable[[str], str],
+        secret_reader: Callable[[str], str],
     ) -> None:
         super().__init__(context, renderer)
         self._confirm_reader = confirm_reader
+        self._secret_reader = secret_reader
 
     def execute(self, args: list[str]) -> bool:
         if args:
@@ -145,13 +176,15 @@ class RunCommand(Command):
                 return True
             credentials = self.context.session_manager.credentials_copy()
             try:
-                result = module.run(
-                    self.context.module_run_context(credentials, self.renderer.message)
+                result = self._run_module(
+                    module, self.context.module_run_context(credentials, self.renderer.message)
                 )
             finally:
                 credentials.clear()
         else:
-            result = module.run(self.context.independent_run_context(self.renderer.message))
+            result = self._run_module(
+                module, self.context.independent_run_context(self.renderer.message)
+            )
         # Only an assessment replaces the active finding list; other modules leave it alone.
         if result.snapshot is not None:
             self.context.latest_findings = list(result.findings)
@@ -165,6 +198,14 @@ class RunCommand(Command):
         if result.snapshot is not None or result.findings:
             self.renderer.print_findings(result.findings)
         return True
+
+    def _run_module(self, module: BaseModule, context: ModuleRunContext) -> ModuleResult:
+        if any(option.name == "ENCRYPT_PFX" for option in module.options) and boolean_option(
+            context.values, "ENCRYPT_PFX", default=False
+        ):
+            context = replace(context, pfx_password=self._secret_reader("Output PFX password: "))
+            output_pfx_password(context)
+        return module.run(context)
 
     def _render_collection(self, snapshot: CollectionSnapshot, finding_count: int) -> None:
         self.renderer.message(
@@ -370,10 +411,10 @@ def build_command_registry(
 ) -> CommandRegistry:
     registry = CommandRegistry()
     registry.register(UseCommand(context, renderer))
-    registry.register(SetCommand(context, renderer))
+    registry.register(SetCommand(context, renderer, secret_reader))
     registry.register(UnsetCommand(context, renderer))
     registry.register(ConnectCommand(context, renderer, secret_reader))
-    registry.register(RunCommand(context, renderer, confirm_reader))
+    registry.register(RunCommand(context, renderer, confirm_reader, secret_reader))
     registry.register(FindingsCommand(context, renderer))
     registry.register(ShowCommand(context, renderer))
     registry.register(WorkspaceCommand(context, renderer))

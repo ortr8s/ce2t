@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import request_id_option
-from ce2t.application.outputs import create_private
+from ce2t.application.outputs import create_private, output_pfx_password
 from ce2t.codecs.certificate import (
     CertificateMapping,
     build_pfx,
@@ -29,6 +29,7 @@ class CertRetrieveService:
         if context.credentials is None:
             raise ConfigurationError("Certificate retrieval needs the connected credentials")
         values = context.values
+        password = output_pfx_password(context)
         authority = workspace_authority(context, values["CA"].strip())
         request_id = request_id_option(values)
         protocol = values.get("PROTOCOL", "icpr").strip().casefold() or "icpr"
@@ -73,7 +74,7 @@ class CertRetrieveService:
                 )
 
             try:
-                pfx = build_pfx(outcome.certificate, key, values.get("PFX_PASSWORD", ""))
+                pfx = build_pfx(outcome.certificate, key, password)
             except ValueError as exc:
                 # The saved key must be the one this request was made with.
                 raise ConfigurationError(

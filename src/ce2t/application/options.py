@@ -7,7 +7,7 @@ from ce2t.exceptions import ConfigurationError
 
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 FALSE_VALUES = frozenset({"0", "false", "no", "off"})
-# X.520 bounds a common name, which is what a request's subject is built from.
+# cryptography bounds a common name by its encoded UTF-8 length.
 SUBJECT_LIMIT = 64
 
 
@@ -26,14 +26,17 @@ def request_id_option(values: Mapping[str, str]) -> int:
 def subject_option(values: Mapping[str, str], default: str) -> str:
     """The subject common name of a request: SUBJECT, or the caller's default when unset."""
     subject = values.get("SUBJECT", "").strip() or default
+    message = f"SUBJECT must be 1 to {SUBJECT_LIMIT} UTF-8 bytes without control characters"
+    try:
+        size = len(subject.encode("utf-8"))
+    except UnicodeError as exc:
+        raise ConfigurationError(message) from exc
     if (
         not subject
-        or len(subject) > SUBJECT_LIMIT
+        or size > SUBJECT_LIMIT
         or any(ord(character) < 0x20 or ord(character) == 0x7F for character in subject)
     ):
-        raise ConfigurationError(
-            f"SUBJECT must be 1 to {SUBJECT_LIMIT} characters without control characters"
-        )
+        raise ConfigurationError(message)
     return subject
 
 

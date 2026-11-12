@@ -35,13 +35,14 @@ class ModuleRunContext:
     domain: str
     username: str
     workspace: WorkspaceDatabase
-    values: Mapping[str, str] = field(default_factory=dict)
+    values: Mapping[str, str] = field(default_factory=dict, repr=False)
     connection: ConnectionSettings | None = None
     credentials: CredentialMaterial | None = field(default=None, repr=False)
     target_user: str = ""
     ca_server: str = ""
     ca_address: str = ""
     progress: Callable[[str], None] = field(default=lambda _: None, repr=False)
+    pfx_password: str = field(default="", repr=False)
 
     def require_directory(self) -> DirectoryTransport:
         if self.directory is None:

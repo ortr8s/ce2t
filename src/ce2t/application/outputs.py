@@ -4,7 +4,18 @@ import os
 from pathlib import Path
 from typing import BinaryIO
 
+from ce2t.application.contract import ModuleRunContext
+from ce2t.application.options import boolean_option
 from ce2t.exceptions import ConfigurationError
+
+
+def output_pfx_password(context: ModuleRunContext) -> str:
+    """Resolve output encryption without retaining the password in module options."""
+    if not boolean_option(context.values, "ENCRYPT_PFX", default=False):
+        return ""
+    if not context.pfx_password:
+        raise ConfigurationError("ENCRYPT_PFX requires a non-empty password at run")
+    return context.pfx_password
 
 
 def create_private(path: Path, label: str = "OUTPUT") -> BinaryIO:

@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from types import TracebackType
 
-from ldap3 import BASE, MODIFY_DELETE, MODIFY_REPLACE, Connection
+from ldap3 import BASE, MODIFY_REPLACE, Connection
 from ldap3.core.exceptions import (
     LDAPEntryAlreadyExistsResult,
     LDAPException,
@@ -83,8 +83,10 @@ class Ldap3DirectoryWriter:
         if not changes:
             return
         connection = self._require_connection()
+        # REPLACE with no values removes the attribute and also succeeds when it is
+        # already absent, so retrying restoration does not abort the other changes.
         modifications: dict[str, list[tuple[str, list[str]]]] = {
-            name: [(MODIFY_DELETE, [])] if values is None else [(MODIFY_REPLACE, list(values))]
+            name: [(MODIFY_REPLACE, list(values) if values is not None else [])]
             for name, values in changes.items()
         }
         try:

@@ -43,12 +43,14 @@ def _values(tmp_path: Path, key_path: Path, **overrides: str) -> dict[str, str]:
     return values
 
 
-def test_issued_request_is_packaged_with_the_saved_key(tmp_path: Path) -> None:
+@pytest.mark.parametrize("encrypt", [None, "false", "true"])
+def test_issued_request_is_packaged_with_the_saved_key(tmp_path: Path, encrypt) -> None:
     key_path, certificate = _saved_request(tmp_path)
     retriever = FakeRetriever(
         EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=7, certificate=certificate)
     )
-    context = _context(tmp_path, _values(tmp_path, key_path, PFX_PASSWORD="pass"))
+    options = {"ENCRYPT_PFX": encrypt} if encrypt is not None else {}
+    context = _context(tmp_path, _values(tmp_path, key_path, **options), pfx_password="pass")
     try:
         result = CertRetrieveService(retriever).run(context)
     finally:
@@ -57,7 +59,11 @@ def test_issued_request_is_packaged_with_the_saved_key(tmp_path: Path) -> None:
     output = tmp_path / "loot.pfx"
     assert result.status == "ok"
     # The saved key and the retrieved certificate are paired into a usable PFX.
-    assert load_pfx(output.read_bytes(), "pass")[0].startswith(b"-----BEGIN CERTIFICATE-----")
+    password = "pass" if encrypt == "true" else ""
+    assert load_pfx(output.read_bytes(), password)[0].startswith(b"-----BEGIN CERTIFICATE-----")
+    if encrypt == "true":
+        with pytest.raises(ValueError):
+            load_pfx(output.read_bytes(), "")
     assert result.artifacts[0].kind == "PFX"
     assert "victim@example.test" in " ".join(result.messages)
     assert "cert/auth" in " ".join(result.messages)

@@ -31,13 +31,13 @@ class PlaintextSession(DisconnectedSession):
         )()
 
 
-def _shell(tmp_path: Path):
+def _shell(tmp_path: Path, secret_reader=lambda _: "temporary-secret"):
     output = StringIO()
     context = RuntimeContext(
         Settings(workspace_root=tmp_path), session_manager=DisconnectedSession()
     )
     renderer = ConsoleRenderer(Console(file=output, force_terminal=False, color_system=None))
-    shell = InteractiveShell(context, renderer, secret_reader=lambda _: "temporary-secret")
+    shell = InteractiveShell(context, renderer, secret_reader=secret_reader)
     return shell, context, output
 
 
@@ -57,6 +57,84 @@ def test_secret_set_is_rejected_without_echoing_value(tmp_path: Path) -> None:
         shell.dispatch("set PASSWORD should-never-appear")
         assert "should-never-appear" not in output.getvalue()
         assert "cannot be set or stored" in output.getvalue()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("option", ["PFX_PASSWORD", "AGENT_PFX_PASSWORD"])
+def test_module_secrets_use_a_hidden_prompt(tmp_path: Path, option: str) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/auth" if option == "PFX_PASSWORD" else "use cert/request")
+        assert shell.dispatch(f"set {option}")
+        assert context.module_values[option] == "temporary-secret"
+        shell.dispatch("show options")
+        assert "temporary-secret" not in output.getvalue()
+        assert "<redacted>" in output.getvalue()
+        assert "temporary-secret" not in repr(context.independent_run_context())
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("option", ["PFX_PASSWORD", "AGENT_PFX_PASSWORD", "PASSWORD"])
+def test_inline_secrets_are_rejected_and_excluded_from_history(tmp_path: Path, option: str):
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/request")
+        line = f"set {option} do-not-retain"
+        shell.session.history.append_string(line)
+        assert shell.dispatch(line)
+        assert "do-not-retain" not in output.getvalue()
+        assert "do-not-retain" not in str(shell.session.history.get_strings())
+        assert option not in context.module_values
+        shell.session.history.append_string("show options")
+        assert "show options" in shell.session.history.get_strings()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("failure", ["database", "directory"])
+def test_failed_workspace_load_preserves_the_working_workspace(tmp_path: Path, failure: str):
+    shell, context, output = _shell(tmp_path)
+    original = context.workspace
+    if failure == "database":
+        (tmp_path / "broken").mkdir()
+        (tmp_path / "broken" / "workspace.sqlite3").write_bytes(b"invalid SQLite")
+    else:
+        (tmp_path / "broken").write_text("a file, not a directory")
+    try:
+        assert shell.dispatch("workspace load broken")
+        assert "Error:" in output.getvalue()
+        assert context.workspace is original
+        assert context.workspace_name == "default"
+        assert shell.dispatch("findings")
+        assert shell.dispatch("workspace new working")
+        assert context.workspace_name == "working"
+    finally:
+        context.close()
+
+
+def test_whitespace_required_option_is_reported_before_running(tmp_path: Path):
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/auth")
+        shell.dispatch('set PFX "   "')
+        assert shell.dispatch("run")
+        assert "Missing required options: PFX" in output.getvalue()
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['set "PFX_PASSWORD" "do-not-retain"', 'set PFX_PASSWORD "do-not-retain',
+     'set pfx_password do-not-retain'],
+)
+def test_secret_history_filter_works_before_module_selection(tmp_path: Path, line: str):
+    shell, context, _ = _shell(tmp_path)
+    try:
+        shell.session.history.append_string(line)
+        assert shell.session.history.get_strings() == []
     finally:
         context.close()
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+from contextlib import suppress
 from pathlib import Path
 
 from ce2t.codecs.ca_policy import parse_policy_acl
@@ -85,26 +86,34 @@ class WorkspaceDatabase(SnapshotRecords, FindingRecords, ModificationJournal):
             raise WorkspaceError(
                 "Workspace name must contain only letters, digits, dot, underscore, or hyphen"
             )
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if root.is_symlink():
-            raise WorkspaceError("Workspace root cannot be a symbolic link")
-        os.chmod(root, 0o700)
         self.name = name
         self.directory = root / name
-        if self.directory.is_symlink():
-            raise WorkspaceError("Workspace directory cannot be a symbolic link")
-        self.directory.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(self.directory, 0o700)
         self.path = self.directory / "workspace.sqlite3"
-        if self.path.is_symlink():
-            raise WorkspaceError("Workspace database cannot be a symbolic link")
-        self._connection = sqlite3.connect(self.path)
-        os.chmod(self.path, 0o600)
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._connection.execute("PRAGMA journal_mode = WAL")
-        self._connection.execute("PRAGMA synchronous = FULL")
-        self._connection.execute("PRAGMA busy_timeout = 5000")
-        self._migrate()
+        try:
+            if root.is_symlink():
+                raise WorkspaceError("Workspace root cannot be a symbolic link")
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            os.chmod(root, 0o700)
+            if self.directory.is_symlink():
+                raise WorkspaceError("Workspace directory cannot be a symbolic link")
+            self.directory.mkdir(mode=0o700, exist_ok=True)
+            os.chmod(self.directory, 0o700)
+            if self.path.is_symlink():
+                raise WorkspaceError("Workspace database cannot be a symbolic link")
+            self._connection = sqlite3.connect(self.path)
+            try:
+                os.chmod(self.path, 0o600)
+                self._connection.execute("PRAGMA foreign_keys = ON")
+                self._connection.execute("PRAGMA journal_mode = WAL")
+                self._connection.execute("PRAGMA synchronous = FULL")
+                self._connection.execute("PRAGMA busy_timeout = 5000")
+                self._migrate()
+            except BaseException:
+                with suppress(sqlite3.Error):
+                    self._connection.close()
+                raise
+        except (OSError, sqlite3.Error) as exc:
+            raise WorkspaceError(f"Could not open workspace '{name}': {exc}") from exc
 
     def _migrate(self) -> None:
         try:

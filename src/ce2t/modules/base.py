@@ -28,7 +28,7 @@ class BaseModule(ABC):
         return [
             option.name
             for option in self.options
-            if option.required and not values.get(option.name, option.default or "")
+            if option.required and not values.get(option.name, option.default or "").strip()
         ]
 
     def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:

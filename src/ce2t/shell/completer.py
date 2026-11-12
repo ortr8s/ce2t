@@ -9,6 +9,7 @@ from ce2t.shell.command_registry import CommandRegistry
 from ce2t.shell.session_context import RuntimeContext
 
 OPTION_VALUES = {
+    "ENCRYPT_PFX": ("true", "false"),
     "USE_LDAPS": ("true", "false"),
     "TLS_VERIFY": ("true", "false"),
     "AUTH_METHOD": ("password", "ntlm_hash"),

@@ -80,13 +80,15 @@ def _issuing_enroller() -> FakeEnroller:
     return FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
 
 
-def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
+@pytest.mark.parametrize("encrypt", [None, "false", "true"])
+def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path, encrypt) -> None:
     output = tmp_path / "loot.pfx"
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=42))
     context = _context(
         tmp_path,
         {"CA": "test-ca", "TEMPLATE": "ESC1", "UPN": "administrator@example.test",
-         "OUTPUT": str(output), "PFX_PASSWORD": "pass"},
+         "OUTPUT": str(output), **({"ENCRYPT_PFX": encrypt} if encrypt is not None else {})},
+        pfx_password="pass",
     )
     try:
         result = CertRequestService(enroller).run(context)
@@ -95,7 +97,11 @@ def test_issued_certificate_is_written_as_a_private_pfx(tmp_path: Path) -> None:
 
     assert result.status == "ok"
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
-    assert load_pfx(output.read_bytes(), "pass")[0].startswith(b"-----BEGIN CERTIFICATE-----")
+    password = "pass" if encrypt == "true" else ""
+    assert load_pfx(output.read_bytes(), password)[0].startswith(b"-----BEGIN CERTIFICATE-----")
+    if encrypt == "true":
+        with pytest.raises(ValueError):
+            load_pfx(output.read_bytes(), "")
     assert result.artifacts[0].kind == "PFX"
     assert "administrator@example.test" in " ".join(result.messages)
     assert "until" in " ".join(result.messages)
@@ -1305,6 +1311,8 @@ BAD_REQUEST_OPTIONS = [
     ("SID", "S-1-5", "not a SID"),
     ("UPN", "a&b@example.test", "must not contain '&'"),
     ("SUBJECT", "x" * 65, "SUBJECT must be"),
+    ("SUBJECT", "ż" * 33, "SUBJECT must be"),
+    ("SUBJECT", "😀" * 17, "SUBJECT must be"),
     ("SUBJECT", "a\tb", "SUBJECT must be"),
     ("APPLICATION_POLICIES", "1.40.1", "neither a dotted OID"),
 ]
@@ -1369,12 +1377,13 @@ def test_check_refuses_an_output_that_could_not_be_claimed(tmp_path: Path) -> No
     assert not (tmp_path / "other.pfx").exists()
 
 
-def test_check_passes_a_valid_request_and_touches_nothing(tmp_path: Path) -> None:
+@pytest.mark.parametrize("subject", ["x" * 64, "ż" * 32, "😀" * 16])
+def test_check_passes_a_valid_request_and_touches_nothing(tmp_path: Path, subject: str) -> None:
     output = tmp_path / "out.pfx"
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED))
     context = _context(
         tmp_path,
-        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), "SUBJECT": "x" * 64},
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output), "SUBJECT": subject},
     )
     try:
         CertRequestService(enroller).check(context)

@@ -74,6 +74,7 @@ def test_selected_module_options_are_completed(shell) -> None:
     [
         ("set use_ldaps ", ["true", "false"]),
         ("set TLS_VERIFY f", ["false"]),
+        ("set ENCRYPT_PFX ", ["true", "false"]),
         ("set AUTH_METHOD ", ["password", "ntlm_hash"]),
         ("set DOMAIN ", []),
     ],

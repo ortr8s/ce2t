@@ -22,9 +22,9 @@ class CertRetrieveModule(BaseModule):
         ),
         ModuleOption(name="OUTPUT", required=True, description="Path for the retrieved PFX."),
         ModuleOption(
-            name="PFX_PASSWORD",
-            sensitive=True,
-            description="Passphrase for the PFX; unencrypted when unset.",
+            name="ENCRYPT_PFX",
+            default="false",
+            description="Encrypt the output PFX; ask for its password when run (true/false).",
         ),
         ModuleOption(
             name="PROTOCOL",
