@@ -87,9 +87,11 @@ class FakeIIS:
     """Windows-authentication site: 401 offers, NTLM CHALLENGE, and optional EPA."""
 
     def __init__(
-        self, certificate=None, *, offered=DEFAULT_OFFER, epa=False, status=None, accept=True
+        self, certificate=None, *, offered=DEFAULT_OFFER, epa=False, status=None, accept=True,
+        rejection=401,
     ):
         self.offered, self.epa, self.status, self.accept = offered, epa, status, accept
+        self.rejection = rejection
         self.binding = certificate[1] if certificate else b""
         self.authenticate_messages: list[bytes] = []
         fake = self
@@ -111,7 +113,9 @@ class FakeIIS:
                 fake.authenticate_messages.append(data)
                 bound = fake.binding in data
                 accepted = fake.accept and (bound or not fake.epa)
-                return self._reply(200 if accepted else 401, () if accepted else fake.offered)
+                return self._reply(
+                    200 if accepted else fake.rejection, () if accepted else fake.offered
+                )
 
             def _reply(self, status, offered=()):
                 self.send_response(status)
@@ -217,6 +221,17 @@ def test_failed_authentication_both_ways_leaves_epa_unknown(iis):
     assert result.ntlm_enabled is True
     assert result.extended_protection is None
     assert result.errors == ("NTLM authentication failed with and without channel binding",)
+
+
+def test_server_error_after_authentication_leaves_epa_unknown(iis):
+    server = iis(accept=False, rejection=500)
+
+    result = probe(server.payload("https"))
+
+    assert result.ntlm_enabled is True
+    assert result.extended_protection is None
+    assert result.errors == ("NTLM authentication got an inconclusive server error",)
+    assert len(server.authenticate_messages) == 1
 
 
 def test_no_secret_stops_after_ntlm_negotiation(iis):

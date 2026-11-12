@@ -32,7 +32,6 @@ def test_vulnerable_fixture_produces_one_evidence_rich_finding(vulnerable_snapsh
     "snapshot",
     [
         snapshot_factory(name_flags=0),
-        snapshot_factory(eku_oids=()),
         snapshot_factory(enrollment_flags=PEND_ALL_REQUESTS),
         snapshot_factory(signatures=1),
         snapshot_factory(enrollment_sid="S-1-5-21-999-999-999-1234"),
@@ -42,6 +41,15 @@ def test_vulnerable_fixture_produces_one_evidence_rich_finding(vulnerable_snapsh
 )
 def test_secure_or_incomplete_fixture_does_not_confirm_esc1(snapshot) -> None:
     assert ESC1Check().evaluate(snapshot) == []
+
+
+def test_template_without_an_eku_authenticates_and_is_esc1() -> None:
+    finding = ESC1Check().evaluate(snapshot_factory(eku_oids=()))[0]
+
+    policies = next(
+        item for item in finding.evidence if "pKIExtendedKeyUsage" in item.attribute_name
+    )
+    assert policies.observed_value == "<none>"
 
 
 def test_environment_exposure_is_distinct_from_current_actor() -> None:

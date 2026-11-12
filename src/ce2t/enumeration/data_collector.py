@@ -40,7 +40,9 @@ class DataCollector:
         errors: list[str] = []
         domain = EnvironmentDetector(self._directory, self._domain_name).detect()
         principal_resolver = PrincipalResolver(self._directory, domain)
-        current_principal, principal_errors = principal_resolver.resolve_current(self._username)
+        current_principal, principal_errors = principal_resolver.resolve_current(
+            self._username, require_token_groups=True
+        )
         errors.extend(principal_errors)
 
         authorities, authority_errors = CertificateAuthorityEnumerator(self._directory).collect(

@@ -102,8 +102,13 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
         # Never authenticate over plain HTTP; channel binding only exists on TLS.
         if challenge is None or not https or not payload.get("secret"):
             return observation
-        if _authenticates(session, path, scheme, type1, challenge, payload, b""):
+        accepted = _authenticates(session, path, scheme, type1, challenge, payload, b"")
+        if accepted:
             return replace(observation, extended_protection=False)
+        if accepted is None:
+            return replace(
+                observation, errors=("NTLM authentication got an inconclusive server error",)
+            )
         session.close()
         session = Session(address, host, port, https)
         status, offered = session.get(path, authorization(scheme, type1.getData()))
@@ -216,7 +221,8 @@ def _authenticates(
     challenge: bytes,
     payload: dict[str, str],
     binding: bytes,
-) -> bool:
+) -> bool | None:
+    """None when the reply (a 5xx) does not show whether authentication was accepted."""
     username, domain = account(payload)
     password, lmhash, nthash = split_secret(payload)
     type3, _ = ntlm.getNTLMSSPType3(
@@ -231,7 +237,7 @@ def _authenticates(
         service="HTTP",
     )
     status, _ = session.get(path, authorization(scheme, type3.getData()))
-    return status != 401
+    return None if status >= 500 else status != 401
 
 
 def _observation(value: Any) -> EndpointObservation:

@@ -141,7 +141,9 @@ WELL_KNOWN_PRINCIPAL_NAMES = {
     BUILTIN_ADMINISTRATORS_SID: "BUILTIN\\Administrators",
 }
 
-PRIVILEGED_DOMAIN_RIDS = frozenset({512, 518, 519})
+# Enterprise read-only DCs, Administrator, krbtgt, Domain Admins, Domain Controllers,
+# Schema Admins, Enterprise Admins, read-only DCs.
+PRIVILEGED_DOMAIN_RIDS = frozenset({498, 500, 502, 512, 516, 518, 519, 521})
 # Cert Publishers: domain-local group holding CA computer accounts; writes PKI objects by default.
 CERT_PUBLISHERS_RID = 517
 DOMAIN_USERS_RID = 513

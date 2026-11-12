@@ -12,6 +12,7 @@ from ce2t.models.constants import (
     BUILTIN_ADMINISTRATORS_SID,
     BUILTIN_USERS_SID,
     DOMAIN_USERS_RID,
+    ENTERPRISE_DOMAIN_CONTROLLERS_SID,
     EVERYONE_SID,
     PRIVILEGED_DOMAIN_RIDS,
     WELL_KNOWN_PRINCIPAL_NAMES,
@@ -34,19 +35,26 @@ class PrincipalResolver:
         self, username: str, *, require_token_groups: bool = False
     ) -> tuple[Principal, tuple[str, ...]]:
         escaped = escape_filter_chars(username)
+        local, _, suffix = username.partition("@")
+        # AD also accepts the implicit UPN sAMAccountName@domain, which no attribute stores.
+        account = escape_filter_chars(local) if suffix else escaped
         ldap_filter = (
             f"(&(objectClass=user)(userPrincipalName={escaped}))"
-            if "@" in username
-            else f"(&(objectClass=user)(|(sAMAccountName={escaped})(userPrincipalName={escaped})))"
+            if suffix and suffix.casefold() != self._domain.dns_name.casefold()
+            else f"(&(objectClass=user)(|(sAMAccountName={account})(userPrincipalName={escaped})))"
         )
-        entry = self._single(
-            self._directory.search(
-                self._domain.default_naming_context,
-                ldap_filter,
-                self._principal_attributes(),
-            ),
-            "authenticated principal",
+        entries = self._directory.search(
+            self._domain.default_naming_context,
+            ldap_filter,
+            self._principal_attributes(),
         )
+        # An explicit UPN wins over another account's implicit one, as it does at logon.
+        explicit = [
+            item
+            for item in entries
+            if string_value(item.value("userPrincipalName")).casefold() == username.casefold()
+        ]
+        entry = self._single(explicit or entries, "authenticated principal")
         return self._principal_from_entry(
             entry, include_token_groups=True, require_token_groups=require_token_groups
         )
@@ -73,11 +81,27 @@ class PrincipalResolver:
             self._principal_attributes(),
         )
         if not entries:
-            return None
+            return self._foreign_principal(normalized)
         if len(entries) != 1:
             raise CollectionError(f"Expected one principal for SID, received {len(entries)}")
         principal, errors = self._principal_from_entry(entries[0], include_token_groups=True)
         self.collection_errors.extend(errors)
+        return principal
+
+    def _foreign_principal(self, sid: str) -> Principal | None:
+        """A principal of another domain cannot be read here; keep its ACEs assessable by SID."""
+        domain, _, rid = sid.rpartition("-")
+        if not sid.startswith("S-1-5-21-") or domain == self._domain.domain_sid.upper():
+            return None  # A well-known SID, or an account deleted from this domain.
+        principal = Principal(
+            sid=sid,
+            name="Unresolved principal of another domain",
+            distinguished_name="",
+            principal_type=PrincipalType.GROUP,
+            token_sids=frozenset({sid}),
+            privileged=rid.isdecimal() and int(rid) in PRIVILEGED_DOMAIN_RIDS,
+        )
+        self._cache(principal)
         return principal
 
     def resolve_dn(self, distinguished_name: str) -> Principal | None:
@@ -188,7 +212,7 @@ class PrincipalResolver:
         principal_type = _principal_type(entry)
         sam_name = string_value(entry.value("sAMAccountName"))
         upn = string_value(entry.value("userPrincipalName"))
-        privileged_sids = {BUILTIN_ADMINISTRATORS_SID} | {
+        privileged_sids = {BUILTIN_ADMINISTRATORS_SID, ENTERPRISE_DOMAIN_CONTROLLERS_SID} | {
             f"{self._domain.domain_sid}-{rid}" for rid in PRIVILEGED_DOMAIN_RIDS
         }
         guid_errors: list[str] = []

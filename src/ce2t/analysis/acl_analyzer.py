@@ -133,7 +133,7 @@ class ACLAnalyzer:
             return rights
         if (
             not template.enrollee_supplies_subject()
-            and template.client_authentication_enabled()
+            and (template.client_authentication_enabled() or template.has_no_eku())
             and not template.requires_manager_approval()
             and not template.requires_authorized_signatures()
             and descriptor.can_enroll(principal.token_sids)

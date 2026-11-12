@@ -408,3 +408,23 @@ def test_collector_refuses_several_cas_without_a_matching_ca_host(monkeypatch, c
         match=r"Set CA_HOST_NAME.*EXAMPLE \(CA01.example.test\), SECOND \(CA02.example.test\)",
     ):
         collector.collect_all()
+
+
+def test_missing_actor_token_groups_mark_the_snapshot_incomplete(monkeypatch) -> None:
+    directory = FakeDirectory()
+    monkeypatch.setattr(
+        "ce2t.enumeration.certificate_services.parse_security_descriptor",
+        lambda _: SecurityDescriptor(owner_sid="S-1-5-32-544", dacl=()),
+    )
+    original_search = directory.search
+
+    def search(*args, **kwargs):
+        if list(args[2]) == ["tokenGroups"] and args[0].startswith("CN=Operator,"):
+            return [RawDirectoryEntry(dn=args[0], attributes={}, raw_attributes={})]
+        return original_search(*args, **kwargs)
+
+    directory.search = search  # type: ignore[method-assign]
+    snapshot = DataCollector(directory, "example.test", "operator@example.test").collect_all()
+
+    assert not snapshot.complete
+    assert any("tokenGroups" in error for error in snapshot.collection_errors)

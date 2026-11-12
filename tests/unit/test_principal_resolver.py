@@ -1,4 +1,7 @@
+import pytest
+
 from ce2t.enumeration.principal_resolver import PrincipalResolver
+from ce2t.exceptions import CollectionError
 from ce2t.models import DomainInfo, PrincipalType
 from ce2t.transport.interfaces import RawDirectoryEntry
 
@@ -127,3 +130,91 @@ def test_privileged_group_in_token_marks_current_principal_privileged() -> None:
 
     assert principal.privileged
     assert not principal.low_privileged
+
+
+class AccountDirectory(PrincipalDirectory):
+    """Accounts as (sAMAccountName, userPrincipalName); an empty UPN is an unset attribute."""
+
+    def __init__(self, *accounts: tuple[str, str]) -> None:
+        super().__init__()
+        self.accounts = accounts
+
+    def search(self, base, ldap_filter, attributes, *, scope="SUBTREE", **kwargs):
+        if scope == "BASE":
+            return [RawDirectoryEntry(base, {}, {"tokenGroups": []})]
+        self.login_filters.append(ldap_filter)
+        return [
+            RawDirectoryEntry(
+                f"CN={sam},CN=Users,DC=example,DC=test",
+                {
+                    "objectSid": f"{DOMAIN_SID}-{1200 + index}",
+                    "objectClass": ["top", "person", "user"],
+                    "sAMAccountName": sam,
+                    **({"userPrincipalName": upn} if upn else {}),
+                },
+                {"objectGUID": [bytes([index]) * 16]},
+            )
+            for index, (sam, upn) in enumerate(self.accounts)
+            if f"(sAMAccountName={sam})" in ldap_filter
+            or (upn and f"(userPrincipalName={upn})" in ldap_filter)
+        ]
+
+
+def test_implicit_upn_resolves_an_account_without_the_attribute() -> None:
+    resolver = PrincipalResolver(AccountDirectory(("administrator", "")), _domain())
+
+    principal, _ = resolver.resolve_current("administrator@EXAMPLE.test")
+
+    assert principal.sam_account_name == "administrator"
+
+
+def test_explicit_upn_wins_over_another_accounts_implicit_upn() -> None:
+    directory = AccountDirectory(("bob", ""), ("robert", "bob@example.test"))
+
+    principal, _ = PrincipalResolver(directory, _domain()).resolve_current("bob@example.test")
+
+    assert principal.sam_account_name == "robert"
+
+
+def test_upn_of_another_suffix_never_matches_by_account_name() -> None:
+    directory = AccountDirectory(("bob", ""))
+
+    with pytest.raises(CollectionError, match="received 0"):
+        PrincipalResolver(directory, _domain()).resolve_current("bob@corp.example")
+    assert "sAMAccountName" not in directory.login_filters[-1]
+
+
+@pytest.mark.parametrize("rid", [498, 500, 502, 516, 521])
+def test_domain_controller_and_builtin_admin_identities_are_privileged(rid: int) -> None:
+    resolver = PrincipalResolver(PrincipalDirectory(f"{DOMAIN_SID}-{rid}"), _domain())
+
+    principal, _ = resolver.resolve_current("operator@example.test")
+
+    assert principal.privileged
+
+
+class UnresolvableDirectory(PrincipalDirectory):
+    def search(self, base, ldap_filter, attributes, **kwargs):
+        if ldap_filter.startswith("(objectSid="):
+            return []
+        return super().search(base, ldap_filter, attributes, **kwargs)
+
+
+@pytest.mark.parametrize(
+    ("sid", "low_privileged"),
+    [("S-1-5-21-9-9-9-513", True), ("S-1-5-21-9-9-9-519", False)],
+)
+def test_principal_of_another_domain_stays_assessable_by_sid(sid, low_privileged) -> None:
+    resolver = PrincipalResolver(UnresolvableDirectory(), _domain())
+
+    principal = resolver.resolve_sid(sid)
+
+    assert principal is not None and principal.sid == sid
+    assert principal.token_sids == frozenset({sid})
+    assert principal.low_privileged is low_privileged
+    assert resolver.resolve_sid(sid.lower()) is principal
+
+
+@pytest.mark.parametrize("sid", [f"{DOMAIN_SID}-4711", "S-1-5-9", "S-1-5-32-9999"])
+def test_deleted_or_well_known_sids_remain_unresolved(sid: str) -> None:
+    assert PrincipalResolver(UnresolvableDirectory(), _domain()).resolve_sid(sid) is None

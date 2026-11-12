@@ -40,7 +40,7 @@ class ESC1Check(BaseCheck):
             enrollers = low_privileged_enrollers(snapshot, descriptor)
             conditions = (
                 template.enrollee_supplies_subject(),
-                template.client_authentication_enabled(),
+                template.client_authentication_enabled() or template.has_no_eku(),
                 not template.requires_manager_approval(),
                 not template.requires_authorized_signatures(),
                 bool(enrollers),
@@ -63,7 +63,8 @@ class ESC1Check(BaseCheck):
                     attribute_name=(
                         f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
                     ),
-                    observed_value=policy_labels(template.effective_application_policy_oids()),
+                    observed_value=policy_labels(template.effective_application_policy_oids())
+                    or "<none>",
                     expected_secure_value="No authentication-capable policy for this use case",
                     explanation="The issued certificate is usable for authentication.",
                 ),

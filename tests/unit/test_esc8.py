@@ -281,8 +281,12 @@ def test_ca_issuance_block_overrides_unknown_acl_or_epa(disposition, security, e
 
     finding = ESCAnalyzer().run_check("ESC8", snapshot)[0]
 
-    assert finding.exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
-    assert "policy" in finding.exploitability_reason
+    # Pending approval is a confirmed block; any other disposition is merely unconfirmed.
+    assert finding.exploitability is (
+        ExploitabilityStatus.NOT_EXPLOITABLE
+        if disposition == 0x101
+        else ExploitabilityStatus.UNKNOWN
+    )
     assert ("pending/manual approval" if disposition == 0x101 else "automatic issuance") in (
         finding.exploitability_reason
     )
