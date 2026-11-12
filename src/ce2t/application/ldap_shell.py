@@ -8,8 +8,9 @@ from typing import Any, ClassVar
 
 from impacket.ldap import ldaptypes
 from ldap3 import BASE, MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, SUBTREE
-from ldap3.core.exceptions import LDAPException
+from ldap3.core.exceptions import LDAPException, LDAPInvalidDnError
 from ldap3.utils.conv import escape_filter_chars
+from ldap3.utils.dn import parse_dn
 
 from ce2t.enumeration.normalization import dns_name_from_dn
 from ce2t.models.constants import SE_DACL_PRESENT, SE_SELF_RELATIVE
@@ -20,6 +21,8 @@ RBCD_ATTRIBUTE = "msDS-AllowedToActOnBehalfOfOtherIdentity"
 # BUILTIN\Administrators, the owner ntlmrelayx/Impacket place on the RBCD descriptor.
 RBCD_OWNER_SID = "S-1-5-32-544"
 COMPUTERS_CONTAINER_GUID = "AA312825768811D1ADED00C04FD8D5CD"
+# userAccountControl SERVER_TRUST_ACCOUNT: the account of a domain controller.
+SERVER_TRUST_ACCOUNT = 0x2000
 
 
 class ShellError(Exception):
@@ -34,9 +37,10 @@ class LdapShell:
     as the certificate's victim, which is not the identity exploit/rollback would replay as.
     """
 
-    # verb -> (method, argument count, usage line)
-    COMMANDS: ClassVar[dict[str, tuple[str, int, str]]] = {
-        "add_pc": ("add_pc", 1, "add_pc <computer-name>"),
+    # verb -> (method, argument count or the accepted counts, usage line)
+    COMMANDS: ClassVar[dict[str, tuple[str, int | tuple[int, ...], str]]] = {
+        "add_pc": ("add_pc", (1, 2), "add_pc <computer-name> [container-dn]"),
+        "del_pc": ("del_pc", 1, "del_pc <computer>"),
         "set_upn": ("set_upn", 2, "set_upn <target> <upn>"),
         "set_spn": ("set_spn", 2, "set_spn <target> <spn>"),
         "set_samaccountname": ("set_samaccountname", 2, "set_samaccountname <target> <name>"),
@@ -86,7 +90,7 @@ class LdapShell:
             return f"Unknown command '{parts[0]}'. Type 'help'."
         method, argc, usage = entry
         args = parts[1:]
-        if len(args) != argc:
+        if len(args) not in (argc if isinstance(argc, tuple) else (argc,)):
             return f"Usage: {usage}"
         handler: Callable[..., str] = getattr(self, method)
         try:
@@ -104,7 +108,7 @@ class LdapShell:
     def set_upn(self, target: str, value: str) -> str:
         return self._replace(target, "userPrincipalName", value)
 
-    def add_pc(self, name: str) -> str:
+    def add_pc(self, name: str, container: str = "") -> str:
         hostname = name.removesuffix("$")
         if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,13}[A-Za-z0-9])?", hostname):
             raise ShellError(
@@ -117,12 +121,19 @@ class LdapShell:
         domain = dns_name_from_dn(self._base)
         if not domain:
             raise ShellError("The directory naming context does not identify an AD domain")
-        entries = self._search(
-            f"<WKGUID={COMPUTERS_CONTAINER_GUID},{self._base}>", "(objectClass=*)", [], BASE
-        )
-        if len(entries) != 1:
-            raise ShellError("Could not resolve the domain's default computers container")
-        dn = f"CN={hostname},{entries[0]['dn']}"
+        if container:
+            try:
+                parse_dn(container)
+            except LDAPInvalidDnError:
+                raise ShellError(f"{container} is not a distinguished name") from None
+        else:
+            entries = self._search(
+                f"<WKGUID={COMPUTERS_CONTAINER_GUID},{self._base}>", "(objectClass=*)", [], BASE
+            )
+            if len(entries) != 1:
+                raise ShellError("Could not resolve the domain's default computers container")
+            container = entries[0]["dn"]
+        dn = f"CN={hostname},{container}"
         account = hostname + "$"
         fqdn = f"{hostname}.{domain}"
         # 192 random bits plus representatives of all four password complexity categories.
@@ -158,6 +169,27 @@ class LdapShell:
             raise ShellError(f"Computer creation failed: {self._result()}")
         self._writes += 1
         return f"Created computer {account} at {dn}\nGenerated password: {password}"
+
+    def del_pc(self, target: str) -> str:
+        if not target.endswith("$") and not ("," in target and "=" in target):
+            target += "$"
+        dn, raw = self._resolve(target, "objectClass", "userAccountControl")
+        if b"computer" not in (value.lower() for value in raw.get("objectClass", [])):
+            raise ShellError(f"{dn} is not a computer account; refusing to delete it")
+        control = _text(raw.get("userAccountControl"))
+        if not control.isdecimal() or int(control) & SERVER_TRUST_ACCOUNT:
+            raise ShellError(f"{dn} is a domain controller or unreadable; refusing to delete it")
+        try:
+            deleted = self._conn.delete(dn)
+        except (LDAPException, OSError) as exc:
+            raise ShellError(
+                f"LDAP delete outcome is unknown ({type(exc).__name__}) for {dn}; "
+                "inspect the directory before retrying"
+            ) from None
+        if not deleted:
+            raise ShellError(f"Computer deletion failed: {self._result()}")
+        self._writes += 1
+        return f"Deleted computer {dn}"
 
     def set_spn(self, target: str, value: str) -> str:
         return self._replace(target, "servicePrincipalName", value)

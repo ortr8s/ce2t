@@ -169,3 +169,70 @@ def test_created_account_can_be_resolved_by_set_rbcd(directory):
     )
     assert sd["Dacl"].aces[0]["Ace"]["Sid"].formatCanonical() == sid.formatCanonical()
     assert shell.run(lambda _: "exit", lambda _: None) == 2
+
+
+def test_add_pc_creates_the_computer_in_a_named_container(directory):
+    servers = f"OU=My Servers,{DOMAIN_DN}"
+    directory.strategy.add_entry(servers, {"objectClass": ["organizationalUnit"]})
+    shell = LdapShell(directory, DOMAIN_DN, "test")
+    output = shell.execute(f'add_pc LABPC01 "{servers}"')
+    assert f"Created computer LABPC01$ at CN=LABPC01,{servers}" in output
+    assert f"CN=LABPC01,{servers}" in directory.strategy.entries
+    assert COMPUTER_DN not in directory.strategy.entries
+
+
+@pytest.mark.parametrize("container", ["Workstations", "OU=a,,DC=example,DC=test"])
+def test_add_pc_refuses_a_container_that_is_not_a_distinguished_name(directory, container):
+    shell = LdapShell(directory, DOMAIN_DN, "test")
+    output = shell.execute(f"add_pc LABPC01 '{container}'")
+    assert "is not a distinguished name" in output
+    assert shell.run(lambda _: "exit", lambda _: None) == 0
+
+
+@pytest.mark.parametrize("target", ["LABPC01", "labpc01$", COMPUTER_DN])
+def test_del_pc_deletes_a_computer_by_name_or_distinguished_name(directory, target):
+    shell = LdapShell(directory, DOMAIN_DN, "test")
+    shell.execute("add_pc LABPC01")
+    # MOCK_SYNC does not derive distinguishedName; emulate the attribute AD maintains.
+    directory.strategy.entries[COMPUTER_DN]["distinguishedName"] = [COMPUTER_DN.encode()]
+    assert shell.execute(f"del_pc {target}") == f"Deleted computer {COMPUTER_DN}"
+    assert COMPUTER_DN not in directory.strategy.entries
+    assert shell.run(lambda _: "exit", lambda _: None) == 2
+
+
+@pytest.mark.parametrize(
+    ("attributes", "message"),
+    [
+        ({"objectClass": ["user"], "userAccountControl": ["512"]}, "is not a computer account"),
+        ({"objectClass": ["computer"], "userAccountControl": ["532480"]}, "domain controller"),
+        ({"objectClass": ["computer"]}, "domain controller or unreadable"),
+    ],
+)
+def test_del_pc_refuses_anything_but_an_ordinary_computer(directory, attributes, message):
+    directory.strategy.add_entry(COMPUTER_DN, {"sAMAccountName": ["LABPC01$"], **attributes})
+    shell = LdapShell(directory, DOMAIN_DN, "test")
+    output = shell.execute("del_pc LABPC01$")
+    assert message in output
+    assert COMPUTER_DN in directory.strategy.entries
+    assert shell.run(lambda _: "exit", lambda _: None) == 0
+
+
+def test_del_pc_reports_a_missing_or_rejected_deletion(directory, monkeypatch):
+    shell = LdapShell(directory, DOMAIN_DN, "test")
+    assert "no object matches GHOST$" in shell.execute("del_pc GHOST")
+    shell.execute("add_pc LABPC01")
+
+    def reject(dn):
+        directory.result = {"result": 50, "description": "insufficientAccessRights"}
+        return False
+
+    monkeypatch.setattr(directory, "delete", reject)
+    assert "Computer deletion failed: insufficientAccessRights" in shell.execute("del_pc LABPC01")
+
+    def lost_reply(dn):
+        raise LDAPSocketReceiveError("secret-bearing exception")
+
+    monkeypatch.setattr(directory, "delete", lost_reply)
+    output = shell.execute("del_pc LABPC01")
+    assert "outcome is unknown" in output and "secret-bearing" not in output
+    assert shell.run(lambda _: "exit", lambda _: None) == 1

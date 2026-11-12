@@ -4,6 +4,8 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+from prompt_toolkit import PromptSession
+
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.ldap_shell import LdapShell
@@ -23,7 +25,7 @@ class CertAuthService:
         self,
         authenticator: SchannelAuthenticator | None = None,
         pkinit: PkinitAuthenticator | None = None,
-        shell_reader: Callable[[str], str] = input,
+        shell_reader: Callable[[str], str] | None = None,
     ) -> None:
         self._authenticator = authenticator or SchannelAuthenticator()
         self._pkinit = pkinit or PkinitAuthenticator()
@@ -55,7 +57,9 @@ class CertAuthService:
                 f"The domain controller mapped the certificate to {session.identity}."
             )
             shell = LdapShell(session.connection, session.base_dn, session.identity)
-            written = shell.run(self._shell_reader, context.progress)
+            # A session of its own: line editing, and a history that ends with this shell.
+            session_prompt: PromptSession[str] = PromptSession()
+            written = shell.run(self._shell_reader or session_prompt.prompt, context.progress)
         return ModuleResult(
             status="ok",
             messages=(f"LDAP shell as {session.identity} closed; {written} change(s) written.",),

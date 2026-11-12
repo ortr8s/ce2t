@@ -143,6 +143,25 @@ def test_standalone_schannel_resolves_missing_dc_metadata_without_credentials(
         context.workspace.close()
 
 
+def test_schannel_shell_reads_its_lines_through_an_editing_prompt(tmp_path, monkeypatch):
+    from test_cert_modules import FakeSchannel, _context
+
+    prompts = []
+
+    class Session:
+        def prompt(self, message):
+            prompts.append(message)
+            return "exit"
+
+    monkeypatch.setattr("ce2t.application.cert.auth.PromptSession", Session)
+    context = _context(tmp_path, {"PFX": str(_pfx(tmp_path))})
+    try:
+        assert CertAuthService(FakeSchannel(connection=object())).run(context).status == "ok"
+        assert prompts == ["ldap> "]
+    finally:
+        context.workspace.close()
+
+
 def test_cert_auth_options_do_not_require_a_username(tmp_path):
     from test_shell import _shell
 
