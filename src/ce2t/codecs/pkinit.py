@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import hashlib
+import os
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.x509 import load_der_x509_certificate
+from pyasn1.codec.der.decoder import decode as der_decode
+from pyasn1.codec.der.encoder import encode as der_encode
+from pyasn1.type import namedtype, tag, univ, useful
+from pyasn1_modules import rfc5280, rfc5652
+
+from ce2t.models.constants import (
+    CMS_CONTENT_TYPE_OID,
+    CMS_MESSAGE_DIGEST_OID,
+    CMS_SIGNED_DATA_OID,
+    DH_PUBLIC_NUMBER_OID,
+    MODP_1024_BYTES,
+    MODP_1024_G,
+    MODP_1024_P,
+    MODP_1024_Q,
+    PKINIT_AUTHDATA_OID,
+    PKINIT_DHKEYDATA_OID,
+    SHA256_OID,
+    SHA256_WITH_RSA_OID,
+)
+
+
+def _ctx(number: int, constructed: bool = True) -> tag.Tag:
+    cls = tag.tagFormatConstructed if constructed else tag.tagFormatSimple
+    return tag.Tag(tag.tagClassContext, cls, number)
+
+
+class _PKAuthenticator(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("cusec", univ.Integer().subtype(explicitTag=_ctx(0))),
+        namedtype.NamedType("ctime", useful.GeneralizedTime().subtype(explicitTag=_ctx(1))),
+        namedtype.NamedType("nonce", univ.Integer().subtype(explicitTag=_ctx(2))),
+        namedtype.OptionalNamedType("paChecksum", univ.OctetString().subtype(explicitTag=_ctx(3))),
+    )
+
+
+class _AuthPack(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("pkAuthenticator", _PKAuthenticator().subtype(explicitTag=_ctx(0))),
+        namedtype.OptionalNamedType(
+            "clientPublicValue",
+            rfc5280.SubjectPublicKeyInfo().subtype(explicitTag=_ctx(1)),
+        ),
+    )
+
+
+class _PaPkAsReq(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType(
+            "signedAuthPack", univ.OctetString().subtype(implicitTag=_ctx(0, False))
+        ),
+    )
+
+
+class _DomainParameters(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("p", univ.Integer()),
+        namedtype.NamedType("g", univ.Integer()),
+        namedtype.NamedType("q", univ.Integer()),
+    )
+
+
+class _KdcDhKeyInfo(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("subjectPublicKey", univ.BitString().subtype(explicitTag=_ctx(0))),
+        namedtype.NamedType("nonce", univ.Integer().subtype(explicitTag=_ctx(1))),
+        namedtype.OptionalNamedType(
+            "dhKeyExpiration", useful.GeneralizedTime().subtype(explicitTag=_ctx(2))
+        ),
+    )
+
+
+class _DhRepInfo(univ.Sequence):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("dhSignedData", univ.OctetString().subtype(implicitTag=_ctx(0, False))),
+        namedtype.OptionalNamedType(
+            "serverDHNonce", univ.OctetString().subtype(explicitTag=_ctx(1))
+        ),
+    )
+
+
+class _PaPkAsRep(univ.Choice):  # type: ignore[misc]
+    componentType = namedtype.NamedTypes(
+        namedtype.NamedType("dhInfo", _DhRepInfo().subtype(explicitTag=_ctx(0))),
+        namedtype.NamedType("encKeyPack", univ.OctetString().subtype(implicitTag=_ctx(1, False))),
+    )
+
+
+def load_private_key(der: bytes) -> rsa.RSAPrivateKey:
+    """Load a DER PKCS#8 private key; PKINIT signing requires an RSA key."""
+    key = serialization.load_der_private_key(der, password=None)
+    if not isinstance(key, rsa.RSAPrivateKey):
+        raise ValueError("PKINIT requires an RSA private key")
+    return key
+
+
+class DiffieHellman:
+    """An ephemeral DH key over the MODP-1024 group, used only for one AS exchange."""
+
+    def __init__(self, private: int | None = None) -> None:
+        self.p = MODP_1024_P
+        self.g = MODP_1024_G
+        self.q = MODP_1024_Q
+        # A private value in [2, q - 1]; the default draws fresh randomness for each exchange.
+        if private is None:
+            private = int.from_bytes(os.urandom(32), "big") % (self.q - 2) + 2
+        if not 2 <= private < self.q:
+            raise ValueError("Invalid DH private value")
+        self.private = private
+        self.public = pow(self.g, self.private, self.p)
+
+    def shared_secret(self, server_public: int) -> bytes:
+        """ZZ: the shared secret, left-padded to the modulus length (RFC 4556 §3.2.3.1)."""
+        if not 2 <= server_public <= self.p - 2 or pow(server_public, self.q, self.p) != 1:
+            raise ValueError("Invalid KDC DH public value")
+        return pow(server_public, self.private, self.p).to_bytes(MODP_1024_BYTES, "big")
+
+
+def build_pa_pk_as_req(
+    certificate_der: bytes,
+    private_key: rsa.RSAPrivateKey,
+    request_body_der: bytes,
+    nonce: int,
+    ctime: str,
+    cusec: int,
+    diffie_hellman: DiffieHellman,
+) -> bytes:
+    """Return the DER PA-PK-AS-REQ padata value for an AS-REQ that carries request_body_der."""
+    checksum = hashlib.sha1(request_body_der).digest()  # noqa: S324 - RFC 4556 fixes SHA-1 here
+
+    authenticator = _PKAuthenticator()
+    authenticator["cusec"] = cusec
+    authenticator["ctime"] = ctime
+    authenticator["nonce"] = nonce
+    authenticator["paChecksum"] = checksum
+
+    auth_pack = _AuthPack()
+    # Both fields carry explicit context tags, so the stored value must be re-tagged to match.
+    auth_pack["pkAuthenticator"] = authenticator.subtype(explicitTag=_ctx(0), cloneValueFlag=True)
+    auth_pack["clientPublicValue"] = _client_public_value(diffie_hellman).subtype(
+        explicitTag=_ctx(1), cloneValueFlag=True
+    )
+    auth_pack_der = der_encode(auth_pack)
+
+    signed_data = _sign(auth_pack_der, certificate_der, private_key)
+    content_info = rfc5652.ContentInfo()
+    content_info["contentType"] = CMS_SIGNED_DATA_OID
+    content_info["content"] = univ.Any(der_encode(signed_data))
+
+    request = _PaPkAsReq()
+    request["signedAuthPack"] = der_encode(content_info)
+    return bytes(der_encode(request))
+
+
+def _decode_complete(data: bytes, spec):  # type: ignore[no-untyped-def]
+    value, trailing = der_decode(data, asn1Spec=spec)
+    if trailing:
+        raise ValueError("Trailing data in PKINIT DER")
+    return value
+
+
+def _dh_key_content(signed_data) -> bytes:  # type: ignore[no-untyped-def]
+    """The KDCDHKeyInfo bytes from a SignedData, without authenticating the signer."""
+    encap = signed_data["encapContentInfo"]
+    if str(encap["eContentType"]) != PKINIT_DHKEYDATA_OID:
+        raise ValueError("PA-PK-AS-REP does not carry DH key data")
+    return bytes(encap["eContent"])
+
+
+def parse_pa_pk_as_rep(padata_value: bytes, *, expected_nonce: int) -> int:
+    """Read the KDC's DH public value and check the reply format and request nonce.
+
+    The KDC certificate and CMS signature are not verified.
+    """
+    reply = _decode_complete(padata_value, _PaPkAsRep())
+    if reply.getName() != "dhInfo":
+        raise ValueError("The KDC did not use Diffie-Hellman key agreement")
+    dh_info = reply["dhInfo"]
+    # We never send clientDHNonce, so key reuse was not negotiated.
+    if dh_info["serverDHNonce"].hasValue():
+        raise ValueError("Unsolicited KDC DH key reuse")
+    content_info = _decode_complete(bytes(dh_info["dhSignedData"]), rfc5652.ContentInfo())
+    if str(content_info["contentType"]) != CMS_SIGNED_DATA_OID:
+        raise ValueError("Expected KDC CMS SignedData")
+    signed_data = _decode_complete(bytes(content_info["content"]), rfc5652.SignedData())
+    content = _dh_key_content(signed_data)
+    key_info = _decode_complete(content, _KdcDhKeyInfo())
+    if key_info["dhKeyExpiration"].hasValue() or int(key_info["nonce"]) != expected_nonce:
+        raise ValueError("KDC DH nonce does not match the fresh request")
+    public_der = _bitstring_bytes(key_info["subjectPublicKey"])
+    return int(_decode_complete(public_der, univ.Integer()))
+
+
+def octetstring2key(shared_secret: bytes, key_size: int) -> bytes:
+    """RFC 4556 §3.2.3.1 K-truncate: concatenated SHA-1 blocks keyed by an incrementing counter."""
+    output = bytearray()
+    counter = 0
+    while len(output) < key_size:
+        output += hashlib.sha1(bytes((counter,)) + shared_secret).digest()  # noqa: S324
+        counter += 1
+    return bytes(output[:key_size])
+
+
+def _sign(
+    content_der: bytes, certificate_der: bytes, private_key: rsa.RSAPrivateKey
+) -> rfc5652.SignedData:
+    digest = hashlib.sha256(content_der).digest()
+
+    signed_attrs = rfc5652.SignedAttributes()
+    signed_attrs.setComponentByPosition(
+        0, _attribute(CMS_CONTENT_TYPE_OID, der_encode(univ.ObjectIdentifier(PKINIT_AUTHDATA_OID)))
+    )
+    signed_attrs.setComponentByPosition(
+        1, _attribute(CMS_MESSAGE_DIGEST_OID, der_encode(univ.OctetString(digest)))
+    )
+    # The signature covers the attributes DER-encoded as an explicit SET OF (RFC 5652 §5.4).
+    signature = private_key.sign(der_encode(signed_attrs), padding.PKCS1v15(), hashes.SHA256())
+
+    signer_info = rfc5652.SignerInfo()
+    signer_info["version"] = 1
+    signer_info["sid"]["issuerAndSerialNumber"] = _issuer_and_serial(certificate_der)
+    signer_info["digestAlgorithm"] = _algorithm(SHA256_OID)
+    signer_info["signedAttrs"] = signed_attrs.subtype(implicitTag=_ctx(0), cloneValueFlag=True)
+    signer_info["signatureAlgorithm"] = _algorithm(SHA256_WITH_RSA_OID)
+    signer_info["signature"] = signature
+
+    encap = rfc5652.EncapsulatedContentInfo()
+    encap["eContentType"] = PKINIT_AUTHDATA_OID
+    encap["eContent"] = content_der
+
+    signed_data = rfc5652.SignedData()
+    signed_data["version"] = 3
+    signed_data["digestAlgorithms"].setComponentByPosition(0, _algorithm(SHA256_OID))
+    signed_data["encapContentInfo"] = encap
+    certificates = rfc5652.CertificateSet().subtype(implicitTag=_ctx(0))
+    certificate, _ = der_decode(certificate_der, asn1Spec=rfc5280.Certificate())
+    certificates.setComponentByPosition(0, _certificate_choice(certificate))
+    signed_data["certificates"] = certificates
+    signed_data["signerInfos"].setComponentByPosition(0, signer_info)
+    return signed_data
+
+
+def _attribute(oid: str, value_der: bytes) -> rfc5652.Attribute:
+    attribute = rfc5652.Attribute()
+    attribute["attrType"] = oid
+    attribute["attrValues"].setComponentByPosition(0, univ.Any(value_der))
+    return attribute
+
+
+def _algorithm(oid: str) -> rfc5280.AlgorithmIdentifier:
+    algorithm = rfc5280.AlgorithmIdentifier()
+    algorithm["algorithm"] = oid
+    return algorithm
+
+
+def _issuer_and_serial(certificate_der: bytes) -> rfc5652.IssuerAndSerialNumber:
+    parsed = load_der_x509_certificate(certificate_der)
+    tbs, _ = der_decode(certificate_der, asn1Spec=rfc5280.Certificate())
+    issuer_and_serial = rfc5652.IssuerAndSerialNumber()
+    issuer_and_serial["issuer"] = tbs["tbsCertificate"]["issuer"]
+    issuer_and_serial["serialNumber"] = parsed.serial_number
+    return issuer_and_serial
+
+
+def _certificate_choice(certificate: rfc5280.Certificate) -> rfc5652.CertificateChoices:
+    choice = rfc5652.CertificateChoices()
+    choice["certificate"] = certificate
+    return choice
+
+
+def _client_public_value(diffie_hellman: DiffieHellman) -> rfc5280.SubjectPublicKeyInfo:
+    parameters = _DomainParameters()
+    parameters["p"] = diffie_hellman.p
+    parameters["g"] = diffie_hellman.g
+    parameters["q"] = diffie_hellman.q
+
+    algorithm = rfc5280.AlgorithmIdentifier()
+    algorithm["algorithm"] = DH_PUBLIC_NUMBER_OID
+    algorithm["parameters"] = univ.Any(der_encode(parameters))
+
+    info = rfc5280.SubjectPublicKeyInfo()
+    info["algorithm"] = algorithm
+    # subjectPublicKey is a BIT STRING wrapping the DER INTEGER of the client's DH public value.
+    info["subjectPublicKey"] = _bytes_to_bitstring(der_encode(univ.Integer(diffie_hellman.public)))
+    return info
+
+
+def _bytes_to_bitstring(data: bytes) -> univ.BitString:
+    return univ.BitString(hexValue=data.hex())
+
+
+def _bitstring_bytes(bit_string: univ.BitString) -> bytes:
+    if len(bit_string) % 8:
+        raise ValueError("Non-octet-aligned DH public key")
+    bits = tuple(bit_string)
+    return bytes(
+        int("".join(str(bit) for bit in bits[i : i + 8]), 2) for i in range(0, len(bits), 8)
+    )

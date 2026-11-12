@@ -5,10 +5,11 @@ from collections.abc import Iterable
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
 
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.shell.command_registry import CommandRegistry
+from ce2t.shell.session_context import RuntimeContext
 
 OPTION_VALUES = {
+    "ENCRYPT_PFX": ("true", "false"),
     "USE_LDAPS": ("true", "false"),
     "TLS_VERIFY": ("true", "false"),
     "AUTH_METHOD": ("password", "ntlm_hash"),
@@ -43,7 +44,7 @@ class ShellCompleter(Completer):
         if command == "use" and not args:
             return [module.name for module in self._context.module_registry.all()]
         if command == "show" and not args:
-            return ["modules", "options", "findings", "finding"]
+            return ["modules", "options", "findings", "finding", "rollbacks"]
         if command == "show" and [arg.casefold() for arg in args] == ["finding"]:
             return [finding.id for finding in self._context.latest_findings]
         if command == "workspace" and not args:

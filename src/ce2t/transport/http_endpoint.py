@@ -82,7 +82,7 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
     path = (url.path or "/") + (f"?{url.query}" if url.query else "")
     address = payload.get("address") or host
     try:
-        session = _Session(address, host, port, https)
+        session = Session(address, host, port, https)
     except ConnectionRefusedError:
         return EndpointObservation(reachable=False)
     except (OSError, ValueError) as exc:
@@ -91,13 +91,13 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
     try:
         status, offered = session.get(path)
         observation = EndpointObservation(present=status != 404, reachable=True)
-        scheme = _ntlm_scheme(offered) if status == 401 else None
+        scheme = ntlm_scheme(offered) if status == 401 else None
         if scheme is None:
             # Not installed (404), anonymous, redirected or Require SSL (403): no NTLM to relay.
             return replace(observation, ntlm_enabled=False)
         type1 = ntlm.getNTLMSSPType1("", "", False)
-        status, offered = session.get(path, _authorization(scheme, type1.getData()))
-        challenge = _challenge(scheme, offered) if status == 401 else None
+        status, offered = session.get(path, authorization(scheme, type1.getData()))
+        challenge = challenge_token(scheme, offered) if status == 401 else None
         observation = replace(observation, ntlm_enabled=challenge is not None)
         # Never authenticate over plain HTTP; channel binding only exists on TLS.
         if challenge is None or not https or not payload.get("secret"):
@@ -105,9 +105,9 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
         if _authenticates(session, path, scheme, type1, challenge, payload, b""):
             return replace(observation, extended_protection=False)
         session.close()
-        session = _Session(address, host, port, https)
-        status, offered = session.get(path, _authorization(scheme, type1.getData()))
-        challenge = _challenge(scheme, offered) if status == 401 else None
+        session = Session(address, host, port, https)
+        status, offered = session.get(path, authorization(scheme, type1.getData()))
+        challenge = challenge_token(scheme, offered) if status == 401 else None
         binding = channel_binding(session.certificate)
         if challenge is not None and _authenticates(
             session, path, scheme, type1, challenge, payload, binding
@@ -134,7 +134,7 @@ def channel_binding(certificate: bytes) -> bytes:
     return hashlib.md5(structure, usedforsecurity=False).digest()
 
 
-class _Session:
+class Session:
     """One keep-alive connection; NTLM authenticates the connection, not a request."""
 
     def __init__(self, address: str, host: str, port: int, https: bool) -> None:
@@ -152,21 +152,40 @@ class _Session:
         self._connection.sock = sock
 
     def get(self, path: str, authorization: str = "") -> tuple[int, list[str]]:
+        status, offered, _ = self.request("GET", path, authorization=authorization)
+        return status, offered
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        authorization: str = "",
+        body: bytes = b"",
+        content_type: str = "",
+    ) -> tuple[int, list[str], bytes]:
+        """Send one request on this connection and return status, offers and body."""
         connection = self._connection
-        connection.putrequest("GET", path, skip_host=True, skip_accept_encoding=True)
+        connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
         connection.putheader("Host", self._host)
         if authorization:
             connection.putheader("Authorization", authorization)
-        connection.endheaders()
+        if body:
+            connection.putheader("Content-Length", str(len(body)))
+            if content_type:
+                connection.putheader("Content-Type", content_type)
+        connection.endheaders(body or None)
         response = connection.getresponse()
-        response.read()
-        return response.status, response.headers.get_all("WWW-Authenticate") or []
+        # The body is always read: an undrained response leaves the connection unusable,
+        # and NTLM authenticates this connection rather than a single request.
+        content = response.read()
+        return response.status, response.headers.get_all("WWW-Authenticate") or [], content
 
     def close(self) -> None:
         self._connection.close()
 
 
-def _ntlm_scheme(offered: list[str]) -> str | None:
+def ntlm_scheme(offered: list[str]) -> str | None:
     names = {value.split(maxsplit=1)[0].casefold() for value in offered if value.strip()}
     if "ntlm" in names:
         return "NTLM"
@@ -174,11 +193,11 @@ def _ntlm_scheme(offered: list[str]) -> str | None:
     return "Negotiate" if "negotiate" in names else None
 
 
-def _authorization(scheme: str, token: bytes) -> str:
+def authorization(scheme: str, token: bytes) -> str:
     return f"{scheme} {base64.b64encode(token).decode()}"
 
 
-def _challenge(scheme: str, offered: list[str]) -> bytes | None:
+def challenge_token(scheme: str, offered: list[str]) -> bytes | None:
     for value in offered:
         name, _, token = value.strip().partition(" ")
         if name.casefold() != scheme.casefold() or not token.strip():
@@ -190,7 +209,7 @@ def _challenge(scheme: str, offered: list[str]) -> bytes | None:
 
 
 def _authenticates(
-    session: _Session,
+    session: Session,
     path: str,
     scheme: str,
     type1: Any,
@@ -211,7 +230,7 @@ def _authenticates(
         channel_binding_value=binding,
         service="HTTP",
     )
-    status, _ = session.get(path, _authorization(scheme, type3.getData()))
+    status, _ = session.get(path, authorization(scheme, type3.getData()))
     return status != 401
 
 

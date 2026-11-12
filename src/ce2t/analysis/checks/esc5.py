@@ -7,7 +7,7 @@ from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
 from ce2t.analysis.checks.evidence_labels import owner_label
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_principals,
     pki_directory_objects,
 )
@@ -278,8 +278,7 @@ def dangling_publications(snapshot: CollectionSnapshot) -> tuple[tuple[str, tupl
 
 
 def expected_pki_principal(snapshot: CollectionSnapshot, principal: Principal) -> bool:
-    """Cert Publishers members and the collected CAs' computer accounts write PKI objects by
-    design; they are CA-tier, not low-privileged, for ESC5."""
+    """Treat Cert Publishers members and collected CA computer accounts as CA-tier for ESC5."""
     domain_sid = snapshot.domain.domain_sid
     if domain_sid and f"{domain_sid}-{CERT_PUBLISHERS_RID}".upper() in {
         sid.upper() for sid in principal.token_sids
@@ -325,11 +324,16 @@ def _escalation_rights(object_class: str, rights: tuple[str, ...]) -> tuple[str,
     )
 
 
-def _is_templates_container(snapshot: CollectionSnapshot, item: PKIObject) -> bool:
-    expected = (
+def templates_container_dn(configuration_naming_context: str) -> str:
+    """The container a CreateChild right turns into template creation."""
+    return (
         "CN=Certificate Templates,CN=Public Key Services,CN=Services,"
-        f"{snapshot.domain.configuration_naming_context}"
+        f"{configuration_naming_context}"
     )
+
+
+def _is_templates_container(snapshot: CollectionSnapshot, item: PKIObject) -> bool:
+    expected = templates_container_dn(snapshot.domain.configuration_naming_context)
     return item.distinguished_name.casefold() == expected.casefold()
 
 

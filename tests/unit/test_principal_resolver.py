@@ -23,6 +23,9 @@ class PrincipalDirectory:
     def __init__(self, token_group_sid: str = DOMAIN_USERS_SID) -> None:
         self.token_group_sid = token_group_sid
         self.sid_searches = 0
+        self.username = "operator@example.test"
+        self.sid = f"{DOMAIN_SID}-1105"
+        self.login_filters: list[str] = []
 
     def connect(self) -> None:
         pass
@@ -51,14 +54,15 @@ class PrincipalDirectory:
         if base.startswith("CN=Group-"):
             return [RawDirectoryEntry(base, {}, {"tokenGroups": []})]
         if "userPrincipalName=" in ldap_filter:
+            self.login_filters.append(ldap_filter)
             return [
                 RawDirectoryEntry(
                     USER_DN,
                     {
-                        "objectSid": f"{DOMAIN_SID}-1105",
+                        "objectSid": self.sid,
                         "objectClass": ["top", "person", "user"],
-                        "sAMAccountName": "operator",
-                        "userPrincipalName": "operator@example.test",
+                        "sAMAccountName": self.username.split("@")[0],
+                        "userPrincipalName": self.username,
                     },
                     {"objectGUID": [bytes(range(16))]},
                 )

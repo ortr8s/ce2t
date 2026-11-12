@@ -6,7 +6,7 @@ from test_ca_policy import ace, descriptor
 
 from ce2t.analysis.checks.esc7 import ESC7Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.application.ca_assessment import CAAssessmentCollector
+from ce2t.enumeration.ca_assessment import CAAssessmentCollector
 from ce2t.models import ExploitabilityStatus, Principal, PrincipalType
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import (
@@ -235,7 +235,7 @@ def test_ca_service_trustees_are_resolved_into_principals(monkeypatch) -> None:
         return (group,), ()
 
     monkeypatch.setattr(
-        "ce2t.application.ca_assessment.PrincipalResolver.resolve_many", resolve_many
+        "ce2t.enumeration.ca_assessment.PrincipalResolver.resolve_many", resolve_many
     )
     assert ESC7Check().evaluate(snapshot) == []
 
@@ -251,7 +251,7 @@ def test_ca_service_trustees_are_resolved_into_principals(monkeypatch) -> None:
 def test_unresolvable_ca_service_trustee_marks_snapshot_incomplete(monkeypatch) -> None:
     snapshot = _snapshot()
     monkeypatch.setattr(
-        "ce2t.application.ca_assessment.PrincipalResolver.resolve_many",
+        "ce2t.enumeration.ca_assessment.PrincipalResolver.resolve_many",
         lambda self, sids: ((), ("Principal SID could not be resolved: x",)),
     )
 
@@ -259,3 +259,24 @@ def test_unresolvable_ca_service_trustee_marks_snapshot_incomplete(monkeypatch) 
 
     assert not enriched.complete
     assert enriched.collection_errors == ("Principal SID could not be resolved: x",)
+
+
+def test_related_carries_each_issuable_requester_subject_template() -> None:
+    from ce2t.models import ReferenceRole
+
+    finding = ESCAnalyzer().run_check("ESC7", _snapshot())[0]
+
+    # One path per issuable template: the certificate manager and the CA it issues from.
+    assert len(finding.related) == 1
+    path = finding.related[0]
+    template = path.first(ReferenceRole.TEMPLATE)
+    authority = path.first(ReferenceRole.ISSUING_CA)
+    assert (template.name, template.stable_id) == ("ESC1", "template-guid")
+    assert (authority.name, authority.stable_id) == ("TEST-CA", "ca-guid")
+
+
+def test_related_is_empty_without_an_issuable_template() -> None:
+    # ManageCA with no published requester-subject template: nothing to bind an issue to.
+    finding = ESCAnalyzer().run_check("ESC7", _snapshot(name_flags=0))[0]
+
+    assert finding.related == ()

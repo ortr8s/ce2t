@@ -18,7 +18,8 @@ def test_vulnerable_fixture_produces_one_evidence_rich_finding(vulnerable_snapsh
     finding = findings[0]
     assert finding.esc_id == "ESC1"
     assert finding.affected_object == "ESC1"
-    assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
+    assert finding.exploitability is ExploitabilityStatus.UNKNOWN
+    assert "have not been verified" in finding.exploitability_reason
     assert len(finding.evidence) == 6
     assert {item.attribute_name for item in finding.evidence} >= {
         "msPKI-Certificate-Name-Flag",

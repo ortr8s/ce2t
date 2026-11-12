@@ -5,9 +5,9 @@ from textwrap import indent
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc6 import ca_admits, san_templates
-from ce2t.analysis.checks.esc9 import UNVERIFIED_BINDING_REASON
+from ce2t.analysis.checks.esc9 import SID_SAN_NOTE, UNVERIFIED_BINDING_REASON
 from ce2t.analysis.checks.evidence_labels import principal_labels
-from ce2t.analysis.checks.template_exposure import low_privileged_principals
+from ce2t.analysis.template_exposure import low_privileged_principals
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
 from ce2t.models.constants import SZOID_NTDS_CA_SECURITY_EXT
 
@@ -93,7 +93,11 @@ class ESC16Check(BaseCheck):
                         "certificate it issues, and a low-privileged principal can enroll in "
                         "an authentication-capable template it publishes. As with ESC9, an "
                         "actor with write access to an enrollable account's userPrincipalName "
-                        "can make the certificate map to another identity. "
+                        "can make the certificate map to another identity. " + SID_SAN_NOTE
+                        + " Because this CA strips the extension CA-wide, nothing "
+                        "contradicts a SAN URI SID on any template it publishes; delivering "
+                        "that SAN needs an ESC1-capable template or this CA honouring the "
+                        "SAN request attribute (ESC6). "
                         if escalates
                         else "The CA disables the requester SID security extension for every "
                         "certificate it issues, but no low-privileged automatic-issuance path "
@@ -112,9 +116,11 @@ class ESC16Check(BaseCheck):
                         "The actor controls, or can write the userPrincipalName of, an account "
                         "that can enroll at the CA in an authentication-capable template",
                         "The CA issues the request without manager approval",
-                        "Domain controllers do not enforce strong certificate binding "
-                        "(StrongCertificateBindingEnforcement below 2), or Schannel UPN "
-                        "mapping is enabled",
+                        "Either domain controllers do not enforce strong certificate binding "
+                        "(StrongCertificateBindingEnforcement below 2) or Schannel UPN mapping "
+                        "is enabled; or, under full enforcement, the request carries the victim "
+                        "SID in a SAN URI (ESC1-capable template, or this CA's SAN request "
+                        "attribute, ESC6)",
                     ),
                     exploit_module="exploit/esc16",
                 )

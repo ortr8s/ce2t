@@ -74,7 +74,7 @@ docs/_build/
 # PyBuilder
 .pybuilder/
 target/
-
+docs
 # Jupyter Notebook
 .ipynb_checkpoints
 
@@ -135,6 +135,7 @@ celerybeat.pid
 *.rdb
 *.aof
 *.pid
+.ua
 
 # RabbitMQ
 mnesia/

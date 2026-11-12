@@ -5,15 +5,15 @@ import shlex
 from collections.abc import Callable
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.history import InMemoryHistory
 
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.exceptions import CE2TError
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import CommandRegistry
 from ce2t.shell.commands import build_command_registry
 from ce2t.shell.completer import ShellCompleter
+from ce2t.shell.history import ShellHistory
+from ce2t.shell.session_context import SENSITIVE_OPTION_NAMES, RuntimeContext
 
 
 class InteractiveShell:
@@ -30,7 +30,12 @@ class InteractiveShell:
             context, renderer, secret_reader, confirm_reader
         )
         self.session: PromptSession[str] = PromptSession(
-            history=InMemoryHistory(),
+            history=ShellHistory(SENSITIVE_OPTION_NAMES | frozenset(
+                option.name
+                for module in context.module_registry.all()
+                for option in module.options
+                if option.sensitive
+            )),
             completer=ShellCompleter(context, self.registry),
         )
 

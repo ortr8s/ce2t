@@ -11,10 +11,12 @@ from test_ca_rrp import PAYLOAD, complete_policy
 
 from ce2t.models.ca import CertificateAuthority
 from ce2t.models.ca_policy import CAServicePolicy, policy_to_dict
-from ce2t.transport import ca_rrp, ca_rrp_recovery, rpc_worker
+from ce2t.transport import rpc_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
-from ce2t.transport.ca_rrp_recovery import ServiceRestoreState
+from ce2t.transport.ca import rrp_recovery_worker as ca_rrp_recovery
+from ce2t.transport.ca import rrp_worker as ca_rrp
+from ce2t.transport.ca.policy import CAPolicyReader
+from ce2t.transport.ca.rrp_recovery_worker import ServiceRestoreState
 from ce2t.transport.rpc_worker import error_text
 
 scmr = ca_rrp_recovery.scmr
@@ -172,9 +174,9 @@ def test_parent_restores_after_success_or_worker_timeout(monkeypatch, failure):
         module = argv[-1]
         action = payload.get("service_action", "")
         calls.append((module.rsplit(".", 1)[-1], action))
-        if module.endswith("ca_csra"):
+        if module.endswith("csra_worker"):
             result = CAServicePolicy(errors=("DCOM unavailable",))
-        elif module.endswith("ca_rrp") and not journals:
+        elif module.endswith("rrp_worker") and not journals:
             result = CAServicePolicy(
                 errors=("Pipe unavailable",),
                 rrp_connection_status=nt_errors.STATUS_PIPE_NOT_AVAILABLE,
@@ -192,7 +194,7 @@ def test_parent_restores_after_success_or_worker_timeout(monkeypatch, failure):
                 raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
             result = CAServicePolicy(service_actions=("RemoteRegistry restored",))
         else:
-            assert module.endswith("ca_rrp")
+            assert module.endswith("rrp_worker")
             if failure == "read-timeout":
                 raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
             result = complete_policy()
@@ -205,7 +207,7 @@ def test_parent_restores_after_success_or_worker_timeout(monkeypatch, failure):
         CredentialMaterial(PAYLOAD["username"], PAYLOAD["secret"]),
         progress=progress.append,
     )
-    assert calls[-1] == ("ca_rrp_recovery", "restore")
+    assert calls[-1] == ("rrp_recovery_worker", "restore")
     assert all(not path.exists() for path in journals)
     assert PAYLOAD["secret"] not in repr(result)
     if failure == "restore-timeout":
@@ -236,7 +238,7 @@ def test_parent_does_not_start_service_on_auth_or_unknown_errors(monkeypatch, st
         "example.test",
         CredentialMaterial("user", "secret"),
     )
-    assert calls == ["ce2t.transport.ca_csra", "ce2t.transport.ca_rrp"]
+    assert calls == ["ce2t.transport.ca.csra_worker", "ce2t.transport.ca.rrp_worker"]
 
 
 def test_smb_error_status_is_reported_and_captured_without_exception_text(monkeypatch):
@@ -272,5 +274,5 @@ def test_parent_cleans_up_on_operator_interrupt(monkeypatch):
         CAPolicyReader()._recover_registry(
             json.dumps(PAYLOAD), CAServicePolicy(), 30, progress.append
         )
-    assert calls == ["enable", "ce2t.transport.ca_rrp", "restore"]
+    assert calls == ["enable", "ce2t.transport.ca.rrp_worker", "restore"]
     assert progress[-1] == "RemoteRegistry restored"

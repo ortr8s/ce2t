@@ -7,12 +7,12 @@ from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
 from ce2t.analysis.checks.esc1 import ESC1Check
-from ce2t.application.module_registry import ModuleRegistry
-from ce2t.application.runtime_context import RuntimeContext
 from ce2t.config.settings import Settings
 from ce2t.modules.base import BaseModule, ModuleOption
+from ce2t.modules.registry import ModuleRegistry
 from ce2t.shell.completer import ShellCompleter
 from ce2t.shell.interactive_shell import InteractiveShell
+from ce2t.shell.session_context import RuntimeContext
 
 
 class OptionModule(BaseModule):
@@ -74,6 +74,7 @@ def test_selected_module_options_are_completed(shell) -> None:
     [
         ("set use_ldaps ", ["true", "false"]),
         ("set TLS_VERIFY f", ["false"]),
+        ("set ENCRYPT_PFX ", ["true", "false"]),
         ("set AUTH_METHOD ", ["password", "ntlm_hash"]),
         ("set DOMAIN ", []),
     ],

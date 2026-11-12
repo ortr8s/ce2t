@@ -19,6 +19,7 @@ def _render(finding: Finding, color: bool = False) -> str:
             file=output,
             force_terminal=color,
             color_system="standard" if color else None,
+            no_color=not color,
             width=120,
         )
     )

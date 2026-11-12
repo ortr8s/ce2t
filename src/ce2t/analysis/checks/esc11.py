@@ -4,7 +4,15 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.esc8 import relay_templates, unresolved_relay_templates
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    CollectionSnapshot,
+    Evidence,
+    ExploitabilityStatus,
+    ExploitPath,
+    Finding,
+    ObjectReference,
+    ReferenceRole,
+)
 
 
 class ESC11Check(BaseCheck):
@@ -98,6 +106,26 @@ class ESC11Check(BaseCheck):
                         "cannot use RPC packet privacy will no longer enroll over RPC."
                     ),
                     evidence=tuple(evidence),
+                    # One path per template a relay victim can enroll in, as for ESC8.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                            )
+                        )
+                        for template, _ in templates
+                    ),
                     prerequisites=(
                         "The actor can induce a user or computer account other than the CA "
                         "host to authenticate to a relay host",

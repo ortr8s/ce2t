@@ -4,11 +4,26 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
-    published_ca_names,
+    publishing_authorities,
 )
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    CollectionSnapshot,
+    Evidence,
+    ExploitabilityStatus,
+    ExploitPath,
+    Finding,
+    ObjectReference,
+    ReferenceRole,
+)
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+)
 
 
 class ESC1Check(BaseCheck):
@@ -19,9 +34,10 @@ class ESC1Check(BaseCheck):
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
             descriptor = template.security_descriptor
-            publication_names = published_ca_names(snapshot, template.stable_id)
-            if not publication_names or descriptor is None:
+            authorities = publishing_authorities(snapshot, template.stable_id)
+            if not authorities or descriptor is None:
                 continue
+            publication_names = tuple(authority.name for authority in authorities)
             enrollers = low_privileged_enrollers(snapshot, descriptor)
             conditions = (
                 template.enrollee_supplies_subject(),
@@ -38,28 +54,30 @@ class ESC1Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Certificate-Name-Flag",
+                    attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.name_flags:08x}",
                     expected_secure_value="CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT unset",
                     explanation="The requester can supply certificate subject information.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids()),
                     expected_secure_value="No authentication-capable policy for this use case",
                     explanation="The issued certificate is usable for authentication.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Enrollment-Flag",
+                    attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.enrollment_flags:08x}",
                     expected_secure_value="Manager approval required",
                     explanation="Requests do not require certificate-manager approval.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-RA-Signature",
+                    attribute_name=RA_SIGNATURE_ATTRIBUTE,
                     observed_value=str(template.authorized_signatures_required),
                     expected_secure_value="At least one authorized signature",
                     explanation="No authorized enrollment-agent signature is required.",
@@ -107,6 +125,26 @@ class ESC1Check(BaseCheck):
                         "The target authentication service accepts the issued identity mapping",
                     ),
                     exploit_module="exploit/esc1",
+                    # One path per publishing CA: each is independently requestable.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                            )
+                        )
+                        for authority in authorities
+                    ),
                 )
             )
         return findings

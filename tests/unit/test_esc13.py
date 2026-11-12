@@ -101,7 +101,7 @@ def test_no_finding_without_low_privileged_linked_policy_path(snapshot) -> None:
 @pytest.mark.parametrize(
     ("enrollment_sid", "expected"),
     [
-        (f"{DOMAIN_SID}-513", ExploitabilityStatus.EXPLOITABLE),
+        (f"{DOMAIN_SID}-513", ExploitabilityStatus.UNKNOWN),
         ("S-1-5-32-545", ExploitabilityStatus.NOT_EXPLOITABLE),
     ],
 )

@@ -4,14 +4,17 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_service_access
-from ce2t.analysis.checks.template_exposure import low_privileged_principals, published_ca_ids
+from ce2t.analysis.template_exposure import low_privileged_principals, published_ca_ids
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,
     CollectionSnapshot,
     Evidence,
     ExploitabilityStatus,
+    ExploitPath,
     Finding,
+    ObjectReference,
+    ReferenceRole,
 )
 from ce2t.models.constants import CA_ACCESS_ADMIN, CA_ACCESS_OFFICER
 
@@ -135,6 +138,28 @@ class ESC7Check(BaseCheck):
                         "The target authentication service accepts the issued identity mapping",
                     ),
                     exploit_module="exploit/esc7",
+                    # One path per published requester-subject template: a certificate
+                    # manager can issue each regardless of its enrollment ACL. When none is
+                    # published (a ManageCA-only precondition), there is nothing to issue.
+                    related=tuple(
+                        ExploitPath(
+                            references=(
+                                ObjectReference(
+                                    role=ReferenceRole.TEMPLATE,
+                                    stable_id=template.stable_id,
+                                    name=template.name,
+                                    distinguished_name=template.distinguished_name,
+                                ),
+                                ObjectReference(
+                                    role=ReferenceRole.ISSUING_CA,
+                                    stable_id=authority.stable_id,
+                                    name=authority.name,
+                                    distinguished_name=authority.distinguished_name,
+                                ),
+                            )
+                        )
+                        for template in templates
+                    ),
                 )
             )
         return findings

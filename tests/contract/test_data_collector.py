@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from impacket.ldap import ldaptypes
 
-from ce2t.application.scan_service import ScanService
+from ce2t.application.scan.all import ScanService
 from ce2t.enumeration.data_collector import DataCollector
 from ce2t.models import AccessControlEntry, SecurityDescriptor
 from ce2t.models.constants import (

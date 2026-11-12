@@ -30,7 +30,9 @@ class PrincipalResolver:
         self.guid_cache: dict[str, Principal] = {}
         self.collection_errors: list[str] = []
 
-    def resolve_current(self, username: str) -> tuple[Principal, tuple[str, ...]]:
+    def resolve_current(
+        self, username: str, *, require_token_groups: bool = False
+    ) -> tuple[Principal, tuple[str, ...]]:
         escaped = escape_filter_chars(username)
         ldap_filter = (
             f"(&(objectClass=user)(userPrincipalName={escaped}))"
@@ -45,7 +47,9 @@ class PrincipalResolver:
             ),
             "authenticated principal",
         )
-        return self._principal_from_entry(entry, include_token_groups=True)
+        return self._principal_from_entry(
+            entry, include_token_groups=True, require_token_groups=require_token_groups
+        )
 
     def resolve_sid(self, sid: str) -> Principal | None:
         normalized = sid.upper()
@@ -151,7 +155,11 @@ class PrincipalResolver:
         }
 
     def _principal_from_entry(
-        self, entry: RawDirectoryEntry, *, include_token_groups: bool
+        self,
+        entry: RawDirectoryEntry,
+        *,
+        include_token_groups: bool,
+        require_token_groups: bool = False,
     ) -> tuple[Principal, tuple[str, ...]]:
         sid = sid_value(entry)
         if not sid:
@@ -168,6 +176,10 @@ class PrincipalResolver:
                 ),
                 "principal token",
             )
+            if require_token_groups and not any(
+                name.casefold() == "tokengroups" for name in token_entry.raw_attributes
+            ):
+                errors.append("The connected actor's tokenGroups attribute was not returned")
             for value in token_entry.raw_values("tokenGroups"):
                 try:
                     token_sids.add(sid_from_bytes(value))

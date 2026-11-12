@@ -1,17 +1,32 @@
 from __future__ import annotations
 
+import re
 import ssl
 import struct
 from collections.abc import Sequence
 from contextlib import suppress
 
 from ldap3 import BASE, NONE, NTLM, SIMPLE, SUBTREE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPException
+from ldap3.core.exceptions import LDAPCertificateError, LDAPException, LDAPOperationResult
 from ldap3.protocol.microsoft import security_descriptor_control
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
 from ce2t.transport.interfaces import RawDirectoryEntry
+
+# The sub-code AD puts in a rejected bind's diagnostic message ("... data 775, v4f7c").
+_AD_BIND_DATA = re.compile(r"\bdata ([0-9a-f]+)\b", re.IGNORECASE)
+_AD_BIND_FAILURES = {
+    "525": "user not found",
+    "52e": "wrong user name or password",
+    "530": "logon not permitted at this time",
+    "531": "logon not permitted from this workstation",
+    "532": "password expired",
+    "533": "account disabled",
+    "701": "account expired",
+    "773": "password must be changed",
+    "775": "account locked out",
+}
 
 
 class Ldap3DirectoryTransport:
@@ -34,57 +49,13 @@ class Ldap3DirectoryTransport:
         return f"LDAPS ({verification} TLS)"
 
     def connect(self) -> None:
-        self._settings.validate()
-        tls = None
-        if self._settings.use_ldaps:
-            validation = ssl.CERT_REQUIRED if self._settings.verify_tls else ssl.CERT_NONE
-            tls = Tls(
-                validate=validation,
-                version=ssl.PROTOCOL_TLS_CLIENT,
-                ca_certs_file=str(self._settings.ca_file) if self._settings.ca_file else None,
-                valid_names=[self._settings.dc_host_name],
-                sni=self._settings.dc_host_name,
-            )
-        server = Server(
-            self._settings.dc_ip,
-            port=636 if self._settings.use_ldaps else 389,
-            use_ssl=self._settings.use_ldaps,
-            tls=tls,
-            connect_timeout=self._settings.connect_timeout,
-            get_info=NONE,
-        )
-        authentication, bind_user = _bind_identity(self._settings, self._credentials)
-        connection = Connection(
-            server,
-            user=bind_user,
-            password=self._credentials.secret,
-            authentication=authentication,
-            auto_referrals=False,
-            check_names=False,
-            read_only=True,
-            raise_exceptions=True,
-            receive_timeout=max(1, int(self._settings.connect_timeout)),
-        )
-        try:
-            connection.open()
-            if not connection.bind():
-                _safe_unbind(connection)
-                raise TransportError("LDAP bind was rejected")
-        except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
-            _safe_unbind(connection)
-            protocol = "LDAPS" if self._settings.use_ldaps else "LDAP"
-            raise TransportError(
-                f"{protocol} connection failed ({exc.__class__.__name__}); "
-                "credentials were not logged"
-            ) from exc
-        finally:
-            connection.password = None
-        self._connection = connection
+        self._connection = open_connection(self._settings, self._credentials, read_only=True)
 
     def close(self) -> None:
-        if self._connection is not None:
-            self._connection.unbind()
-            self._connection = None
+        connection, self._connection = self._connection, None
+        if connection is not None:
+            # The peer may already have reset the socket; the session is over either way.
+            _safe_unbind(connection)
 
     def search(
         self,
@@ -160,11 +131,62 @@ class Ldap3DirectoryTransport:
         self.close()
 
 
-def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
-    """Read RootDSE from DC_IP anonymously, before any credentials are sent.
+def open_connection(
+    settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
+) -> Connection:
+    """Bind to the DC under the configured TLS policy. Writes need read_only=False."""
+    settings.validate()
+    tls = None
+    if settings.use_ldaps:
+        validation = ssl.CERT_REQUIRED if settings.verify_tls else ssl.CERT_NONE
+        tls = Tls(
+            validate=validation,
+            version=ssl.PROTOCOL_TLS_CLIENT,
+            ca_certs_file=str(settings.ca_file) if settings.ca_file else None,
+            valid_names=[settings.dc_host_name],
+            sni=settings.dc_host_name,
+        )
+    server = Server(
+        settings.dc_ip,
+        port=636 if settings.use_ldaps else 389,
+        use_ssl=settings.use_ldaps,
+        tls=tls,
+        connect_timeout=settings.connect_timeout,
+        get_info=NONE,
+    )
+    authentication, bind_user = _bind_identity(settings, credentials)
+    connection = Connection(
+        server,
+        user=bind_user,
+        password=credentials.secret,
+        authentication=authentication,
+        auto_referrals=False,
+        check_names=False,
+        read_only=read_only,
+        raise_exceptions=True,
+        receive_timeout=max(1, int(settings.connect_timeout)),
+    )
+    try:
+        connection.open()
+        if not connection.bind():
+            _safe_unbind(connection)
+            raise TransportError("LDAP bind was rejected")
+    except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
+        _safe_unbind(connection)
+        protocol = "LDAPS" if settings.use_ldaps else "LDAP"
+        raise TransportError(
+            f"{protocol} connection failed ({_failure_reason(exc)}); "
+            "credentials were not logged"
+        ) from exc
+    finally:
+        connection.password = None
+    return connection
 
-    The certificate is not validated here because the DC host name is not known yet;
-    the authenticated connection validates it against the name learned here.
+
+def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
+    """Read RootDSE anonymously from DC_IP without certificate validation.
+
+    The result is unauthenticated: a verified connection never takes its host name from it.
     """
     tls = (
         Tls(validate=ssl.CERT_NONE, version=ssl.PROTOCOL_TLS_CLIENT)
@@ -200,7 +222,7 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
             None,
         )
     except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
-        raise TransportError(f"RootDSE read failed ({exc.__class__.__name__})") from exc
+        raise TransportError(f"RootDSE read failed ({_failure_reason(exc)})") from exc
     finally:
         _safe_unbind(connection)
     if result is None:
@@ -210,6 +232,24 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
         attributes=dict(result.get("attributes", {})),
         raw_attributes=dict(result.get("raw_attributes", {})),
     )
+
+
+def _failure_reason(exc: Exception) -> str:
+    """Name why a connection failed from structured fields, never the exception text."""
+    if isinstance(exc, LDAPOperationResult):
+        description = exc.description or exc.__class__.__name__
+        code = _AD_BIND_DATA.search(str(exc.message))
+        meaning = _AD_BIND_FAILURES.get(code[1].lower()) if code else None
+        return f"{description}: {meaning} (AD code {code[1]})" if code and meaning else description
+    if isinstance(exc, LDAPCertificateError):
+        return "certificate does not match DC_IP or DC_HOST_NAME"
+    if isinstance(exc, ssl.SSLCertVerificationError):
+        return "certificate is not trusted"
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    if isinstance(exc, ConnectionRefusedError):
+        return "connection refused"
+    return exc.__class__.__name__
 
 
 def _safe_unbind(connection: Connection) -> None:

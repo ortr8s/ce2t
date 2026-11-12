@@ -7,16 +7,16 @@ from rich.console import Console
 from test_esc3_verification import verified_snapshot
 from test_session_manager import FakeDirectory
 
-from ce2t.application.ca_assessment import CAAssessmentCollector
-from ce2t.application.runtime_context import RuntimeContext
-from ce2t.application.scan_service import ScanService
+from ce2t.application.scan.all import ScanService
 from ce2t.config.settings import Settings
+from ce2t.enumeration.ca_assessment import CAAssessmentCollector
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.interactive_shell import InteractiveShell
+from ce2t.shell.session_context import RuntimeContext
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca.policy import CAPolicyReader
 
 
 @pytest.mark.parametrize("selected_target", ["", "target@example.test"])
@@ -30,7 +30,7 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
     )
     monkeypatch.setattr("ce2t.application.session_manager.Ldap3DirectoryTransport", FakeDirectory)
     monkeypatch.setattr(
-        "ce2t.application.scan_service.DataCollector.collect_all", lambda _: snapshot
+        "ce2t.application.scan.all.DataCollector.collect_all", lambda _: snapshot
     )
     targets = []
 
@@ -130,7 +130,7 @@ def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, with
     if not with_target:
         snapshot = replace(snapshot, esc3_target=None)
     monkeypatch.setattr(
-        "ce2t.application.scan_service.DataCollector.collect_all", lambda _: snapshot
+        "ce2t.application.scan.all.DataCollector.collect_all", lambda _: snapshot
     )
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
@@ -177,7 +177,7 @@ def test_scan_clears_credential_copy_on_collection_failure(monkeypatch):
     def fail(self):
         raise RuntimeError("LDAP unavailable")
 
-    monkeypatch.setattr("ce2t.application.scan_service.DataCollector.collect_all", fail)
+    monkeypatch.setattr("ce2t.application.scan.all.DataCollector.collect_all", fail)
     credentials = CredentialMaterial("actor", "ephemeral-password")
     with pytest.raises(RuntimeError, match="LDAP unavailable"):
         ScanService().run(None, "example.test", "actor", None, "scan/all", credentials=credentials)
@@ -189,7 +189,7 @@ def test_scan_rejects_separate_ca_credentials_before_collection(monkeypatch):
         pytest.fail("Mixed-account scan must fail before any collection")
 
     monkeypatch.setattr(
-        "ce2t.application.scan_service.DataCollector.collect_all", unexpected_collection
+        "ce2t.application.scan.all.DataCollector.collect_all", unexpected_collection
     )
     credentials = CredentialMaterial("separate-reader", "ephemeral-password")
     with pytest.raises(ConfigurationError, match="must match the connected assessment account"):
@@ -283,7 +283,7 @@ def test_run_asks_before_mixing_domains_in_one_workspace(
         collections.append(True)
         return snapshot
 
-    monkeypatch.setattr("ce2t.application.scan_service.DataCollector.collect_all", collect_all)
+    monkeypatch.setattr("ce2t.application.scan.all.DataCollector.collect_all", collect_all)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
     monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)

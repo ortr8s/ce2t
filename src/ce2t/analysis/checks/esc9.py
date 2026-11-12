@@ -4,16 +4,34 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
     published_ca_names,
 )
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+)
 
 UNVERIFIED_BINDING_REASON = (
     "Domain controller certificate binding (HKLM\\SYSTEM\\CurrentControlSet\\Services\\Kdc\\"
     "StrongCertificateBindingEnforcement) is not read because it normally requires "
     "administrative rights; the only way to verify this vulnerability exists is to exploit it."
+)
+# Without the requester SID extension, two mappings reach another identity (MS-PKCA
+# 3.1.5.2.1.6). Which one applies depends on the KDC's binding enforcement, neither read here.
+SID_SAN_NOTE = (
+    "With the security extension absent, two authentication paths exist. Where binding is "
+    "below full enforcement the UPN alone maps weakly to the victim. Under full enforcement "
+    "the request can also carry the victim's SID in a SAN URI "
+    "(tag:microsoft.com,2022-09-14:sid:<SID>): the KDC then treats the UPN weak mapping as "
+    "strong when the SID matches, and no conflicting security-extension SID is present to "
+    "override it. Supplying that SAN needs the template to allow an enrollee-supplied SAN "
+    "(ESC1) or the issuing CA to honour the SAN request attribute (ESC6). cert/request takes "
+    "a SID option for this; issuance alone does not prove the mapping, so confirm with "
+    "cert/auth."
 )
 
 
@@ -43,7 +61,7 @@ class ESC9Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Enrollment-Flag",
+                    attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.enrollment_flags:08x}",
                     expected_secure_value="CT_FLAG_NO_SECURITY_EXTENSION (0x00080000) unset",
                     explanation=(
@@ -53,7 +71,9 @@ class ESC9Check(BaseCheck):
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids())
                     or "<none>",
                     expected_secure_value="No authentication-capable policy for this use case",
@@ -92,8 +112,8 @@ class ESC9Check(BaseCheck):
                         "template whose certificates carry no requester SID. An actor with "
                         "write access to an enrollable account's userPrincipalName (or "
                         "dNSHostName) can point it at another identity, enroll, and "
-                        "authenticate as that identity wherever domain controllers fall back "
-                        "to weak certificate mapping. " + UNVERIFIED_BINDING_REASON
+                        "authenticate as that identity. " + SID_SAN_NOTE + " "
+                        + UNVERIFIED_BINDING_REASON
                     ),
                     remediation=(
                         "Clear CT_FLAG_NO_SECURITY_EXTENSION on the template, and set "
@@ -105,9 +125,11 @@ class ESC9Check(BaseCheck):
                         "Template remains published on an enterprise CA",
                         "The actor controls an account that can enroll, or can write the "
                         "userPrincipalName/dNSHostName of one",
-                        "Domain controllers do not enforce strong certificate binding "
-                        "(StrongCertificateBindingEnforcement below 2), or Schannel UPN "
-                        "mapping is enabled",
+                        "Either domain controllers do not enforce strong certificate binding "
+                        "(StrongCertificateBindingEnforcement below 2) or Schannel UPN mapping "
+                        "is enabled; or, under full enforcement, the request can carry the "
+                        "victim SID in a SAN URI (template allows an enrollee-supplied SAN, "
+                        "ESC1, or the CA honours the SAN request attribute, ESC6)",
                     ),
                     exploit_module="exploit/esc9",
                 )

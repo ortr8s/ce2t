@@ -6,7 +6,7 @@ from textwrap import indent
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.ca_policy_access import ca_enrollment_access
 from ce2t.analysis.checks.evidence_labels import principal_labels
-from ce2t.analysis.checks.template_exposure import low_privileged_principals, published_ca_ids
+from ce2t.analysis.template_exposure import low_privileged_principals, published_ca_ids
 from ce2t.models import (
     CertificateAuthority,
     CertificateTemplate,

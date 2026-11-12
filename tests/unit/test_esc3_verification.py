@@ -10,9 +10,9 @@ from test_esc3 import _esc3_snapshot
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
 from ce2t.models import TemplatePublication
 from ce2t.models.ca_policy import CAServicePolicy
-from ce2t.transport import ca_rrp
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca import rrp_worker as ca_rrp
+from ce2t.transport.ca.policy import CAPolicyReader
 from ce2t.workspace.store import WorkspaceStore
 
 
@@ -241,9 +241,9 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
     })
 
     def worker(module, payload, timeout):
-        if module == "ce2t.transport.ca_csra":
+        if module == "ce2t.transport.ca.csra_worker":
             return CAServicePolicy(errors=("GetOfficerRights access denied",))
-        assert module == "ce2t.transport.ca_rrp"
+        assert module == "ce2t.transport.ca.rrp_worker"
         return ca_rrp.collect(json.loads(payload))
 
     monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(worker))

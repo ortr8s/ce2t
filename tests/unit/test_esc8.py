@@ -6,7 +6,7 @@ from test_ca_policy import ace, descriptor
 
 from ce2t.analysis.checks.esc8 import ESC8Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.application.ca_assessment import WEB_ENROLLMENT_SOURCE, CAAssessmentCollector
+from ce2t.enumeration.ca_assessment import WEB_ENROLLMENT_SOURCE, CAAssessmentCollector
 from ce2t.models import EndpointProtocol, EnrollmentEndpoint, ExploitabilityStatus
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import (

@@ -4,11 +4,18 @@ import hashlib
 
 from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
-from ce2t.analysis.checks.template_exposure import (
+from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
     published_ca_names,
 )
 from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+)
 
 INTERCEPTION_PREREQUISITE = (
     "impersonating a server also requires a network position to intercept its clients"
@@ -41,14 +48,16 @@ class ESC17Check(BaseCheck):
             evidence = (
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Certificate-Name-Flag",
+                    attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.name_flags:08x}",
                     expected_secure_value="CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT unset",
                     explanation="The requester can supply any DNS name as the certificate subject.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",
+                    attribute_name=(
+                        f"{EXTENDED_KEY_USAGE_ATTRIBUTE} / {APPLICATION_POLICY_ATTRIBUTE}"
+                    ),
                     observed_value=policy_labels(template.effective_application_policy_oids())
                     or "<none>",
                     expected_secure_value="No server-authentication-capable policy",
@@ -59,14 +68,14 @@ class ESC17Check(BaseCheck):
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-Enrollment-Flag",
+                    attribute_name=ENROLLMENT_FLAG_ATTRIBUTE,
                     observed_value=f"0x{template.enrollment_flags:08x}",
                     expected_secure_value="Manager approval required",
                     explanation="Requests do not require certificate-manager approval.",
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
-                    attribute_name="msPKI-RA-Signature",
+                    attribute_name=RA_SIGNATURE_ATTRIBUTE,
                     observed_value=str(template.authorized_signatures_required),
                     expected_secure_value="At least one authorized signature",
                     explanation="No authorized enrollment-agent signature is required.",

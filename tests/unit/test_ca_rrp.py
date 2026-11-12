@@ -10,9 +10,11 @@ from test_ca_policy import ace, descriptor
 
 from ce2t.models.ca import CertificateAuthority
 from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy, policy_to_dict
-from ce2t.transport import ca_rrp, ca_rrp_recovery, rpc_worker
+from ce2t.transport import rpc_worker
 from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.ca_policy import CAPolicyReader
+from ce2t.transport.ca import rrp_recovery_worker as ca_rrp_recovery
+from ce2t.transport.ca import rrp_worker as ca_rrp
+from ce2t.transport.ca.policy import CAPolicyReader
 
 PAYLOAD = {
     "address": "192.0.2.20",
@@ -83,7 +85,7 @@ def test_worker_fallback_preserves_credentials_and_provenance(monkeypatch, failu
         address="192.0.2.20",
         timeout=7,
     )
-    assert calls == ["ce2t.transport.ca_csra", "ce2t.transport.ca_rrp"]
+    assert calls == ["ce2t.transport.ca.csra_worker", "ce2t.transport.ca.rrp_worker"]
     assert result.request_disposition == 1
     assert result.reader_identity == PAYLOAD["username"]
     assert dict(result.field_sources)["request_disposition"] == "RRP"
@@ -109,7 +111,7 @@ def test_complete_dcom_does_not_contact_remote_registry(monkeypatch):
         "example.test",
         CredentialMaterial("user", "secret"),
     )
-    assert calls == ["ce2t.transport.ca_csra"]
+    assert calls == ["ce2t.transport.ca.csra_worker"]
     assert policy.restrictions_enabled is False
     assert set(dict(policy.field_sources).values()) == {"MS-CSRA"}
 
@@ -523,9 +525,9 @@ def test_pipe_trigger_recovers_policy_without_scm(monkeypatch, initial_status, t
 
     def worker(module, payload, timeout):
         workers.append(module)
-        if module == "ce2t.transport.ca_csra":
+        if module == "ce2t.transport.ca.csra_worker":
             return CAServicePolicy(errors=("DCOM access denied",))
-        assert module == "ce2t.transport.ca_rrp"  # SCM must never be needed here.
+        assert module == "ce2t.transport.ca.rrp_worker"  # SCM must never be needed here.
         return ca_rrp.collect(json.loads(payload))
 
     monkeypatch.setattr(CAPolicyReader, "_worker", staticmethod(worker))
@@ -535,7 +537,7 @@ def test_pipe_trigger_recovers_policy_without_scm(monkeypatch, initial_status, t
         PAYLOAD["domain"], CredentialMaterial(PAYLOAD["username"], PAYLOAD["secret"]),
         progress=progress.append,
     )
-    assert workers == ["ce2t.transport.ca_csra", "ce2t.transport.ca_rrp"]
+    assert workers == ["ce2t.transport.ca.csra_worker", "ce2t.transport.ca.rrp_worker"]
     assert result.security == descriptor(ace())
     assert result.request_disposition == 1
     assert result.rrp_connection_status is None

@@ -17,7 +17,7 @@ from ce2t.analysis.checks.esc13 import ESC13Check
 from ce2t.analysis.checks.esc15 import ESC15Check
 from ce2t.analysis.checks.esc16 import ESC16Check
 from ce2t.analysis.checks.esc17 import ESC17Check
-from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.analysis.exploitability.evaluator import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
 from ce2t.models import CollectionSnapshot, Finding
 

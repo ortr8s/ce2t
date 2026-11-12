@@ -7,7 +7,7 @@ from test_esc8 import _with_unresolved_template
 
 from ce2t.analysis.checks.esc11 import ESC11Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.analysis.exploitability.evaluator import ExploitabilityEvaluator
 from ce2t.models import ExploitabilityStatus
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.models.constants import (
@@ -174,3 +174,15 @@ def test_reassessment_after_flag_is_enforced_is_not_exploitable() -> None:
 
     assert reassessed.exploitability is ExploitabilityStatus.NOT_EXPLOITABLE
     assert "InterfaceFlags" in reassessed.exploitability_reason
+
+
+def test_each_relay_victim_template_is_a_bindable_exploit_path() -> None:
+    from ce2t.models import ReferenceRole
+
+    finding = ESCAnalyzer().run_check("ESC11", _snapshot())[0]
+
+    assert finding.exploit_module == "exploit/esc11"
+    assert [
+        (path.first(ReferenceRole.ISSUING_CA).name, path.first(ReferenceRole.TEMPLATE).name)
+        for path in finding.related
+    ] == [("TEST-CA", "ESC1")]

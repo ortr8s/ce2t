@@ -1,13 +1,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from ce2t.application.scan_service import AssessmentResult
-from ce2t.transport.auth import CredentialMaterial
-from ce2t.transport.interfaces import DirectoryTransport
-from ce2t.workspace.store import WorkspaceDatabase
+from ce2t.application.contract import ModuleResult, ModuleRunContext
+from ce2t.models import ExploitPath, Finding
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,31 +16,25 @@ class ModuleOption:
     sensitive: bool = False
 
 
-@dataclass(frozen=True, slots=True)
-class ModuleRunContext:
-    directory: DirectoryTransport
-    domain: str
-    username: str
-    workspace: WorkspaceDatabase
-    credentials: CredentialMaterial | None = field(default=None, repr=False)
-    target_user: str = ""
-    ca_server: str = ""
-    ca_address: str = ""
-    progress: Callable[[str], None] = field(default=lambda _: None, repr=False)
-
-
 class BaseModule(ABC):
     name: str
     description: str
     options: tuple[ModuleOption, ...] = ()
+    requires_session: bool = True
+    # ESC findings whose references bind_finding() knows how to turn into option values.
+    preset_esc_ids: frozenset[str] = frozenset()
 
     def validate(self, values: dict[str, str]) -> list[str]:
         return [
             option.name
             for option in self.options
-            if option.required and not values.get(option.name, option.default or "")
+            if option.required and not values.get(option.name, option.default or "").strip()
         ]
 
+    def bind_finding(self, finding: Finding, path: ExploitPath) -> dict[str, str]:
+        """Option values derived from one exploit path; empty when the module has no preset."""
+        return {}
+
     @abstractmethod
-    def run(self, context: ModuleRunContext) -> AssessmentResult:
+    def run(self, context: ModuleRunContext) -> ModuleResult:
         """Run the operator-facing orchestration."""

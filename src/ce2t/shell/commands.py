@@ -1,13 +1,23 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 
+from ce2t.application.contract import ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
-from ce2t.application.runtime_context import CONNECTION_OPTION_HELP, RuntimeContext
+from ce2t.application.exploit.ca_rollback import describe_ca_record
+from ce2t.application.exploit.rollback import describe_record
+from ce2t.application.options import boolean_option
+from ce2t.application.outputs import output_pfx_password
 from ce2t.exceptions import ConfigurationError
+from ce2t.models import CollectionSnapshot
+from ce2t.modules.base import BaseModule
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
-from ce2t.transport.auth import AuthMethod, CredentialMaterial
+from ce2t.shell.session_context import CONNECTION_OPTION_HELP, RuntimeContext
+from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
+
+USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"
 
 
 class Command(BaseCommand):
@@ -30,9 +40,33 @@ class UseCommand(Command):
 
 class SetCommand(Command):
     name = "set"
-    description = "Set a non-secret connection or module option"
+    description = "Set an option; omit the value for a secret to use a hidden prompt"
+
+    def __init__(
+        self,
+        context: RuntimeContext,
+        renderer: ConsoleRenderer,
+        secret_reader: Callable[[str], str],
+    ) -> None:
+        super().__init__(context, renderer)
+        self._secret_reader = secret_reader
 
     def execute(self, args: list[str]) -> bool:
+        if args and self.context.current_module is not None:
+            option = next(
+                (item for item in self.context.current_module.options
+                 if item.name == args[0].upper()),
+                None,
+            )
+            if option is not None and option.sensitive:
+                if len(args) != 1:
+                    raise ConfigurationError(
+                        f"Use set {option.name} without a value to enter it at the hidden prompt"
+                    )
+                value = self._secret_reader(f"{option.name}: ")
+                self.context.set_option(option.name, value)
+                self.renderer.message(f"{option.name} => <redacted>")
+                return True
         if len(args) < 2:
             raise ConfigurationError("Usage: set KEY VALUE")
         name, value = args[0], " ".join(args[1:])
@@ -77,11 +111,9 @@ class ConnectCommand(Command):
             method = AuthMethod(method_text)
         except ValueError as exc:
             raise ConfigurationError("AUTH_METHOD must be password or ntlm_hash") from exc
-        prompt = "Password: " if method is AuthMethod.PASSWORD else "LM:NT hash: "
-        secret = self._secret_reader(prompt)
-        if not secret:
-            raise ConfigurationError("A credential secret is required")
+        # Settle every setting before asking for the secret.
         settings, notes = resolve_domain_controller(self.context.connection_settings())
+        settings.validate()
         for note in notes:
             self.renderer.message(note)
         if not settings.use_ldaps:
@@ -93,6 +125,12 @@ class ConnectCommand(Command):
             self.renderer.message(
                 "[WARNING]: TLS certificate verification is explicitly disabled", "bold red"
             )
+        prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
+        secret = self._secret_reader(prompt)
+        if not secret:
+            raise ConfigurationError("A credential secret is required")
+        if method is AuthMethod.NTLM_HASH:
+            secret = normalize_ntlm_hash(secret)
         directory = self.context.session_manager.connect(
             settings,
             CredentialMaterial(username=username, secret=secret, method=method),
@@ -110,9 +148,11 @@ class RunCommand(Command):
         context: RuntimeContext,
         renderer: ConsoleRenderer,
         confirm_reader: Callable[[str], str],
+        secret_reader: Callable[[str], str],
     ) -> None:
         super().__init__(context, renderer)
         self._confirm_reader = confirm_reader
+        self._secret_reader = secret_reader
 
     def execute(self, args: list[str]) -> bool:
         if args:
@@ -120,34 +160,63 @@ class RunCommand(Command):
         module = self.context.current_module
         if module is None:
             raise ConfigurationError("No module selected")
-        if not self.context.session_manager.connected:
+        if module.requires_session and not self.context.session_manager.connected:
             raise ConfigurationError("Not connected; run connect first")
+        # Recheck the bound finding: a rescan since binding may have superseded it.
+        self.context.bind_finding_options()
         missing = module.validate(self.context.module_values)
         if missing:
             raise ConfigurationError(f"Missing required options: {', '.join(missing)}")
-        domain = self.context.validate_session_identity()
-        if not self._confirm_workspace_domain(domain):
-            self.renderer.message(
-                "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
+        if module.requires_session:
+            domain = self.context.validate_session_identity()
+            if not self._confirm_workspace_domain(domain):
+                self.renderer.message(
+                    "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
+                )
+                return True
+            credentials = self.context.session_manager.credentials_copy()
+            try:
+                result = self._run_module(
+                    module, self.context.module_run_context(credentials, self.renderer.message)
+                )
+            finally:
+                credentials.clear()
+        else:
+            result = self._run_module(
+                module, self.context.independent_run_context(self.renderer.message)
             )
-            return True
-        credentials = self.context.session_manager.credentials_copy()
-        try:
-            result = module.run(
-                self.context.module_run_context(credentials, self.renderer.message)
-            )
-        finally:
-            credentials.clear()
-        self.context.latest_findings = list(result.findings)
+        # Only an assessment replaces the active finding list; other modules leave it alone.
+        if result.snapshot is not None:
+            self.context.latest_findings = list(result.findings)
+            self._render_collection(result.snapshot, len(result.findings))
+        for message in result.messages:
+            self.renderer.message(message, None if result.status == "ok" else "yellow")
+        for artifact in result.artifacts:
+            detail = f" ({artifact.detail})" if artifact.detail else ""
+            self.renderer.message(f"{artifact.kind} written to {artifact.path}{detail}", "green")
+        # An assessment always shows its table, even an empty one, as it did before.
+        if result.snapshot is not None or result.findings:
+            self.renderer.print_findings(result.findings)
+        return True
+
+    def _run_module(self, module: BaseModule, context: ModuleRunContext) -> ModuleResult:
+        if any(option.name == "ENCRYPT_PFX" for option in module.options) and boolean_option(
+            context.values, "ENCRYPT_PFX", default=False
+        ):
+            context = replace(context, pfx_password=self._secret_reader("Output PFX password: "))
+            output_pfx_password(context)
+        return module.run(context)
+
+    def _render_collection(self, snapshot: CollectionSnapshot, finding_count: int) -> None:
         self.renderer.message(
-            f"Collected {len(result.snapshot.certificate_authorities)} CA(s), "
-            f"{len(result.snapshot.certificate_templates)} template(s), "
-            f"{len(result.findings)} finding(s)."
+            f"Collected {len(snapshot.certificate_authorities)} CA(s), "
+            f"{len(snapshot.certificate_templates)} template(s), "
+            f"{finding_count} finding(s)."
         )
-        for error in result.snapshot.collection_errors + result.snapshot.esc3_verification_errors:
+        for error in snapshot.collection_errors + snapshot.esc3_verification_errors:
             self.renderer.message(
                 f"[WARNING]: An issue with data collection has occured : {error}", "yellow")
-        for ca in result.snapshot.certificate_authorities:
+        for ca in snapshot.certificate_authorities:
             if ca.service_policy is not None:
                 for error in ca.service_policy.errors:
                     indent = " " * len("[WARNING]: ")
@@ -157,8 +226,6 @@ class RunCommand(Command):
                         f"{indent}Details: ({ca.name}): {error}",
                         "yellow",
                     )
-        self.renderer.print_findings(result.findings)
-        return True
 
     def _confirm_workspace_domain(self, domain: str) -> bool:
         """Ask before mixing domains: a complete scan supersedes the other domain's findings."""
@@ -189,11 +256,11 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, or one finding"
+    description = "Show modules, options, findings, one finding, or open modifications"
 
     def execute(self, args: list[str]) -> bool:
         if not args:
-            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+            raise ConfigurationError(USAGE_SHOW)
         subject = args[0].casefold()
         if subject == "modules" and len(args) == 1:
             self.renderer.print_modules(self.context.module_registry.all())
@@ -204,26 +271,64 @@ class ShowCommand(Command):
             self.renderer.print_findings(self.context.latest_findings)
         elif subject == "finding" and len(args) == 2:
             self._show_finding(args[1])
+        elif subject == "rollbacks" and len(args) == 1:
+            self._show_rollbacks()
         else:
-            raise ConfigurationError("Usage: show modules|options|findings|finding <id>")
+            raise ConfigurationError(USAGE_SHOW)
         return True
 
     def _show_options(self) -> None:
         self.renderer.message("Connection options", "bold")
+        independent = (
+            self.context.current_module is not None
+            and not self.context.current_module.requires_session
+        )
         self.renderer.print_options(
             [
-                (key, value or "-", *CONNECTION_OPTION_HELP[key])
+                (key, value or "-", "no", "Not used by this module.")
+                if independent and key in {"USERNAME", "AUTH_METHOD"}
+                else (key, value or "-", *CONNECTION_OPTION_HELP[key])
                 for key, value in self.context.connection_values.items()
             ]
         )
         self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
+        if independent:
+            self.renderer.message("No initial user identity or connect is required.")
         if self.context.current_module is not None:
             self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
             for option in self.context.current_module.options:
                 value = self.context.module_values.get(option.name, option.default or "-")
                 if option.sensitive and value != "-":
                     value = "<redacted>"
-                self.renderer.message(f"{option.name:<14} {value}")
+                source = self.context.module_value_sources.get(option.name, "default")
+                self.renderer.message(f"{option.name:<14} {value:<28} from {source}")
+
+    def _show_rollbacks(self) -> None:
+        """Directory and CA changes this workspace recorded and has not restored."""
+        records = self.context.workspace.open_modifications()
+        ca_records = self.context.workspace.open_ca_modifications()
+        if not records and not ca_records:
+            self.renderer.message("No unrestored modifications are recorded.")
+            return
+        self.renderer.message(
+            f"[WARNING]: {len(records) + len(ca_records)} unrestored modification(s) recorded "
+            f"in workspace '{self.context.workspace_name}'",
+            "yellow",
+        )
+        for record in records:
+            self.renderer.message(
+                f"#{record.id} {record.state} {record.created_at} {record.module_name} "
+                f"{record.object_name}\n    {record.distinguished_name}\n"
+                f"    undo: {describe_record(record)}"
+                + (f"\n    detail: {record.detail}" if record.detail else "")
+            )
+        for ca_record in ca_records:
+            self.renderer.message(
+                f"#{ca_record.id} {ca_record.state} {ca_record.created_at} "
+                f"{ca_record.module_name} {ca_record.ca_name} on {ca_record.ca_host}\n"
+                f"    undo: {describe_ca_record(ca_record)}"
+                + (f"\n    detail: {ca_record.detail}" if ca_record.detail else "")
+            )
 
     def _show_finding(self, finding_id: str) -> None:
         findings = self.context.workspace.active_findings()
@@ -243,8 +348,14 @@ class WorkspaceCommand(Command):
             self.renderer.message(", ".join(names) if names else "No workspaces")
             return True
         if len(args) == 2 and args[0] in {"new", "load"}:
-            self.context.switch_workspace(args[1])
+            dropped = self.context.switch_workspace(args[1])
             self.renderer.message(f"Workspace loaded: {args[1]}")
+            if dropped:
+                self.renderer.message(
+                    "FINDING_ID and the values bound from it were cleared: "
+                    "findings belong to the workspace they came from.",
+                    "yellow",
+                )
             return True
         raise ConfigurationError("Usage: workspace new|load <name> | workspace list")
 
@@ -300,10 +411,10 @@ def build_command_registry(
 ) -> CommandRegistry:
     registry = CommandRegistry()
     registry.register(UseCommand(context, renderer))
-    registry.register(SetCommand(context, renderer))
+    registry.register(SetCommand(context, renderer, secret_reader))
     registry.register(UnsetCommand(context, renderer))
     registry.register(ConnectCommand(context, renderer, secret_reader))
-    registry.register(RunCommand(context, renderer, confirm_reader))
+    registry.register(RunCommand(context, renderer, confirm_reader, secret_reader))
     registry.register(FindingsCommand(context, renderer))
     registry.register(ShowCommand(context, renderer))
     registry.register(WorkspaceCommand(context, renderer))

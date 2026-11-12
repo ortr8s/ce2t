@@ -11,7 +11,39 @@ from ce2t.enumeration.normalization import (
 from ce2t.enumeration.security_descriptor import parse_security_descriptor
 from ce2t.exceptions import SecurityDescriptorParseError
 from ce2t.models import CertificateAuthority, CertificateTemplate, PKIObject, SecurityDescriptor
+from ce2t.models.constants import (
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    DACL_SECURITY_INFORMATION,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    OWNER_SECURITY_INFORMATION,
+    RA_APPLICATION_POLICIES_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+    TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
+)
 from ce2t.transport.interfaces import DirectoryTransport, RawDirectoryEntry
+
+TEMPLATE_FILTER = "(objectClass=pKICertificateTemplate)"
+
+TEMPLATE_ATTRIBUTES = (
+    "cn",
+    "displayName",
+    "objectGUID",
+    TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
+    EXTENDED_KEY_USAGE_ATTRIBUTE,
+    APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+    ENROLLMENT_FLAG_ATTRIBUTE,
+    RA_SIGNATURE_ATTRIBUTE,
+    "msPKI-Private-Key-Flag",
+    "msPKI-Minimal-Key-Size",
+    "msPKI-Cert-Template-OID",
+    RA_APPLICATION_POLICIES_ATTRIBUTE,
+    "msPKI-Certificate-Policy",
+    "msPKI-Supersede-Templates",
+    "nTSecurityDescriptor",
+)
 
 
 class CertificateAuthorityEnumerator:
@@ -37,7 +69,7 @@ class CertificateAuthorityEnumerator:
                 "msPKI-Enrollment-Servers",
                 "nTSecurityDescriptor",
             ],
-            security_descriptor_flags=0x05,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
         errors: list[str] = []
         authorities: list[CertificateAuthority] = []
@@ -74,34 +106,35 @@ class CertificateTemplateEnumerator:
         )
         entries = self._directory.search(
             base,
-            "(objectClass=pKICertificateTemplate)",
-            [
-                "cn",
-                "displayName",
-                "objectGUID",
-                "msPKI-Template-Schema-Version",
-                "pKIExtendedKeyUsage",
-                "msPKI-Certificate-Application-Policy",
-                "msPKI-Certificate-Name-Flag",
-                "msPKI-Enrollment-Flag",
-                "msPKI-RA-Signature",
-                "msPKI-Private-Key-Flag",
-                "msPKI-Minimal-Key-Size",
-                "msPKI-Cert-Template-OID",
-                "msPKI-RA-Application-Policies",
-                "msPKI-Certificate-Policy",
-                "msPKI-Supersede-Templates",
-                "nTSecurityDescriptor",
-            ],
-            security_descriptor_flags=0x05,
+            TEMPLATE_FILTER,
+            TEMPLATE_ATTRIBUTES,
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
+        return self._parse(entries)
+
+    def collect_one(
+        self, distinguished_name: str
+    ) -> tuple[tuple[CertificateTemplate, ...], tuple[str, ...]]:
+        """Re-read one template, for rechecking prerequisites immediately before acting."""
+        entries = self._directory.search(
+            distinguished_name,
+            TEMPLATE_FILTER,
+            TEMPLATE_ATTRIBUTES,
+            scope="BASE",
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        )
+        return self._parse(entries)
+
+    def _parse(
+        self, entries: list[RawDirectoryEntry]
+    ) -> tuple[tuple[CertificateTemplate, ...], tuple[str, ...]]:
         errors: list[str] = []
         templates: list[CertificateTemplate] = []
         for entry in entries:
             descriptor = _descriptor(entry, errors)
             schema_version = integer_value(
-                entry.value("msPKI-Template-Schema-Version"),
-                "msPKI-Template-Schema-Version",
+                entry.value(TEMPLATE_SCHEMA_VERSION_ATTRIBUTE),
+                TEMPLATE_SCHEMA_VERSION_ATTRIBUTE,
                 errors,
             )
             private_key_flags = integer_value(
@@ -117,23 +150,23 @@ class CertificateTemplateEnumerator:
                     or string_value(entry.value("cn")),
                     distinguished_name=entry.dn,
                     schema_version=schema_version,
-                    eku_oids=string_values(entry.value("pKIExtendedKeyUsage")),
+                    eku_oids=string_values(entry.value(EXTENDED_KEY_USAGE_ATTRIBUTE)),
                     application_policy_oids=string_values(
-                        entry.value("msPKI-Certificate-Application-Policy")
+                        entry.value(APPLICATION_POLICY_ATTRIBUTE)
                     ),
                     name_flags=integer_value(
-                        entry.value("msPKI-Certificate-Name-Flag"),
-                        "msPKI-Certificate-Name-Flag",
+                        entry.value(CERTIFICATE_NAME_FLAG_ATTRIBUTE),
+                        CERTIFICATE_NAME_FLAG_ATTRIBUTE,
                         errors,
                     ),
                     enrollment_flags=integer_value(
-                        entry.value("msPKI-Enrollment-Flag"),
-                        "msPKI-Enrollment-Flag",
+                        entry.value(ENROLLMENT_FLAG_ATTRIBUTE),
+                        ENROLLMENT_FLAG_ATTRIBUTE,
                         errors,
                     ),
                     authorized_signatures_required=integer_value(
-                        entry.value("msPKI-RA-Signature"),
-                        "msPKI-RA-Signature",
+                        entry.value(RA_SIGNATURE_ATTRIBUTE),
+                        RA_SIGNATURE_ATTRIBUTE,
                         errors,
                     ),
                     security_descriptor=descriptor,
@@ -145,7 +178,7 @@ class CertificateTemplateEnumerator:
                     ),
                     template_oid=string_value(entry.value("msPKI-Cert-Template-OID")),
                     ra_application_policy_oids=ra_application_policy_oids(
-                        entry.value("msPKI-RA-Application-Policies"),
+                        entry.value(RA_APPLICATION_POLICIES_ATTRIBUTE),
                         schema_version,
                         private_key_flags,
                         errors,
@@ -162,6 +195,16 @@ class CertificateTemplateEnumerator:
         )
 
 
+PKI_OBJECT_ATTRIBUTES = (
+    "cn",
+    "objectClass",
+    "objectGUID",
+    "msPKI-Cert-Template-OID",
+    "msDS-OIDToGroupLink",
+    "nTSecurityDescriptor",
+)
+
+
 class PKIObjectEnumerator:
     """PKI configuration objects; templates and CA objects have their own enumerators."""
 
@@ -175,16 +218,27 @@ class PKIObjectEnumerator:
             f"CN=Public Key Services,CN=Services,{configuration_naming_context}",
             "(&(objectClass=*)(!(objectClass=pKICertificateTemplate))"
             "(!(objectClass=pKIEnrollmentService)))",
-            [
-                "cn",
-                "objectClass",
-                "objectGUID",
-                "msPKI-Cert-Template-OID",
-                "msDS-OIDToGroupLink",
-                "nTSecurityDescriptor",
-            ],
-            security_descriptor_flags=0x05,
+            list(PKI_OBJECT_ATTRIBUTES),
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
         )
+        return self._parse(entries)
+
+    def collect_one(
+        self, distinguished_name: str
+    ) -> tuple[tuple[PKIObject, ...], tuple[str, ...]]:
+        """Re-read one PKI object, for rechecking prerequisites immediately before acting."""
+        entries = self._directory.search(
+            distinguished_name,
+            "(objectClass=*)",
+            list(PKI_OBJECT_ATTRIBUTES),
+            scope="BASE",
+            security_descriptor_flags=OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        )
+        return self._parse(entries)
+
+    def _parse(
+        self, entries: list[RawDirectoryEntry]
+    ) -> tuple[tuple[PKIObject, ...], tuple[str, ...]]:
         errors: list[str] = []
         objects: list[PKIObject] = []
         for entry in entries:

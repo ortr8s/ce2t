@@ -5,7 +5,7 @@ import pytest
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.esc_analyzer import CheckRegistry
-from ce2t.analysis.exploitability import ExploitabilityEvaluator
+from ce2t.analysis.exploitability.evaluator import ExploitabilityEvaluator
 from ce2t.exceptions import AnalysisError
 from ce2t.models import (
     AccessControlEntry,
