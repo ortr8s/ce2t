@@ -38,6 +38,35 @@ def test_sqlite_round_trip_and_permissions(tmp_path: Path, vulnerable_snapshot) 
         assert database.latest_snapshot() == vulnerable_snapshot
         assert os.stat(database.path).st_mode & 0o777 == 0o600
         assert os.stat(database.directory).st_mode & 0o777 == 0o700
+        assert not Path(f"{database.path}-wal").exists()
+        assert not Path(f"{database.path}-shm").exists()
+    finally:
+        database.close()
+
+
+def test_existing_wal_workspace_preserves_data_without_sidecars(
+    tmp_path: Path, vulnerable_snapshot
+) -> None:
+    store = WorkspaceStore(tmp_path)
+    database = store.open("lab")
+    findings = ESC1Check().evaluate(vulnerable_snapshot)
+    try:
+        database.save_assessment(vulnerable_snapshot, findings, "scan/all")
+    finally:
+        database.close()
+
+    connection = sqlite3.connect(database.path)
+    try:
+        assert connection.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
+    finally:
+        connection.close()
+
+    database = store.open("lab")
+    try:
+        assert database.latest_snapshot() == vulnerable_snapshot
+        assert database.active_findings() == findings
+        assert not Path(f"{database.path}-wal").exists()
+        assert not Path(f"{database.path}-shm").exists()
     finally:
         database.close()
 

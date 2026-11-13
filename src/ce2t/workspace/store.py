@@ -105,7 +105,7 @@ class WorkspaceDatabase(SnapshotRecords, FindingRecords, ModificationJournal):
             try:
                 os.chmod(self.path, 0o600)
                 self._connection.execute("PRAGMA foreign_keys = ON")
-                self._connection.execute("PRAGMA journal_mode = WAL")
+                self._connection.execute("PRAGMA journal_mode = DELETE")
                 self._connection.execute("PRAGMA synchronous = FULL")
                 self._connection.execute("PRAGMA busy_timeout = 5000")
                 self._migrate()
