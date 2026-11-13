@@ -88,6 +88,8 @@ def test_use_show_and_workspace_complete_their_arguments(shell) -> None:
 
     assert texts(shell, "use ") == ["exploit/test"]
     assert texts(shell, "show f") == ["findings", "finding"]
+    assert texts(shell, "show d") == ["data"]
+    assert texts(shell, "show data ") == ["all", "ca", "template", "export"]
     assert texts(shell, "workspace ") == ["new", "load", "list"]
     assert texts(shell, "workspace load ") == ["default", "lab"]
     assert texts(shell, "workspace new ") == []

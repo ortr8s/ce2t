@@ -44,7 +44,9 @@ class ShellCompleter(Completer):
         if command == "use" and not args:
             return [module.name for module in self._context.module_registry.all()]
         if command == "show" and not args:
-            return ["modules", "options", "findings", "finding", "rollbacks"]
+            return ["modules", "options", "findings", "finding", "rollbacks", "data"]
+        if command == "show" and [arg.casefold() for arg in args] == ["data"]:
+            return ["all", "ca", "template", "export"]
         if command == "show" and [arg.casefold() for arg in args] == ["finding"]:
             return [finding.id for finding in self._context.latest_findings]
         if command == "workspace" and not args:

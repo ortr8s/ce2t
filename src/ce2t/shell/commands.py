@@ -2,19 +2,24 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
 
 from ce2t.application.ca_target import published_authorities
 from ce2t.application.contract import ModuleResult, ModuleRunContext
+from ce2t.application.data_report import collected_data_report
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.exploit.ca_rollback import describe_ca_record
 from ce2t.application.exploit.rollback import describe_record
 from ce2t.application.options import boolean_option
-from ce2t.application.outputs import output_pfx_password
+from ce2t.application.outputs import create_private, output_pfx_password
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
 from ce2t.output.console import ConsoleRenderer
+from ce2t.output.sanitization import terminal_safe
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
+from ce2t.shell.pager import view
 from ce2t.shell.session_context import (
     CONNECTION_OPTION_HELP,
     FINDING_SOURCE,
@@ -22,7 +27,8 @@ from ce2t.shell.session_context import (
 )
 from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
 
-USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"
+USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data"
+USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
 
 
 class Command(BaseCommand):
@@ -288,7 +294,7 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, one finding or unrestored changes"
+    description = "Show modules, options, findings, collected data or unrestored changes"
 
     def execute(self, args: list[str]) -> bool:
         if not args:
@@ -305,9 +311,35 @@ class ShowCommand(Command):
             self._show_finding(args[1])
         elif subject == "rollbacks" and len(args) == 1:
             self._show_rollbacks()
+        elif subject == "data":
+            self._show_data(args[1:])
         else:
             raise ConfigurationError(USAGE_SHOW)
         return True
+
+    def _show_data(self, args: list[str]) -> None:
+        """Browse or export what the latest scan collected; findings play no part."""
+        snapshot = self.context.workspace.latest_snapshot()
+        if snapshot is None:
+            raise ConfigurationError("This workspace holds no collected data. Run scan/all first")
+        scope = args[0].casefold() if args else "all"
+        title = f"CE2T collected data | workspace {self.context.workspace_name} | "
+        if scope in {"all", "ca"} and len(args) <= 1:
+            view(terminal_safe(collected_data_report(snapshot, scope)), title + scope)
+        elif scope == "template" and len(args) >= 2:
+            name = " ".join(args[1:])
+            report = collected_data_report(snapshot, scope, name)
+            view(terminal_safe(report), f"{title}template {name}")
+        elif scope == "export" and len(args) <= 2:
+            directory = Path(args[1]) if len(args) == 2 else self.context.workspace.directory
+            if not directory.is_dir():
+                raise ConfigurationError(f"{directory} is not an existing directory")
+            path = directory / f"{datetime.now():%Y%m%d%H%M%S}_ce2t_data.txt"
+            with create_private(path, "Export file") as handle:
+                handle.write(terminal_safe(collected_data_report(snapshot)).encode())
+            self.renderer.message(f"Collected data written to {path}", "green")
+        else:
+            raise ConfigurationError(USAGE_DATA)
 
     def _show_options(self) -> None:
         self.renderer.message("Connection options", "bold")
