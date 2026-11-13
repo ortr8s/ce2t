@@ -8,34 +8,40 @@ from ce2t.modules.base import BaseModule, ModuleOption
 class CertAuthModule(BaseModule):
     name = "cert/auth"
     requires_session = False
-    description = (
-        "Authenticate with a certificate: pkinit for a TGT, or schannel for an LDAP shell "
-        "as the mapped identity"
-    )
+    description = "Authenticate with a certificate to get an LDAP shell or a Kerberos TGT"
     options = (
-        ModuleOption(name="PFX", required=True, description="PKCS#12 certificate and key file."),
         ModuleOption(
-            name="PFX_PASSWORD", sensitive=True, description="Passphrase protecting the PFX."
+            name="PFX",
+            required=True,
+            description="PFX file with the certificate and its private key.",
+        ),
+        ModuleOption(
+            name="PFX_PASSWORD",
+            sensitive=True,
+            description="Password of the PFX. Entered at a hidden prompt.",
         ),
         ModuleOption(
             name="METHOD",
             default="schannel",
             description=(
-                "schannel (LDAPS client cert; opens an LDAP shell as the mapped identity) "
-                "or pkinit (Kerberos TGT)."
+                "schannel: open an LDAP shell as the certificate's account. pkinit: request a "
+                "Kerberos TGT."
             ),
         ),
         ModuleOption(
-            name="OUTPUT", description="pkinit: path for the obtained TGT (ccache)."
+            name="OUTPUT",
+            description="File to write the Kerberos TGT (ccache) to. Used by pkinit.",
         ),
         ModuleOption(
             name="RECOVER_NT_HASH",
             default="false",
-            description="pkinit: also recover the NT hash by UnPAC-the-hash (true/false).",
+            description=(
+                "true: also recover the account's NT hash (UnPAC-the-hash). Used by pkinit."
+            ),
         ),
         ModuleOption(
             name="CREDENTIAL_OUTPUT",
-            description="pkinit: path for the recovered NT hash when RECOVER_NT_HASH is set.",
+            description="File to write the recovered NT hash to. Used with RECOVER_NT_HASH.",
         ),
     )
 

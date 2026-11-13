@@ -9,75 +9,89 @@ from ce2t.modules.base import BaseModule, ModuleOption
 
 class CertRequestModule(BaseModule):
     name = "cert/request"
-    description = "Request a certificate from an enterprise CA over MS-ICPR or MS-WCCE"
+    description = "Request a certificate from an enterprise CA"
     preset_esc_ids = frozenset({"ESC1", "ESC15"})
     options = (
         ModuleOption(
             name="FINDING_ID",
-            description="Bind CA and TEMPLATE from a stored finding's references.",
+            description="ID of a stored ESC1 or ESC15 finding. Fills CA and TEMPLATE from it.",
         ),
-        ModuleOption(name="CA", required=True, description="CA common name."),
         ModuleOption(
-            name="TEMPLATE", required=True, description="Certificate template cn, not displayName."
+            name="CA",
+            required=True,
+            description="Common name of the CA.",
+        ),
+        ModuleOption(
+            name="TEMPLATE",
+            required=True,
+            description="Template name (cn), not its display name.",
         ),
         ModuleOption(
             name="SUBJECT",
-            description="Subject common name; defaults to the authenticated account.",
+            description="Subject common name. Defaults to the connected account.",
         ),
         ModuleOption(
             name="UPN",
-            description="UPN to request in the subject alternative name (ESC1/ESC6 paths).",
+            description=(
+                "UPN of the account to impersonate, placed in the subject alternative name (ESC1, "
+                "ESC6)."
+            ),
         ),
         ModuleOption(
             name="SID",
             description=(
-                "Target account SID to embed in a SAN URI (tag:microsoft.com,2022-09-14:"
-                "sid:<SID>). With ESC9/ESC16 dropping the security extension, a KDC under "
-                "strong binding can read it as a strong mapping for the UPN's account."
+                "SID of the account to impersonate, added as a SAN URI. Gives a strong mapping "
+                "when the certificate has no SID extension (ESC9, ESC16)."
             ),
         ),
         ModuleOption(
             name="SAN",
             default="both",
-            description=(
-                "Where supplied names (UPN, SID URI) go: csr (ESC1, the CSR SAN), "
-                "attribute (ESC6, the request attribute), or both (default)."
-            ),
+            description="Where UPN and SID are placed: csr (ESC1), attribute (ESC6) or both.",
         ),
         ModuleOption(
             name="ON_BEHALF_OF",
             description=(
-                "Account (DOMAIN\\user) to request for as an enrollment agent, which needs "
-                "AGENT_PFX (ESC3 and ESC15 agent paths)."
+                "Account to request for as an enrollment agent, as DOMAIN\\user. Requires AGENT_PFX"
+                " (ESC3, ESC15)."
             ),
         ),
         ModuleOption(
             name="AGENT_PFX",
-            description="Enrollment agent PKCS#12 that signs an ON_BEHALF_OF request.",
+            description="Enrollment agent PFX that signs the ON_BEHALF_OF request.",
         ),
         ModuleOption(
             name="AGENT_PFX_PASSWORD",
             sensitive=True,
-            description="Passphrase protecting AGENT_PFX.",
+            description="Password of AGENT_PFX. Entered at a hidden prompt.",
         ),
         ModuleOption(
             name="APPLICATION_POLICIES",
             description=(
-                "Application policy OIDs or names to name in the request, comma-separated "
-                "(ESC15 paths); only a CA without the CVE-2024-49019 fix honours them. An "
-                "ESC15 finding presets Client Authentication."
+                "Application policies to request, as comma-separated names or OIDs (ESC15). Only a"
+                " CA without the CVE-2024-49019 fix honours them."
             ),
         ),
         ModuleOption(
             name="PROTOCOL",
             default="icpr",
-            description="icpr (RPC over the \\cert pipe, 445) or wcce (DCOM, 135 + dynamic port).",
+            description=(
+                "Enrollment protocol: icpr (RPC over SMB, port 445) or wcce (DCOM, port 135 and a "
+                "dynamic port)."
+            ),
         ),
-        ModuleOption(name="OUTPUT", required=True, description="Path for the issued PFX."),
+        ModuleOption(
+            name="OUTPUT",
+            required=True,
+            description="File to write the issued PFX to.",
+        ),
         ModuleOption(
             name="ENCRYPT_PFX",
             default="false",
-            description="Encrypt the output PFX; ask for its password when run (true/false).",
+            description=(
+                "true: encrypt the PFX and ask for its password at run. false: write it "
+                "unencrypted."
+            ),
         ),
     )
 

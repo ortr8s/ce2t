@@ -175,7 +175,7 @@ def test_cert_auth_options_do_not_require_a_username(tmp_path):
             if line.count("│") >= 4 and line.split("│")[1].strip()
         }
         assert rows["USERNAME"] == "no"
-        assert "No initial user identity or connect is required" in output.getvalue()
+        assert "This module runs without connect and without USERNAME" in output.getvalue()
     finally:
         context.close()
 

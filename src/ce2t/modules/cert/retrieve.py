@@ -7,29 +7,43 @@ from ce2t.modules.base import BaseModule, ModuleOption
 
 class CertRetrieveModule(BaseModule):
     name = "cert/retrieve"
-    description = "Fetch a pending or approved request by id and package it with the saved key"
+    description = "Retrieve the certificate of a pending or approved request and save it as a PFX"
     options = (
-        ModuleOption(name="CA", required=True, description="CA common name."),
+        ModuleOption(
+            name="CA",
+            required=True,
+            description="Common name of the CA.",
+        ),
         ModuleOption(
             name="REQUEST_ID",
             required=True,
-            description="Request id the CA returned when cert/request did not issue.",
+            description="Request ID that cert/request reported.",
         ),
         ModuleOption(
             name="KEY",
             required=True,
-            description="Private key file cert/request kept for this request (the .key.pem).",
+            description="Private key file that cert/request saved for this request (.key.pem).",
         ),
-        ModuleOption(name="OUTPUT", required=True, description="Path for the retrieved PFX."),
+        ModuleOption(
+            name="OUTPUT",
+            required=True,
+            description="File to write the retrieved PFX to.",
+        ),
         ModuleOption(
             name="ENCRYPT_PFX",
             default="false",
-            description="Encrypt the output PFX; ask for its password when run (true/false).",
+            description=(
+                "true: encrypt the PFX and ask for its password at run. false: write it "
+                "unencrypted."
+            ),
         ),
         ModuleOption(
             name="PROTOCOL",
             default="icpr",
-            description="icpr (RPC over the \\cert pipe, 445) or wcce (DCOM, 135 + dynamic port).",
+            description=(
+                "Enrollment protocol: icpr (RPC over SMB, port 445) or wcce (DCOM, port 135 and a "
+                "dynamic port)."
+            ),
         ),
     )
 

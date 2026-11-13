@@ -231,6 +231,55 @@ def test_show_options_marks_required_and_optional_settings(tmp_path: Path) -> No
         context.close()
 
 
+def test_show_options_lists_module_options_in_the_same_table(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/request")
+        shell.dispatch("set TEMPLATE User")
+        shell.dispatch("show options")
+        rows = {
+            cells[1].strip(): [cell.strip() for cell in cells[2:4]]
+            for line in output.getvalue().splitlines()
+            if len(cells := line.split("│")) >= 5 and cells[1].strip()
+        }
+        assert rows["TEMPLATE"] == ["User", "yes"]
+        assert rows["PROTOCOL"] == ["icpr", "no"]
+        assert rows["FINDING_ID"] == ["-", "no"]
+        assert "Module options: cert/request" in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_help_lists_commands_in_a_table(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("help")
+        rendered = output.getvalue()
+        assert "Command" in rendered and "Description" in rendered
+        assert all(f"│ {name}" in rendered for name in ("connect", "show", "workspace"))
+    finally:
+        context.close()
+
+
+def test_displayed_descriptions_are_plain_sentences(tmp_path: Path) -> None:
+    from ce2t.shell.session_context import CONNECTION_OPTION_HELP
+
+    shell, context, _ = _shell(tmp_path)
+    try:
+        modules = context.module_registry.all()
+        texts = [module.description for module in modules]
+        texts += [option.description for module in modules for option in module.options]
+        texts += [description for _, description in CONNECTION_OPTION_HELP.values()]
+        texts += [command.description for command in shell.registry.all()]
+        assert all(text and ";" not in text for text in texts)
+        # Option descriptions are full sentences; module and command ones are headlines.
+        assert all(
+            option.description.endswith(".") for module in modules for option in module.options
+        )
+    finally:
+        context.close()
+
+
 def test_connect_reports_values_derived_from_dc_host_name(tmp_path: Path, monkeypatch) -> None:
     from ce2t.application import dc_resolution
     from ce2t.transport.interfaces import RawDirectoryEntry

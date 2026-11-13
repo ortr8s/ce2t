@@ -15,7 +15,11 @@ from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
 from ce2t.output.console import ConsoleRenderer
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
-from ce2t.shell.session_context import CONNECTION_OPTION_HELP, RuntimeContext
+from ce2t.shell.session_context import (
+    CONNECTION_OPTION_HELP,
+    FINDING_SOURCE,
+    RuntimeContext,
+)
 from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
 
 USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks"
@@ -41,7 +45,7 @@ class UseCommand(Command):
 
 class SetCommand(Command):
     name = "set"
-    description = "Set an option; omit the value for a secret to use a hidden prompt"
+    description = "Set an option. Omit the value of a secret to enter it at a hidden prompt"
 
     def __init__(
         self,
@@ -78,7 +82,7 @@ class SetCommand(Command):
 
 class UnsetCommand(Command):
     name = "unset"
-    description = "Clear an option or restore its default: unset <option>"
+    description = "Clear an option or restore its default"
 
     def execute(self, args: list[str]) -> bool:
         if len(args) != 1:
@@ -90,7 +94,7 @@ class UnsetCommand(Command):
 
 class ConnectCommand(Command):
     name = "connect"
-    description = "Create the shared authenticated LDAP/LDAPS session"
+    description = "Connect to the domain controller and choose the CA to assess"
 
     def __init__(
         self,
@@ -284,7 +288,7 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, one finding, or open modifications"
+    description = "Show modules, options, findings, one finding or unrestored changes"
 
     def execute(self, args: list[str]) -> bool:
         if not args:
@@ -321,15 +325,20 @@ class ShowCommand(Command):
         )
         self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
         if independent:
-            self.renderer.message("No initial user identity or connect is required.")
+            self.renderer.message("This module runs without connect and without USERNAME.")
         if self.context.current_module is not None:
-            self.renderer.message(f"Module: {self.context.current_module.name}", "bold")
+            self.renderer.message(f"Module options: {self.context.current_module.name}", "bold")
+            rows = []
             for option in self.context.current_module.options:
                 value = self.context.module_values.get(option.name, option.default or "-")
                 if option.sensitive and value != "-":
                     value = "<redacted>"
-                source = self.context.module_value_sources.get(option.name, "default")
-                self.renderer.message(f"{option.name:<14} {value:<28} from {source}")
+                if self.context.module_value_sources.get(option.name) == FINDING_SOURCE:
+                    value += " (from finding)"
+                rows.append(
+                    (option.name, value, "yes" if option.required else "no", option.description)
+                )
+            self.renderer.print_options(rows)
 
     def _show_rollbacks(self) -> None:
         """Directory and CA changes this workspace recorded and has not restored."""
@@ -368,7 +377,7 @@ class ShowCommand(Command):
 
 class WorkspaceCommand(Command):
     name = "workspace"
-    description = "Create/load or list SQLite workspaces"
+    description = "Create, load or list workspaces"
 
     def execute(self, args: list[str]) -> bool:
         if args == ["list"]:
@@ -390,7 +399,7 @@ class WorkspaceCommand(Command):
 
 class BackCommand(Command):
     name = "back"
-    description = "Return to the root prompt"
+    description = "Leave the selected module"
 
     def execute(self, args: list[str]) -> bool:
         if args:
@@ -416,8 +425,9 @@ class HelpCommand(Command):
     def execute(self, args: list[str]) -> bool:
         if args:
             raise ConfigurationError("Usage: help")
-        for command in self._registry_provider().all():
-            self.renderer.message(f"{command.name:<12} {command.description}")
+        self.renderer.print_commands(
+            [(command.name, command.description) for command in self._registry_provider().all()]
+        )
         return True
 
 

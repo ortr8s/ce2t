@@ -38,39 +38,37 @@ DEFAULT_CONNECTION_VALUES: dict[str, str] = {
 CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     "DC_IP": (
         "one of",
-        "Domain controller IP for LDAP(S). Resolved from DC_HOST_NAME when unset.",
+        "IP address of the domain controller. Resolved from DC_HOST_NAME when unset.",
     ),
     "DC_HOST_NAME": (
         "one of",
-        "Domain controller FQDN, validated against its LDAPS certificate. Required for "
-        "LDAPS while TLS_VERIFY is true; otherwise read from the DC's RootDSE when unset.",
+        "FQDN of the domain controller, checked against its LDAPS certificate. Required "
+        "while USE_LDAPS and TLS_VERIFY are true.",
     ),
-    "DOMAIN": ("no", "AD DNS domain. Read from the DC's RootDSE when unset."),
-    "USERNAME": ("yes", "Account to authenticate as (sAMAccountName or UPN)."),
-    "AUTH_METHOD": (
+    "DOMAIN": ("no", "DNS name of the AD domain. Read from the domain controller when unset."),
+    "USERNAME": ("yes", "Account to connect as, by sAMAccountName or UPN."),
+    "AUTH_METHOD": ("no", "password or ntlm_hash. The secret is asked for at connect."),
+    "USE_LDAPS": ("no", "true: LDAPS on port 636. false: unencrypted LDAP on port 389."),
+    "TLS_VERIFY": (
         "no",
-        "password or ntlm_hash; the secret is prompted for at connect.",
+        "true: validate the LDAPS certificate and host name. false: accept any certificate.",
     ),
-    "USE_LDAPS": ("no", "true: LDAPS on 636; false: unencrypted LDAP on 389."),
-    "TLS_VERIFY": ("no", "Validate the DC's LDAPS certificate and host name."),
     "CA_TLS_CERT": (
         "no",
-        "PEM file of CA certificates trusted for LDAPS validation, instead of the "
-        "system store.",
+        "PEM file of CA certificates trusted for LDAPS. Replaces the system store.",
     ),
     "CA_HOST_NAME": (
         "no",
-        "dNSHostName of the one CA to assess. When unset, connect takes the only "
-        "published CA or asks which one.",
+        "DNS host name of the CA to assess. When unset, connect takes the only published CA "
+        "or asks which one.",
     ),
     "CA_IP": (
         "no",
-        "Address used to reach the assessed CA for CA policy and enrollment endpoint "
-        "checks.",
+        "IP address used to reach the assessed CA. Set it when the CA's name does not resolve.",
     ),
     "ESC3_TARGET": (
         "no",
-        "User (sAMAccountName or UPN) to refine ESC3 on-behalf-of assessment.",
+        "Account to impersonate in the ESC3 assessment, by sAMAccountName or UPN.",
     ),
 }
 

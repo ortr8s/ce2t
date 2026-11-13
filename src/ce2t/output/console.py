@@ -33,6 +33,12 @@ class ConsoleRenderer:
             table.add_row(Text(module.name), Text(terminal_safe(module.description)))
         self.console.print(table)
 
+    def print_commands(self, rows: list[tuple[str, str]]) -> None:
+        table = Table("Command", "Description")
+        for name, description in rows:
+            table.add_row(Text(name), Text(description))
+        self.console.print(table)
+
     def print_options(self, rows: list[tuple[str, str, str, str]]) -> None:
         table = Table("Name", "Value", "Required", "Description")
         for name, value, required, description in rows:

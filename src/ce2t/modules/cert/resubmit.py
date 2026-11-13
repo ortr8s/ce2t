@@ -7,16 +7,22 @@ from ce2t.modules.base import BaseModule, ModuleOption
 
 class CertResubmitModule(BaseModule):
     name = "cert/resubmit"
-    description = "Resubmit a pending or denied CA request over MS-CSRA"
+    description = "Resubmit a pending or denied request so that the CA issues it"
     options = (
-        ModuleOption(name="CA", required=True, description="CA common name."),
         ModuleOption(
-            name="REQUEST_ID", required=True,
-            description="ID of the pending or denied request on this CA.",
+            name="CA",
+            required=True,
+            description="Common name of the CA.",
         ),
         ModuleOption(
-            name="DRY_RUN", default="true",
-            description="true: show the plan. Set false to resubmit the request at the CA.",
+            name="REQUEST_ID",
+            required=True,
+            description="ID of the pending or denied request.",
+        ),
+        ModuleOption(
+            name="DRY_RUN",
+            default="true",
+            description="true: show the plan. false: resubmit the request.",
         ),
     )
 
