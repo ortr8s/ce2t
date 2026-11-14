@@ -27,7 +27,7 @@ from ce2t.shell.session_context import (
 )
 from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
 
-USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data"
+USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|loot"
 USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
 
 
@@ -231,7 +231,19 @@ class RunCommand(Command):
             self.renderer.message(message, None if result.status == "ok" else "yellow")
         for artifact in result.artifacts:
             detail = f" ({artifact.detail})" if artifact.detail else ""
-            self.renderer.message(f"{artifact.kind} written to {artifact.path}{detail}", "green")
+            # Absolute, so the entry still points at the file from another directory.
+            number = self.context.workspace.add_artifact(
+                artifact.kind,
+                str(Path(artifact.path).expanduser().absolute()),
+                artifact.principal,
+                module.name,
+                artifact.detail,
+            )
+            self.renderer.message(
+                f"{artifact.kind} written to {artifact.path}{detail}. Registered as loot "
+                f"#{number}",
+                "green",
+            )
         # An assessment always shows its table, even an empty one, as it did before.
         if result.snapshot is not None or result.findings:
             self.renderer.print_findings(result.findings)
@@ -243,7 +255,43 @@ class RunCommand(Command):
         ):
             context = replace(context, pfx_password=self._secret_reader("Output PFX password: "))
             output_pfx_password(context)
+        context = replace(context, values={**context.values, **self._loot_paths(module, context)})
         return module.run(context)
+
+    def _loot_paths(self, module: BaseModule, context: ModuleRunContext) -> dict[str, str]:
+        """Turn loot IDs into file paths, and stop on a registered file that is gone."""
+        paths: dict[str, str] = {}
+        workspace = self.context.workspace
+        for option in module.options:
+            value = context.values.get(option.name, "").strip()
+            if not option.artifact or not value:
+                continue
+            if value.isdecimal():
+                record = workspace.artifact(int(value))
+                if record is None:
+                    raise ConfigurationError(
+                        f"{option.name}: there is no loot #{value}. See show loot, or set a path"
+                    )
+                if record.kind.casefold() != option.artifact.casefold():
+                    raise ConfigurationError(
+                        f"{option.name} needs a {option.artifact}, but loot #{value} is a "
+                        f"{record.kind}"
+                    )
+                paths[option.name] = record.path
+            else:
+                record = workspace.artifact_at(str(Path(value).expanduser().absolute()))
+            if record is not None and not Path(record.path).exists():
+                answer = self._confirm_reader(
+                    f"Loot #{record.id} ({record.path}) no longer exists on disk. "
+                    "Remove it from the registry? [y/N] "
+                )
+                if answer.strip().casefold() in {"y", "yes"}:
+                    workspace.remove_artifact(record.id)
+                raise ConfigurationError(
+                    f"{option.name}: the file of loot #{record.id} is gone. Choose another "
+                    "entry from show loot, or set a path"
+                )
+        return paths
 
     def _render_collection(self, snapshot: CollectionSnapshot, finding_count: int) -> None:
         self.renderer.message(
@@ -294,7 +342,7 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, collected data or unrestored changes"
+    description = "Show modules, options, findings, collected data, loot or unrestored changes"
 
     def execute(self, args: list[str]) -> bool:
         if not args:
@@ -313,9 +361,31 @@ class ShowCommand(Command):
             self._show_rollbacks()
         elif subject == "data":
             self._show_data(args[1:])
+        elif subject == "loot" and len(args) == 1:
+            self._show_loot()
         else:
             raise ConfigurationError(USAGE_SHOW)
         return True
+
+    def _show_loot(self) -> None:
+        """Credential files this workspace registered; the secrets stay in those files."""
+        records = self.context.workspace.artifacts()
+        if not records:
+            self.renderer.message("No loot is registered in this workspace.")
+            return
+        self.renderer.print_loot(
+            [
+                (
+                    str(record.id),
+                    record.kind,
+                    record.principal or "-",
+                    record.module_name,
+                    record.created_at,
+                    record.path + ("" if Path(record.path).exists() else " (missing)"),
+                )
+                for record in records
+            ]
+        )
 
     def _show_data(self, args: list[str]) -> None:
         """Browse or export what the latest scan collected; findings play no part."""

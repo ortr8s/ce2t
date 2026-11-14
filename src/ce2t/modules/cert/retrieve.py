@@ -22,12 +22,18 @@ class CertRetrieveModule(BaseModule):
         ModuleOption(
             name="KEY",
             required=True,
-            description="Private key file that cert/request saved for this request (.key.pem).",
+            artifact="KEY",
+            description=(
+                "Private key that cert/request saved for this request, as a loot ID or a "
+                "file path."
+            ),
         ),
         ModuleOption(
             name="OUTPUT",
-            required=True,
-            description="File to write the retrieved PFX to.",
+            description=(
+                "File to write the retrieved PFX to. Defaults to the path cert/request chose "
+                "for this request."
+            ),
         ),
         ModuleOption(
             name="ENCRYPT_PFX",

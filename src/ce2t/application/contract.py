@@ -1,4 +1,3 @@
-"""What a module hands its service and what the service hands back."""
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
@@ -18,6 +17,7 @@ class Artifact:
     kind: str
     path: str
     detail: str = ""
+    principal: str = ""
 
 
 @dataclass(frozen=True, slots=True)

@@ -39,6 +39,12 @@ class ConsoleRenderer:
             table.add_row(Text(name), Text(description))
         self.console.print(table)
 
+    def print_loot(self, rows: list[tuple[str, str, str, str, str, str]]) -> None:
+        table = Table("ID", "Kind", "Principal", "Module", "Created (UTC)", "File")
+        for row in rows:
+            table.add_row(*(Text(terminal_safe(cell), overflow="fold") for cell in row))
+        self.console.print(table)
+
     def print_options(self, rows: list[tuple[str, str, str, str]]) -> None:
         table = Table("Name", "Value", "Required", "Description")
         for name, value, required, description in rows:

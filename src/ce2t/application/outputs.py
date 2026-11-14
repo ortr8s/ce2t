@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import BinaryIO
 
@@ -57,3 +58,43 @@ def require_creatable(path: Path, label: str = "OUTPUT") -> None:
 def _reason(exc: OSError | ValueError) -> str:
     # A ValueError is a path the system cannot express at all, such as one holding a NUL.
     return (exc.strerror if isinstance(exc, OSError) else None) or "invalid path"
+
+
+def principal_file_stem(principal: str, domain: str = "") -> str:
+    """A file name for an account: administrator@example.com -> administrator_example."""
+    principal = principal.strip()
+    if "\\" in principal:
+        realm, account = principal.split("\\", 1)
+    elif "@" in principal:
+        account, realm = principal.split("@", 1)
+    else:
+        account, realm = principal, domain
+    parts = (account.rstrip("$"), realm.split(".", 1)[0])
+    cleaned = (re.sub(r"[^A-Za-z0-9.-]+", "_", part).strip("._-") for part in parts)
+    return "_".join(part for part in cleaned if part).casefold() or "certificate"
+
+
+def output_path(
+    context: ModuleRunContext,
+    principal: str,
+    extension: str,
+    *,
+    reserved: tuple[str, ...] = (),
+) -> Path:
+    """OUTPUT when set, else a free file in the workspace folder named after the principal.
+
+    reserved lists suffixes of companion files, such as a request key, that must be free too.
+    """
+    chosen = context.values.get("OUTPUT", "").strip()
+    if chosen:
+        return Path(chosen).expanduser()
+    stem = principal_file_stem(principal, context.domain)
+    directory = context.workspace.directory
+    number = 1
+    while True:
+        name = f"{stem}{extension}" if number == 1 else f"{stem}_{number}{extension}"
+        candidate = directory / name
+        taken = (candidate, *(candidate.with_name(name + suffix) for suffix in reserved))
+        if not any(item.exists() for item in taken):
+            return candidate
+        number += 1

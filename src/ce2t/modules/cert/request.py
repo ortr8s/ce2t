@@ -58,7 +58,11 @@ class CertRequestModule(BaseModule):
         ),
         ModuleOption(
             name="AGENT_PFX",
-            description="Enrollment agent PFX that signs the ON_BEHALF_OF request.",
+            artifact="PFX",
+            description=(
+                "Enrollment agent PFX that signs the ON_BEHALF_OF request, as a loot ID or a "
+                "file path."
+            ),
         ),
         ModuleOption(
             name="AGENT_PFX_PASSWORD",
@@ -82,8 +86,10 @@ class CertRequestModule(BaseModule):
         ),
         ModuleOption(
             name="OUTPUT",
-            required=True,
-            description="File to write the issued PFX to.",
+            description=(
+                "File to write the issued PFX to. Defaults to a file named after the account "
+                "in the workspace folder."
+            ),
         ),
         ModuleOption(
             name="ENCRYPT_PFX",

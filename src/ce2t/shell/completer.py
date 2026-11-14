@@ -40,11 +40,11 @@ class ShellCompleter(Completer):
         if command in {"set", "unset"} and not args:
             return self._option_names()
         if command == "set" and len(args) == 1:
-            return list(OPTION_VALUES.get(args[0].upper(), ()))
+            return list(OPTION_VALUES.get(args[0].upper(), ())) or self._loot_ids(args[0])
         if command == "use" and not args:
             return [module.name for module in self._context.module_registry.all()]
         if command == "show" and not args:
-            return ["modules", "options", "findings", "finding", "rollbacks", "data"]
+            return ["modules", "options", "findings", "finding", "rollbacks", "data", "loot"]
         if command == "show" and [arg.casefold() for arg in args] == ["data"]:
             return ["all", "ca", "template", "export"]
         if command == "show" and [arg.casefold() for arg in args] == ["finding"]:
@@ -54,6 +54,20 @@ class ShellCompleter(Completer):
         if command == "workspace" and [arg.casefold() for arg in args] == ["load"]:
             return list(self._context.workspace_store.list_workspaces())
         return []
+
+    def _loot_ids(self, name: str) -> list[str]:
+        """Loot IDs of the kind the option takes, for an option that accepts them."""
+        module = self._context.current_module
+        kinds = {
+            option.artifact.casefold()
+            for option in (module.options if module is not None else ())
+            if option.name == name.upper() and option.artifact
+        }
+        return [
+            str(record.id)
+            for record in self._context.workspace.artifacts()
+            if record.kind.casefold() in kinds
+        ]
 
     def _option_names(self) -> list[str]:
         names = list(self._context.connection_values)

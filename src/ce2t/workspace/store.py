@@ -13,6 +13,7 @@ from ce2t.models import (
     EndpointProtocol,
     Finding,
 )
+from ce2t.workspace.artifacts import ArtifactRegistry
 from ce2t.workspace.findings import FindingRecords
 from ce2t.workspace.journal import ModificationJournal
 from ce2t.workspace.migrations import (
@@ -27,6 +28,7 @@ from ce2t.workspace.migrations import (
     SCHEMA_V9,
     SCHEMA_V10,
     SCHEMA_V11,
+    SCHEMA_V12,
 )
 from ce2t.workspace.snapshots import SnapshotRecords
 
@@ -81,7 +83,9 @@ def _unread_ca_checks(snapshot: CollectionSnapshot) -> set[tuple[str, str]]:
     return unread
 
 
-class WorkspaceDatabase(SnapshotRecords, FindingRecords, ModificationJournal):
+class WorkspaceDatabase(
+    SnapshotRecords, FindingRecords, ModificationJournal, ArtifactRegistry
+):
     def __init__(self, root: Path, name: str) -> None:
         if not WORKSPACE_NAME.fullmatch(name):
             raise WorkspaceError(
@@ -167,6 +171,10 @@ class WorkspaceDatabase(SnapshotRecords, FindingRecords, ModificationJournal):
                     "SELECT 1 FROM schema_migrations WHERE version = 11"
                 ).fetchone() is None:
                     self._connection.executescript(SCHEMA_V11)
+                self._connection.executescript(SCHEMA_V12)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (12)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),

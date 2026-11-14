@@ -13,7 +13,8 @@ class CertAuthModule(BaseModule):
         ModuleOption(
             name="PFX",
             required=True,
-            description="PFX file with the certificate and its private key.",
+            artifact="PFX",
+            description="PFX to authenticate with, as a loot ID from show loot or a file path.",
         ),
         ModuleOption(
             name="PFX_PASSWORD",
@@ -30,18 +31,18 @@ class CertAuthModule(BaseModule):
         ),
         ModuleOption(
             name="OUTPUT",
-            description="File to write the Kerberos TGT (ccache) to. Used by pkinit.",
+            description=(
+                "File to write the Kerberos TGT (ccache) to. Defaults to a file named after "
+                "the account in the workspace folder. Used by pkinit."
+            ),
         ),
         ModuleOption(
             name="RECOVER_NT_HASH",
             default="false",
             description=(
-                "true: also recover the account's NT hash (UnPAC-the-hash). Used by pkinit."
+                "true: also recover the account's NT hash (UnPAC-the-hash) and print it. Used "
+                "by pkinit."
             ),
-        ),
-        ModuleOption(
-            name="CREDENTIAL_OUTPUT",
-            description="File to write the recovered NT hash to. Used with RECOVER_NT_HASH.",
         ),
     )
 

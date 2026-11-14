@@ -459,13 +459,10 @@ def test_pkinit_writes_the_tgt_as_a_private_ccache(tmp_path: Path) -> None:
 
 def test_pkinit_rejects_invalid_recovery_option_before_authentication(tmp_path: Path) -> None:
     ccache = tmp_path / "tgt.ccache"
-    hash_file = tmp_path / "nt.hash"
     service, fake = _pkinit_service(PkinitResult(True, ccache=b"c", nt_hash="a" * 32))
     context = _context(
         tmp_path,
-        _pkinit_values(
-            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="tru", CREDENTIAL_OUTPUT=str(hash_file)
-        ),
+        _pkinit_values(tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="tru"),
     )
     try:
         with pytest.raises(ConfigurationError, match="RECOVER_NT_HASH must be true or false"):
@@ -475,43 +472,27 @@ def test_pkinit_rejects_invalid_recovery_option_before_authentication(tmp_path: 
 
     assert fake.calls == []
     assert not ccache.exists()
-    assert not hash_file.exists()
 
 
-def test_pkinit_requires_an_output_path(tmp_path: Path) -> None:
-    service, _ = _pkinit_service(PkinitResult(True, ccache=b"x"))
+def test_pkinit_names_the_ccache_after_the_account_by_default(tmp_path: Path) -> None:
+    service, _ = _pkinit_service(
+        PkinitResult(True, identity="administrator@EXAMPLE.TEST", ccache=b"x")
+    )
     context = _context(tmp_path, _pkinit_values(tmp_path))
     try:
-        with pytest.raises(ConfigurationError, match="requires OUTPUT"):
-            service.run(context)
+        first = service.run(context)
+        second = service.run(context)
+        directory = context.workspace.directory
     finally:
         context.workspace.close()
 
-
-@pytest.mark.parametrize("same_path", [False, True])
-def test_pkinit_releases_ccache_if_second_output_cannot_be_claimed(tmp_path, same_path):
-    ccache = tmp_path / "tgt.ccache"
-    hash_file = ccache if same_path else tmp_path / "nt.hash"
-    if not same_path:
-        hash_file.write_bytes(b"existing file")
-    service, fake = _pkinit_service(PkinitResult(True, ccache=b"ticket", nt_hash="a" * 32))
-    context = _context(tmp_path, _pkinit_values(
-        tmp_path, OUTPUT=str(ccache), CREDENTIAL_OUTPUT=str(hash_file), RECOVER_NT_HASH="true"
-    ))
-    try:
-        with pytest.raises(ConfigurationError, match="already exists"):
-            service.run(context)
-    finally:
-        context.workspace.close()
-
-    assert not ccache.exists()
-    assert not fake.calls
-    if not same_path:
-        assert hash_file.read_bytes() == b"existing file"
+    # The PFX fixture names administrator@example.test; a second ticket gets a free name.
+    assert first.artifacts[0].path == str(directory / "administrator_example.ccache")
+    assert second.artifacts[0].path == str(directory / "administrator_example_2.ccache")
+    assert first.artifacts[0].principal == "administrator@EXAMPLE.TEST"
 
 
-@pytest.mark.parametrize("failed_label", ["OUTPUT", "CREDENTIAL_OUTPUT"])
-def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeypatch, failed_label):
+def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeypatch):
     from ce2t.application.cert import auth as cert_auth
 
     create = cert_auth.create_private
@@ -532,14 +513,14 @@ def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeyp
     def create_output(path, label):
         handle = create(path, label)
         handles.append(handle)
-        return FailedClose(handle) if label == failed_label else handle
+        return FailedClose(handle)
 
     monkeypatch.setattr(cert_auth, "create_private", create_output)
-    ccache, hash_file = tmp_path / "tgt.ccache", tmp_path / "nt.hash"
+    ccache = tmp_path / "tgt.ccache"
     service, _ = _pkinit_service(PkinitResult(True, ccache=b"ticket", nt_hash="a" * 32))
-    context = _context(tmp_path, _pkinit_values(
-        tmp_path, OUTPUT=str(ccache), CREDENTIAL_OUTPUT=str(hash_file), RECOVER_NT_HASH="true"
-    ))
+    context = _context(
+        tmp_path, _pkinit_values(tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true")
+    )
     try:
         with pytest.raises(ConfigurationError, match="could not be written"):
             service.run(context)
@@ -547,21 +528,16 @@ def test_pkinit_does_not_keep_output_when_buffered_close_fails(tmp_path, monkeyp
         context.workspace.close()
 
     assert all(handle.closed for handle in handles)
-    assert not hash_file.exists()
-    assert ccache.exists() is (failed_label == "CREDENTIAL_OUTPUT")
+    assert not ccache.exists()
 
 
-def test_pkinit_nt_hash_is_written_to_the_credential_output(tmp_path: Path) -> None:
+def test_pkinit_nt_hash_is_printed_and_written_nowhere(tmp_path: Path) -> None:
     ccache = tmp_path / "tgt.ccache"
-    hash_file = tmp_path / "nt.hash"
     service, fake = _pkinit_service(
         PkinitResult(True, identity="u@EXAMPLE.TEST", ccache=b"c", nt_hash="a" * 32)
     )
     context = _context(
-        tmp_path,
-        _pkinit_values(
-            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true", CREDENTIAL_OUTPUT=str(hash_file)
-        ),
+        tmp_path, _pkinit_values(tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true")
     )
     try:
         result = service.run(context)
@@ -569,26 +545,25 @@ def test_pkinit_nt_hash_is_written_to_the_credential_output(tmp_path: Path) -> N
         context.workspace.close()
 
     assert result.status == "ok"
-    assert hash_file.read_text().strip() == "a" * 32
-    assert stat.S_IMODE(hash_file.stat().st_mode) == 0o600
     assert fake.calls[0]["want_nt_hash"] is True
-    # The hash never appears in the rendered result.
-    assert "a" * 32 not in " ".join(result.messages)
+    assert result.messages[-1] == f"NT hash of u@EXAMPLE.TEST: {'a' * 32}"
+    # Only the ticket is a file; the hash exists in the output alone.
+    assert [artifact.kind for artifact in result.artifacts] == ["ccache"]
+    assert not any(
+        b"a" * 32 in item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()
+    )
 
 
 def test_pkinit_keeps_the_tgt_when_only_the_hash_recovery_fails(tmp_path: Path) -> None:
     # The two acts are separately selectable, so a ticket that arrived is not thrown away
     # because the PAC carried no credential buffer.
     ccache = tmp_path / "tgt.ccache"
-    hash_file = tmp_path / "nt.hash"
     service, _ = _pkinit_service(
         PkinitResult(True, identity="u@EXAMPLE.TEST", ccache=b"CCACHE-BYTES", nt_hash="")
     )
     context = _context(
         tmp_path,
-        _pkinit_values(
-            tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true", CREDENTIAL_OUTPUT=str(hash_file)
-        ),
+        _pkinit_values(tmp_path, OUTPUT=str(ccache), RECOVER_NT_HASH="true"),
     )
     try:
         result = service.run(context)
@@ -599,7 +574,6 @@ def test_pkinit_keeps_the_tgt_when_only_the_hash_recovery_fails(tmp_path: Path) 
     assert "no NT hash" in result.messages[-1]
     assert ccache.read_bytes() == b"CCACHE-BYTES"
     assert [artifact.kind for artifact in result.artifacts] == ["ccache"]
-    assert not hash_file.exists()
 
 
 def test_pkinit_reports_why_the_hash_step_failed(tmp_path: Path) -> None:
@@ -619,7 +593,6 @@ def test_pkinit_reports_why_the_hash_step_failed(tmp_path: Path) -> None:
             tmp_path,
             OUTPUT=str(tmp_path / "tgt.ccache"),
             RECOVER_NT_HASH="true",
-            CREDENTIAL_OUTPUT=str(tmp_path / "nt.hash"),
         ),
     )
     try:

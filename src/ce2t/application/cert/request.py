@@ -11,7 +11,12 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import subject_option
-from ce2t.application.outputs import create_private, output_pfx_password, require_creatable
+from ce2t.application.outputs import (
+    create_private,
+    output_path,
+    output_pfx_password,
+    require_creatable,
+)
 from ce2t.codecs.certificate import (
     CertificateMapping,
     InvalidSidError,
@@ -66,6 +71,7 @@ class _Options(NamedTuple):
     protocol: str
     subject: str
     output: Path
+    principal: str
 
 
 def forwarded_context(context: ModuleRunContext) -> ModuleRunContext:
@@ -110,10 +116,12 @@ class CertRequestService:
         if protocol not in WORKER_MODULES:
             raise ConfigurationError(f"PROTOCOL must be one of {', '.join(WORKER_MODULES)}")
         subject = subject_option(values, context.username.split("@")[0])
-        output = Path(values["OUTPUT"].strip()).expanduser()
+        # Named after the account the certificate is for, unless OUTPUT says otherwise.
+        principal = upn or requester or context.username
+        output = output_path(context, principal, ".pfx", reserved=(KEY_SUFFIX,))
         return _Options(
             authority, template, upn, requested_sid, sid_uri, channel, policies,
-            requester, agent, protocol, subject, output,
+            requester, agent, protocol, subject, output, principal,
         )
 
     def run(self, context: ModuleRunContext) -> ModuleResult:
@@ -121,7 +129,7 @@ class CertRequestService:
             raise ConfigurationError("Certificate enrollment needs the connected credentials")
         (
             authority, template, upn, requested_sid, sid_uri, channel, policies,
-            requester, agent, protocol, subject, output,
+            requester, agent, protocol, subject, output, principal,
         ) = self._options(context)
 
         # Claim the output before enrolling: if the key could not be saved afterwards it
@@ -196,6 +204,7 @@ class CertRequestService:
                             kind="KEY",
                             path=str(key_path),
                             detail=f"request {outcome.request_id} on {authority.name}",
+                            principal=principal,
                         ),
                     ),
                 )
@@ -252,7 +261,12 @@ class CertRequestService:
             status="ok",
             messages=tuple(messages),
             artifacts=(
-                Artifact(kind="PFX", path=str(output), detail=f"expires {not_after:%Y-%m-%d}"),
+                Artifact(
+                    kind="PFX",
+                    path=str(output),
+                    detail=f"expires {not_after:%Y-%m-%d}",
+                    principal=issued_upn or certificate_subject,
+                ),
             ),
         )
 

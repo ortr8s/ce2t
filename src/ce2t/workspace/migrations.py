@@ -302,3 +302,17 @@ ALTER TABLE finding_references_v11 RENAME TO finding_references;
 INSERT INTO schema_migrations(version) VALUES (11);
 COMMIT;
 """
+
+# Index of the credential files modules wrote. It holds paths and whose they are, never
+# the key, ticket or hash itself.
+SCHEMA_V12 = """
+CREATE TABLE IF NOT EXISTS artifacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL UNIQUE,
+    principal TEXT NOT NULL,
+    module_name TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+"""

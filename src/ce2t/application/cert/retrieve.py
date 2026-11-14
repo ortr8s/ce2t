@@ -5,9 +5,10 @@ from pathlib import Path
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from ce2t.application.ca_target import authority_address, workspace_authority
+from ce2t.application.cert.request import KEY_SUFFIX
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import request_id_option
-from ce2t.application.outputs import create_private, output_pfx_password
+from ce2t.application.outputs import create_private, output_path, output_pfx_password
 from ce2t.codecs.certificate import (
     CertificateMapping,
     build_pfx,
@@ -36,8 +37,13 @@ class CertRetrieveService:
         if protocol not in WORKER_MODULES:
             raise ConfigurationError(f"PROTOCOL must be one of {', '.join(WORKER_MODULES)}")
         # Load the key before claiming the output, so a bad key file costs no retrieval.
-        key = self._load_key(values["KEY"].strip())
-        output = Path(values["OUTPUT"].strip()).expanduser()
+        key_path = values["KEY"].strip()
+        key = self._load_key(key_path)
+        if not values.get("OUTPUT", "").strip() and key_path.endswith(KEY_SUFFIX):
+            # The key lies beside the PFX path cert/request meant for this request.
+            output = Path(key_path.removesuffix(KEY_SUFFIX)).expanduser()
+        else:
+            output = output_path(context, f"request_{request_id}", ".pfx")
 
         handle = create_private(output)
         saved = False
@@ -113,6 +119,7 @@ class CertRetrieveService:
                     kind="PFX",
                     path=str(output),
                     detail=f"expires {mapping.not_after:%Y-%m-%d}",
+                    principal=mapping.upn or mapping.subject,
                 ),
             ),
         )

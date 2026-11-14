@@ -14,6 +14,8 @@ class ModuleOption:
     default: str | None = None
     description: str = ""
     sensitive: bool = False
+    # Kind of registered file ("PFX", "KEY") a loot ID may stand for in place of a path.
+    artifact: str = ""
 
 
 class BaseModule(ABC):

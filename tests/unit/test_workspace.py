@@ -208,7 +208,7 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'directory_modifications'"
             ).fetchone()
-            assert versions == [(n,) for n in range(1, 12)]
+            assert versions == [(n,) for n in range(1, 13)]
             assert endpoint_table == ("enrollment_endpoints",)
             assert modification_table == ("directory_modifications",)
             columns = migrated.execute(

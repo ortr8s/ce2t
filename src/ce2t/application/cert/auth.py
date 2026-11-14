@@ -10,7 +10,7 @@ from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.ldap_shell import LdapShell
 from ce2t.application.options import boolean_option
-from ce2t.application.outputs import create_private
+from ce2t.application.outputs import create_private, output_path
 from ce2t.codecs.certificate import describe, dns_name, load_pfx, load_pfx_der
 from ce2t.exceptions import ConfigurationError
 from ce2t.transport.auth import ConnectionSettings
@@ -72,18 +72,14 @@ class CertAuthService:
         certificate_der, key_der = _load(context, load_pfx_der)
         username = _principal(certificate_der)
 
-        ccache_path = _required_path(context, "OUTPUT")
-        hash_path = _required_path(context, "CREDENTIAL_OUTPUT") if want_nt_hash else None
+        # Named after the account the ticket is for, unless OUTPUT says otherwise.
+        ccache_path = output_path(context, _account(certificate_der, username), ".ccache")
 
-        # Claim both output paths before any network work, so an unusable path fails fast and a
-        # pre-existing file is never clobbered. The material is written only once it arrives.
+        # Claim the output path before any network work, so an unusable path fails fast and a
+        # pre-existing file is never clobbered. The ticket is written only once it arrives.
         ccache_handle = create_private(ccache_path, "OUTPUT")
-        hash_handle = None
         ccache_written = False
-        hash_written = False
         try:
-            if hash_path is not None:
-                hash_handle = create_private(hash_path, "CREDENTIAL_OUTPUT")
             settings = _resolve_settings(context, settings, use_ldaps=False)
             context.progress(f"Requesting a ticket for {username} by PKINIT")
             result = self._pkinit.authenticate(
@@ -102,22 +98,26 @@ class CertAuthService:
             ccache_handle.write(result.ccache)
             ccache_handle.close()
             ccache_written = True
-            messages = [f"Obtained a TGT for {result.identity}; ccache written to {ccache_path}."]
-            artifacts = [Artifact(kind="ccache", path=str(ccache_path), detail=result.identity)]
-            if hash_handle is not None:
+            messages = [f"Obtained a TGT for {result.identity}."]
+            artifacts = (
+                Artifact(
+                    kind="ccache",
+                    path=str(ccache_path),
+                    detail=result.identity,
+                    principal=result.identity,
+                ),
+            )
+            if want_nt_hash:
                 # The ticket arrived, so it is kept; only the hash recovery failed.
                 if not result.nt_hash:
                     reasons = result.errors or ("The KDC returned no NT hash in the PAC.",)
                     messages.extend(f"[WARNING]: {item}" for item in reasons)
                     return ModuleResult(
-                        status="error", messages=tuple(messages), artifacts=tuple(artifacts)
+                        status="error", messages=tuple(messages), artifacts=artifacts
                     )
-                hash_handle.write(f"{result.nt_hash}\n".encode())
-                hash_handle.close()
-                hash_written = True
-                messages.append(f"NT hash recovered by UnPAC-the-hash; written to {hash_path}.")
-                artifacts.append(Artifact(kind="nthash", path=str(hash_path), detail=username))
-            return ModuleResult(status="ok", messages=tuple(messages), artifacts=tuple(artifacts))
+                # Shown once and stored nowhere, like a password the LDAP shell generates.
+                messages.append(f"NT hash of {result.identity}: {result.nt_hash}")
+            return ModuleResult(status="ok", messages=tuple(messages), artifacts=artifacts)
         except OSError as exc:
             raise ConfigurationError(
                 "Certificate authentication output could not be written"
@@ -126,14 +126,8 @@ class CertAuthService:
             try:
                 ccache_handle.close()
             finally:
-                try:
-                    if hash_handle is not None:
-                        hash_handle.close()
-                finally:
-                    if not ccache_written:
-                        ccache_path.unlink(missing_ok=True)
-                    if hash_handle is not None and hash_path is not None and not hash_written:
-                        hash_path.unlink(missing_ok=True)
+                if not ccache_written:
+                    ccache_path.unlink(missing_ok=True)
 
 
 def _resolve_settings(
@@ -178,8 +172,12 @@ def _principal(certificate_der: bytes) -> str:
     raise ConfigurationError("The certificate names no UPN or common name to authenticate as")
 
 
-def _required_path(context: ModuleRunContext, option: str) -> Path:
-    value = context.values.get(option, "").strip()
-    if not value:
-        raise ConfigurationError(f"METHOD pkinit requires {option}")
-    return Path(value).expanduser()
+def _account(certificate_der: bytes, username: str) -> str:
+    """The certificate's account with its domain where the certificate names one."""
+    _, _, upn = describe(certificate_der)
+    host = dns_name(certificate_der)
+    if upn:
+        return upn
+    if host and "." in host:
+        return f"{username}@{host.split('.', 1)[1]}"
+    return username
