@@ -86,7 +86,7 @@ def test_bad_encryption_input_stops_before_the_module_runs(
         )
         assert shell.dispatch("run")
         assert len(prompts) == prompt_count
-        assert "Error:" in output.getvalue()
+        assert "[E] " in output.getvalue()
         assert "PFX_PASSWORD" not in context.module_values
     finally:
         context.close()

@@ -52,18 +52,18 @@ class InteractiveShell:
         try:
             tokens = shlex.split(line)
         except ValueError as exc:
-            self.renderer.message(f"Input error: {exc}", "red")
+            self.renderer.error(f"Input error: {exc}")
             return True
         if not tokens:
             return True
         command = self.registry.get(tokens[0])
         if command is None:
-            self.renderer.message(f"Unknown command: {tokens[0]}", "red")
+            self.renderer.error(f"Unknown command: {tokens[0]}")
             return True
         try:
             return command.execute(tokens[1:])
         except (CE2TError, RuntimeError) as exc:
-            self.renderer.message(f"Error: {exc}", "red")
+            self.renderer.error(exc)
             return True
 
     def run(self) -> None:

@@ -59,7 +59,9 @@ class CertAuthService:
             shell = LdapShell(session.connection, session.base_dn, session.identity)
             # A session of its own: line editing, and a history that ends with this shell.
             session_prompt: PromptSession[str] = PromptSession()
-            written = shell.run(self._shell_reader or session_prompt.prompt, context.progress)
+            written = shell.run(
+                self._shell_reader or session_prompt.prompt, context.write or context.progress
+            )
         return ModuleResult(
             status="ok",
             messages=(f"LDAP shell as {session.identity} closed; {written} change(s) written.",),

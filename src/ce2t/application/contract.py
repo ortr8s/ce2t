@@ -42,6 +42,8 @@ class ModuleRunContext:
     ca_server: str = ""
     ca_address: str = ""
     progress: Callable[[str], None] = field(default=lambda _: None, repr=False)
+    # Plain output of an interactive session a module opens; progress when not given.
+    write: Callable[[str], None] | None = field(default=None, repr=False)
     pfx_password: str = field(default="", repr=False)
 
     def require_directory(self) -> DirectoryTransport:

@@ -35,6 +35,8 @@ class CertResubmitService:
         if dry_run:
             messages.append("Set DRY_RUN false to resubmit this request.")
             return ModuleResult(status="dry-run", messages=tuple(messages))
+        # The plan is the dry run's output; a real run reports only what it did.
+        messages = []
 
         context.progress(f"Resubmitting request {request_id} on {authority.name} over MS-CSRA")
         outcome = self._administrator.resubmit(

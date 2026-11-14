@@ -41,12 +41,16 @@ def test_reconnected_account_replaces_the_snapshot_actor(operation):
     context.workspace.save_assessment(
         replace(snapshot, scan_id="previous-account", current_principal=old_actor), [], "scan/all"
     )
-    result = service.run(replace(context, values=dict(context.values) | {"AUTO": "false"}))
-    assert result.status == "ok"
+    values = dict(context.values) | {"AUTO": "false"}
+    # The plan belongs to the dry run; a real run reports only what it did.
+    plan = service.run(replace(context, values=values | {"DRY_RUN": "true"}))
     assert any(
         "Actor:" in message and context.credentials.username in message
-        for message in result.messages
+        for message in plan.messages
     )
+    result = service.run(replace(context, values=values))
+    assert result.status == "ok"
+    assert not any("Actor:" in message for message in result.messages)
     if module is esc5:
         descriptor = esc5.ldaptypes.SR_SECURITY_DESCRIPTOR(
             data=module.FakeWriter.last.added[0][1]["nTSecurityDescriptor"][0]

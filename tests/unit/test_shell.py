@@ -104,7 +104,7 @@ def test_failed_workspace_load_preserves_the_working_workspace(tmp_path: Path, f
         (tmp_path / "broken").write_text("a file, not a directory")
     try:
         assert shell.dispatch("workspace load broken")
-        assert "Error:" in output.getvalue()
+        assert "[E] " in output.getvalue()
         assert context.workspace is original
         assert context.workspace_name == "default"
         assert shell.dispatch("findings")

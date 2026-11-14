@@ -10,6 +10,9 @@ from ce2t.models import ExploitabilityStatus, Finding
 from ce2t.modules.base import BaseModule
 from ce2t.output.sanitization import terminal_safe
 
+# How modules mark a warning among their result and progress lines.
+WARNING_PREFIX = "[WARNING]: "
+
 _STATUS_STYLES = {
     ExploitabilityStatus.EXPLOITABLE: "bold red",
     ExploitabilityStatus.NOT_EXPLOITABLE: "bold green",
@@ -26,6 +29,23 @@ class ConsoleRenderer:
         if style is not None:
             content.stylize(style)
         self.console.print(content)
+
+    def error(self, value: object) -> None:
+        self.message(f"[E] {value}", "red")
+
+    def warning(self, value: object) -> None:
+        self.message(f"[W] {value}", "yellow")
+
+    def success(self, value: object) -> None:
+        self.message(f"[S] {value}", "green")
+
+    def progress(self, value: object) -> None:
+        """A line of work in progress; a module may also report a warning this way."""
+        text = str(value)
+        if text.startswith(WARNING_PREFIX):
+            self.warning(text.removeprefix(WARNING_PREFIX))
+        else:
+            self.message("\n".join(f"[*] {line}" for line in text.splitlines()))
 
     def print_modules(self, modules: tuple[BaseModule, ...]) -> None:
         table = Table("Module", "Description")

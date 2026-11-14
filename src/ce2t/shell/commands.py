@@ -16,7 +16,7 @@ from ce2t.application.outputs import create_private, output_pfx_password
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
-from ce2t.output.console import ConsoleRenderer
+from ce2t.output.console import WARNING_PREFIX, ConsoleRenderer
 from ce2t.output.sanitization import terminal_safe
 from ce2t.shell.command_registry import BaseCommand, CommandRegistry
 from ce2t.shell.pager import view
@@ -128,16 +128,13 @@ class ConnectCommand(Command):
         settings, notes = resolve_domain_controller(self.context.connection_settings())
         settings.validate()
         for note in notes:
-            self.renderer.message(note)
+            self.renderer.progress(note)
         if not settings.use_ldaps:
-            self.renderer.message(
-                "[WARNING]: LDAP is unencrypted; credentials and directory data may be exposed",
-                "bold red",
+            self.renderer.warning(
+                "LDAP is unencrypted; credentials and directory data may be exposed"
             )
         elif not settings.verify_tls:
-            self.renderer.message(
-                "[WARNING]: TLS certificate verification is explicitly disabled", "bold red"
-            )
+            self.renderer.warning("TLS certificate verification is explicitly disabled")
         prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
         secret = self._secret_reader(prompt)
         if not secret:
@@ -149,7 +146,7 @@ class ConnectCommand(Command):
             settings,
             CredentialMaterial(username=username, secret=secret, method=method),
         )
-        self.renderer.message(f"Connected using {directory.security_summary}", "green")
+        self.renderer.success(f"Connected using {directory.security_summary}")
         if not self.context.connection_values["CA_HOST_NAME"].strip():
             self.context.ca_host = self._choose_authority(
                 published_authorities(directory, settings.domain)
@@ -173,7 +170,7 @@ class ConnectCommand(Command):
                     "No CA chosen; set CA_HOST_NAME or connect again to choose one"
                 )
             chosen = authorities[int(answer) - 1]
-        self.renderer.message(f"Assessing CA {chosen.name} ({chosen.dns_host_name})")
+        self.renderer.progress(f"Assessing CA {chosen.name} ({chosen.dns_host_name})")
         return chosen.dns_host_name
 
 
@@ -208,27 +205,36 @@ class RunCommand(Command):
         if module.requires_session:
             domain = self.context.validate_session_identity()
             if not self._confirm_workspace_domain(domain):
-                self.renderer.message(
-                    "Run cancelled. Use another workspace: workspace new|load <name>", "yellow"
+                self.renderer.warning(
+                    "Run cancelled. Use another workspace: workspace new|load <name>"
                 )
                 return True
             credentials = self.context.session_manager.credentials_copy()
             try:
                 result = self._run_module(
-                    module, self.context.module_run_context(credentials, self.renderer.message)
+                    module, self.context.module_run_context(credentials, self.renderer.progress)
                 )
             finally:
                 credentials.clear()
         else:
             result = self._run_module(
-                module, self.context.independent_run_context(self.renderer.message)
+                module, self.context.independent_run_context(self.renderer.progress)
             )
         # Only an assessment replaces the active finding list; other modules leave it alone.
         if result.snapshot is not None:
             self.context.latest_findings = list(result.findings)
             self._render_collection(result.snapshot, len(result.findings))
         for message in result.messages:
-            self.renderer.message(message, None if result.status == "ok" else "yellow")
+            if result.status == "dry-run":
+                self.renderer.message(message, "yellow")
+            elif message.startswith(WARNING_PREFIX):
+                self.renderer.warning(message.removeprefix(WARNING_PREFIX))
+            elif result.status == "ok":
+                self.renderer.success(message)
+            elif result.status == "error":
+                self.renderer.error(message)
+            else:
+                self.renderer.warning(message)
         for artifact in result.artifacts:
             detail = f" ({artifact.detail})" if artifact.detail else ""
             # Absolute, so the entry still points at the file from another directory.
@@ -239,10 +245,9 @@ class RunCommand(Command):
                 module.name,
                 artifact.detail,
             )
-            self.renderer.message(
+            self.renderer.success(
                 f"{artifact.kind} written to {artifact.path}{detail}. Registered as loot "
-                f"#{number}",
-                "green",
+                f"#{number}"
             )
         # An assessment always shows its table, even an empty one, as it did before.
         if result.snapshot is not None or result.findings:
@@ -255,7 +260,11 @@ class RunCommand(Command):
         ):
             context = replace(context, pfx_password=self._secret_reader("Output PFX password: "))
             output_pfx_password(context)
-        context = replace(context, values={**context.values, **self._loot_paths(module, context)})
+        context = replace(
+            context,
+            values={**context.values, **self._loot_paths(module, context)},
+            write=self.renderer.message,
+        )
         return module.run(context)
 
     def _loot_paths(self, module: BaseModule, context: ModuleRunContext) -> dict[str, str]:
@@ -300,17 +309,15 @@ class RunCommand(Command):
             f"{finding_count} finding(s)."
         )
         for error in snapshot.collection_errors + snapshot.esc3_verification_errors:
-            self.renderer.message(
-                f"[WARNING]: An issue with data collection has occured : {error}", "yellow")
+            self.renderer.warning(f"An issue with data collection has occured : {error}")
         for ca in snapshot.certificate_authorities:
             if ca.service_policy is not None:
                 for error in ca.service_policy.errors:
-                    indent = " " * len("[WARNING]: ")
-                    self.renderer.message(
-                        "[WARNING]: An issue with reading CA policy settings has occurred.\n"
+                    indent = " " * len("[W] ")
+                    self.renderer.warning(
+                        "An issue with reading CA policy settings has occurred.\n"
                         f"{indent}Check the transport, service, and access details below.\n"
-                        f"{indent}Details: ({ca.name}): {error}",
-                        "yellow",
+                        f"{indent}Details: ({ca.name}): {error}"
                     )
 
     def _confirm_workspace_domain(self, domain: str) -> bool:
@@ -318,11 +325,10 @@ class RunCommand(Command):
         previous = self.context.workspace.last_scan_domain()
         if previous is None or previous.casefold().rstrip(".") == domain.casefold().rstrip("."):
             return True
-        self.renderer.message(
-            f"[WARNING]: Workspace '{self.context.workspace_name}' holds scans of {previous}, "
+        self.renderer.warning(
+            f"Workspace '{self.context.workspace_name}' holds scans of {previous}, "
             f"but this session is connected to {domain}. Continuing replaces the active "
-            f"findings of {previous}.",
-            "yellow",
+            f"findings of {previous}."
         )
         answer = self._confirm_reader("Continue in this workspace? [y/N] ")
         return answer.strip().casefold() in {"y", "yes"}
@@ -407,7 +413,7 @@ class ShowCommand(Command):
             path = directory / f"{datetime.now():%Y%m%d%H%M%S}_ce2t_data.txt"
             with create_private(path, "Export file") as handle:
                 handle.write(terminal_safe(collected_data_report(snapshot)).encode())
-            self.renderer.message(f"Collected data written to {path}", "green")
+            self.renderer.success(f"Collected data written to {path}")
         else:
             raise ConfigurationError(USAGE_DATA)
 
@@ -449,10 +455,9 @@ class ShowCommand(Command):
         if not records and not ca_records:
             self.renderer.message("No unrestored modifications are recorded.")
             return
-        self.renderer.message(
-            f"[WARNING]: {len(records) + len(ca_records)} unrestored modification(s) recorded "
-            f"in workspace '{self.context.workspace_name}'",
-            "yellow",
+        self.renderer.warning(
+            f"{len(records) + len(ca_records)} unrestored modification(s) recorded "
+            f"in workspace '{self.context.workspace_name}'"
         )
         for record in records:
             self.renderer.message(
@@ -490,10 +495,9 @@ class WorkspaceCommand(Command):
             dropped = self.context.switch_workspace(args[1])
             self.renderer.message(f"Workspace loaded: {args[1]}")
             if dropped:
-                self.renderer.message(
+                self.renderer.warning(
                     "FINDING_ID and the values bound from it were cleared: "
-                    "findings belong to the workspace they came from.",
-                    "yellow",
+                    "findings belong to the workspace they came from."
                 )
             return True
         raise ConfigurationError("Usage: workspace new|load <name> | workspace list")
