@@ -30,6 +30,10 @@ class ConsoleRenderer:
             content.stylize(style)
         self.console.print(content)
 
+    def copyable(self, value: object) -> None:
+        """A line meant to be copied back into the shell, so the renderer never wraps it."""
+        self.console.print(Text(terminal_safe(value)), soft_wrap=True)
+
     def error(self, value: object) -> None:
         self.message(f"[E] {value}", "red")
 

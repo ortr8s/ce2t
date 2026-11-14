@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 from ce2t.application.contract import ModuleRunContext
 from ce2t.application.session_manager import SessionManager
 from ce2t.config.settings import Settings
-from ce2t.exceptions import ConfigurationError
+from ce2t.exceptions import CE2TError, ConfigurationError
 from ce2t.models import Finding
 from ce2t.modules.base import BaseModule
 from ce2t.modules.registry import ModuleRegistry
@@ -120,6 +120,20 @@ class RuntimeContext:
         self.module_value_sources[key] = OPERATOR_SOURCE
         if derived is not None:
             self._apply_finding_options(derived)
+
+    def set_options(self, pairs: Sequence[tuple[str, str]]) -> None:
+        """Apply several options together, leaving every option untouched when one is refused."""
+        previous = (
+            dict(self.connection_values),
+            dict(self.module_values),
+            dict(self.module_value_sources),
+        )
+        try:
+            for name, value in pairs:
+                self.set_option(name, value)
+        except CE2TError:
+            self.connection_values, self.module_values, self.module_value_sources = previous
+            raise
 
     def unset_option(self, name: str) -> None:
         key = name.upper()

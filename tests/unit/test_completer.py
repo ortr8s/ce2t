@@ -165,3 +165,16 @@ def test_a_module_that_creates_its_template_completes_no_template_name(tmp_path:
         assert texts(shell, "set TEMPLATE ") == ["ESC1"]
     finally:
         context.close()
+
+
+def test_set_completes_the_values_and_the_names_of_key_value_pairs(shell) -> None:
+    assert texts(shell, "set USE_LDAPS=") == ["USE_LDAPS=true", "USE_LDAPS=false"]
+    assert texts(shell, "set use_ldaps=f") == ["use_ldaps=false"]
+    assert texts(shell, "set METHODS=petitpotam,ms") == ["METHODS=petitpotam,mseven"]
+    assert texts(shell, "set DC_IP=10.0.0.5 TLS_VER") == ["TLS_VERIFY"]
+    assert "AUTH_METHOD" in texts(shell, "set DC_IP=10.0.0.5 ")
+
+
+def test_export_completes_its_only_subject(shell) -> None:
+    assert texts(shell, "export ") == ["options"]
+    assert "export" in texts(shell, "")

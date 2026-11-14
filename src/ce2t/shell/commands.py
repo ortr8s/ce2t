@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -29,6 +30,8 @@ from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_h
 
 USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|loot"
 USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
+USAGE_EXPORT = "Usage: export options"
+USAGE_SET = "Usage: set KEY VALUE, or set KEY=VALUE [KEY=VALUE ...]"
 
 
 class Command(BaseCommand):
@@ -51,7 +54,10 @@ class UseCommand(Command):
 
 class SetCommand(Command):
     name = "set"
-    description = "Set an option. Omit the value of a secret to enter it at a hidden prompt"
+    description = (
+        "Set one option, or several as KEY=VALUE. Omit the value of a secret to enter it "
+        "at a hidden prompt"
+    )
 
     def __init__(
         self,
@@ -63,6 +69,9 @@ class SetCommand(Command):
         self._secret_reader = secret_reader
 
     def execute(self, args: list[str]) -> bool:
+        # One KEY=VALUE makes the whole line pairs, so a lone value may still hold '='.
+        if args and "=" in args[0]:
+            return self._set_pairs(args)
         if args and self.context.current_module is not None:
             option = next(
                 (item for item in self.context.current_module.options
@@ -79,10 +88,37 @@ class SetCommand(Command):
                 self.renderer.message(f"{option.name} => <redacted>")
                 return True
         if len(args) < 2:
-            raise ConfigurationError("Usage: set KEY VALUE")
+            raise ConfigurationError(USAGE_SET)
         name, value = args[0], " ".join(args[1:])
         self.context.set_option(name, value)
         self.renderer.message(f"{name.upper()} => {value}")
+        return True
+
+    def _set_pairs(self, args: list[str]) -> bool:
+        """Apply KEY=VALUE pairs together: one refused pair leaves every option untouched."""
+        pairs: list[tuple[str, str]] = []
+        for argument in args:
+            name, separator, value = argument.partition("=")
+            if not separator or not name:
+                raise ConfigurationError(USAGE_SET)
+            pairs.append((name.upper(), value))
+        module = self.context.current_module
+        secrets = [
+            name
+            for name, _ in pairs
+            if any(
+                option.name == name and option.sensitive
+                for option in (module.options if module is not None else ())
+            )
+        ]
+        if secrets:
+            raise ConfigurationError(
+                f"Use set {secrets[0]} without a value to enter it at the hidden prompt"
+            )
+        # Nothing is echoed before every pair is in, so a refusal never reports a value as set.
+        self.context.set_options(pairs)
+        for name, value in pairs:
+            self.renderer.message(f"{name} => {value}")
         return True
 
 
@@ -503,6 +539,56 @@ class WorkspaceCommand(Command):
         raise ConfigurationError("Usage: workspace new|load <name> | workspace list")
 
 
+class ExportCommand(Command):
+    name = "export"
+    description = "Print the options of the current context as a set command to paste back"
+
+    def execute(self, args: list[str]) -> bool:
+        if [arg.casefold() for arg in args] != ["options"]:
+            raise ConfigurationError(USAGE_EXPORT)
+        module = self.context.current_module
+        # A selected module exports its own options; the connection options are the bare shell's.
+        pairs, secrets = (
+            self._module_pairs(module) if module is not None else (self._connection_pairs(), [])
+        )
+        if pairs:
+            self.renderer.copyable(
+                "set " + " ".join(f"{name}={shlex.quote(value)}" for name, value in pairs)
+            )
+        else:
+            self.renderer.message("No option of this context holds a value.")
+        if secrets:
+            self.renderer.message(
+                f"Entered at a hidden prompt, so not exported: {', '.join(secrets)}"
+            )
+        return True
+
+    def _connection_pairs(self) -> list[tuple[str, str]]:
+        """Connection options never hold a credential, so every value set is exported."""
+        return [
+            (name, value)
+            for name, value in self.context.connection_values.items()
+            if value.strip()
+        ]
+
+    def _module_pairs(self, module: BaseModule) -> tuple[list[tuple[str, str]], list[str]]:
+        """Effective module options, less the secrets and the values a finding derived."""
+        pairs: list[tuple[str, str]] = []
+        secrets: list[str] = []
+        for option in module.options:
+            # FINDING_ID is exported, so its derived values are re-derived on the way back.
+            if self.context.module_value_sources.get(option.name) == FINDING_SOURCE:
+                continue
+            value = self.context.module_values.get(option.name, option.default or "")
+            if not value.strip():
+                continue
+            if option.sensitive:
+                secrets.append(option.name)
+            else:
+                pairs.append((option.name, value))
+        return pairs, secrets
+
+
 class BackCommand(Command):
     name = "back"
     description = "Leave the selected module"
@@ -562,6 +648,7 @@ def build_command_registry(
     registry.register(FindingsCommand(context, renderer))
     registry.register(ShowCommand(context, renderer))
     registry.register(WorkspaceCommand(context, renderer))
+    registry.register(ExportCommand(context, renderer))
     registry.register(BackCommand(context, renderer))
     registry.register(ExitCommand(context, renderer))
     registry.register(HelpCommand(context, renderer, lambda: registry))

@@ -464,3 +464,139 @@ def test_connect_rejects_a_malformed_hash_without_connecting(tmp_path: Path, typ
         assert not session.connected
     finally:
         context.close()
+
+
+def _exported(output: StringIO) -> str:
+    """The pasteable line of an export, which the renderer leaves unwrapped."""
+    lines = [line for line in output.getvalue().splitlines() if line.startswith("set ")]
+    assert len(lines) == 1
+    return lines[0]
+
+
+def _export(shell, output: StringIO) -> str:
+    output.truncate(0)
+    output.seek(0)
+    assert shell.dispatch("export options")
+    return _exported(output)
+
+
+def test_export_options_round_trips_the_connection_options(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        assert shell.dispatch(
+            "set DC_HOST_NAME=dc01.lab.local USERNAME='lab\\operator' USE_LDAPS=false"
+        )
+        settled = dict(context.connection_values)
+        line = _export(shell, output)
+
+        shell.dispatch("unset DC_HOST_NAME")
+        shell.dispatch("unset USE_LDAPS")
+        assert context.connection_values != settled
+
+        assert shell.dispatch(line)
+        assert context.connection_values == settled
+    finally:
+        context.close()
+
+
+def test_export_options_covers_the_active_module_alone(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("set USE_LDAPS=false")
+        shell.dispatch("use cert/auth")
+        shell.dispatch("set METHOD=pkinit")
+
+        assert _export(shell, output) == "set METHOD=pkinit RECOVER_NT_HASH=false"
+
+        shell.dispatch("back")
+        connection = _export(shell, output)
+        assert "pkinit" not in connection
+        assert "USE_LDAPS=false" in connection
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(
+    ("module", "option"),
+    [("cert/auth", "PFX_PASSWORD"), ("cert/request", "AGENT_PFX_PASSWORD")],
+)
+def test_export_options_names_a_secret_without_exporting_it(tmp_path: Path, module, option):
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch(f"use {module}")
+        assert shell.dispatch(f"set {option}")
+        line = _export(shell, output)
+
+        assert "temporary-secret" not in output.getvalue()
+        assert option not in line
+        assert "not exported" in output.getvalue() and option in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_export_options_keeps_finding_id_and_drops_what_it_derived(tmp_path: Path) -> None:
+    from ce2t.shell.session_context import FINDING_SOURCE, OPERATOR_SOURCE
+
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/request")
+        shell.dispatch("set SUBJECT=operator")
+        context.module_values["FINDING_ID"] = "esc1-0001"
+        context.module_value_sources["FINDING_ID"] = OPERATOR_SOURCE
+        context.module_values["CA"] = "DERIVED-CA"
+        context.module_value_sources["CA"] = FINDING_SOURCE
+
+        line = _export(shell, output)
+
+        assert "FINDING_ID=esc1-0001" in line
+        assert "SUBJECT=operator" in line
+        assert "DERIVED-CA" not in line
+    finally:
+        context.close()
+
+
+def test_multi_set_applies_nothing_when_one_pair_is_refused(tmp_path: Path) -> None:
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/auth")
+        before = (dict(context.connection_values), dict(context.module_values))
+
+        assert shell.dispatch("set METHOD=pkinit USE_LDAPS=false BOGUS=1")
+
+        assert "BOGUS" in output.getvalue()
+        assert "pkinit" not in output.getvalue()
+        assert (dict(context.connection_values), dict(context.module_values)) == before
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("option", ["PFX_PASSWORD", "PASSWORD"])
+def test_a_pair_never_carries_a_secret_into_the_shell_or_its_history(tmp_path: Path, option: str):
+    shell, context, output = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/auth")
+        line = f"set METHOD=pkinit {option}=do-not-retain"
+        shell.session.history.append_string(line)
+
+        assert shell.dispatch(line)
+
+        assert "do-not-retain" not in output.getvalue()
+        assert "do-not-retain" not in str(shell.session.history.get_strings())
+        assert "do-not-retain" not in str(context.module_values)
+        assert "do-not-retain" not in str(context.connection_values)
+        assert "METHOD" not in context.module_values
+    finally:
+        context.close()
+
+
+def test_the_single_option_form_still_takes_a_value_holding_an_equals_sign(tmp_path: Path):
+    shell, context, _ = _shell(tmp_path)
+    try:
+        shell.dispatch("use cert/request")
+
+        assert shell.dispatch("set SUBJECT CN=operator,OU=lab")
+        assert context.module_values["SUBJECT"] == "CN=operator,OU=lab"
+        assert shell.dispatch("set DOMAIN lab.local")
+        assert context.connection_values["DOMAIN"] == "lab.local"
+    finally:
+        context.close()

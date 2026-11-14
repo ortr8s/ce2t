@@ -54,10 +54,18 @@ class ShellCompleter(Completer):
         if not words:
             return [command.name for command in self._registry.all()]
         command, args = words[0].casefold(), words[1:]
+        if command == "set" and "=" in current:
+            # The value of the pair being typed, kept behind the name the completion replaces.
+            name, _, value = current.partition("=")
+            return [f"{name}={choice}" for choice in self._option_values(name.upper(), value)]
         if command in {"set", "unset"} and not args:
+            return self._option_names()
+        if command == "set" and all("=" in argument for argument in args):
             return self._option_names()
         if command == "set" and len(args) == 1:
             return self._option_values(args[0].upper(), current)
+        if command == "export" and not args:
+            return ["options"]
         if command == "use" and not args:
             return [module.name for module in self._context.module_registry.all()]
         if command == "show" and not args:

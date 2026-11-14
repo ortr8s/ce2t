@@ -17,10 +17,9 @@ class ShellHistory(InMemoryHistory):
         except ValueError:
             # An unfinished quote may enclose a secret; malformed input is not useful history.
             return
-        if (
-            len(tokens) >= 2
-            and tokens[0].casefold() == "set"
-            and tokens[1].upper() in self._sensitive_names
-        ):
+        # Every KEY=VALUE pair names its own option, so the name of each token counts, and
+        # a value that reads like a secret's name costs nothing but a line of history.
+        names = {token.partition("=")[0].upper() for token in tokens[1:]}
+        if len(tokens) >= 2 and tokens[0].casefold() == "set" and names & self._sensitive_names:
             return
         super().append_string(string)
