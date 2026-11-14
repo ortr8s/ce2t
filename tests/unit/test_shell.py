@@ -491,6 +491,7 @@ def test_export_options_round_trips_the_connection_options(tmp_path: Path) -> No
 
         shell.dispatch("unset DC_HOST_NAME")
         shell.dispatch("unset USE_LDAPS")
+        shell.dispatch("set CA_IP=192.0.2.123")
         assert context.connection_values != settled
 
         assert shell.dispatch(line)
@@ -551,6 +552,41 @@ def test_export_options_keeps_finding_id_and_drops_what_it_derived(tmp_path: Pat
         assert "FINDING_ID=esc1-0001" in line
         assert "SUBJECT=operator" in line
         assert "DERIVED-CA" not in line
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("override", ["", "   "])
+def test_export_preserves_an_empty_override_of_a_finding_preset(tmp_path: Path, override: str):
+    import shlex
+    from dataclasses import replace
+
+    from conftest import snapshot_factory
+
+    from ce2t.analysis.checks.esc15 import ESC15Check
+
+    shell, context, output = _shell(tmp_path)
+    try:
+        snapshot = snapshot_factory()
+        template = replace(snapshot.certificate_templates[0], schema_version=1)
+        snapshot = replace(snapshot, certificate_templates=(template,))
+        context.workspace.save_assessment(snapshot, ESC15Check().evaluate(snapshot), "scan/all")
+        finding_id = context.workspace.active_findings()[0].id
+        shell.dispatch("use cert/request")
+        shell.dispatch(f"set FINDING_ID={finding_id}")
+        assert context.module_values["APPLICATION_POLICIES"] == "Client Authentication"
+        shell.dispatch(f"set APPLICATION_POLICIES={shlex.quote(override)}")
+        expected_values = dict(context.module_values)
+        line = _export(shell, output)
+
+        shell.dispatch("use cert/request")
+        shell.dispatch(line)
+
+        assert "[E]" not in output.getvalue()
+        assert context.module_values["APPLICATION_POLICIES"] == override
+        assert context.module_value_sources["APPLICATION_POLICIES"] == "operator"
+        for name, value in expected_values.items():
+            assert context.module_values[name] == value
     finally:
         context.close()
 

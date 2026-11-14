@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shlex
 from collections.abc import Iterable
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
@@ -33,6 +34,31 @@ COERCION_METHODS = ("petitpotam", "printerbug", "dfscoerce", "mseven")
 TEMPLATE_CREATING_MODULES = frozenset({"exploit/esc5"})
 
 
+def _completion_words(text: str) -> tuple[list[str], str, int] | None:
+    """Decode shell words while retaining the raw span of an unfinished quoted word."""
+    start = 0
+    quote = ""
+    escaped = False
+    for index, character in enumerate(text):
+        if escaped:
+            escaped = False
+        elif character == "\\" and quote != "'":
+            escaped = True
+        elif quote:
+            if character == quote:
+                quote = ""
+        elif character in {"'", '"'}:
+            quote = character
+        elif character in " \t\r\n":
+            start = index + 1
+    # Wait for the escaped character before offering a replacement.
+    if escaped:
+        return None
+    words = shlex.split(text[:start])
+    current = shlex.split(text[start:] + quote)
+    return words, current[0] if current else "", len(text) - start
+
+
 class ShellCompleter(Completer):
     """Complete the command name, then the arguments that command accepts."""
 
@@ -43,12 +69,18 @@ class ShellCompleter(Completer):
     def get_completions(
         self, document: Document, complete_event: CompleteEvent
     ) -> Iterable[Completion]:
-        text = document.text_before_cursor
-        words = text.split()
-        current = words.pop() if words and not text[-1].isspace() else ""
+        parsed = _completion_words(document.text_before_cursor)
+        if parsed is None:
+            return
+        words, current, raw_length = parsed
         for candidate in self._candidates(words, current):
             if candidate.casefold().startswith(current.casefold()):
-                yield Completion(candidate, start_position=-len(current))
+                if words and words[0].casefold() == "set" and "=" in current:
+                    name, _, value = candidate.partition("=")
+                    replacement = f"{name}={shlex.quote(value)}"
+                else:
+                    replacement = shlex.quote(candidate)
+                yield Completion(replacement, start_position=-raw_length)
 
     def _candidates(self, words: list[str], current: str) -> list[str]:
         if not words:

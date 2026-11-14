@@ -1,3 +1,4 @@
+import shlex
 from dataclasses import replace
 from pathlib import Path
 
@@ -178,3 +179,41 @@ def test_set_completes_the_values_and_the_names_of_key_value_pairs(shell) -> Non
 def test_export_completes_its_only_subject(shell) -> None:
     assert texts(shell, "export ") == ["options"]
     assert "export" in texts(shell, "")
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["set SUBJECT='Jane Doe' ", 'set SUBJECT="Jane Doe" ', r"set SUBJECT=Jane\ Doe "],
+)
+def test_pair_names_complete_after_a_value_containing_spaces(shell, prefix: str) -> None:
+    assert complete(shell, prefix + "TLS_VER") == [("TLS_VERIFY", -7)]
+
+
+@pytest.mark.parametrize("name", ["Example CA", "Example's CA", r"Example\CA"])
+@pytest.mark.parametrize(
+    "prefix",
+    ["set CA=Ex", "set CA='Ex", 'set CA="Ex', "set CA Ex", "set CA 'Ex", 'set CA "Ex'],
+)
+def test_completed_ca_values_round_trip_through_the_shell_parser(shell, name: str, prefix: str):
+    snapshot = snapshot_factory()
+    authority = replace(snapshot.certificate_authorities[0], name=name)
+    snapshot = replace(snapshot, certificate_authorities=(authority,))
+    shell.context.workspace.save_assessment(snapshot, [], "scan/all")
+
+    [(replacement, start)] = complete(shell, prefix)
+    completed = prefix[:len(prefix) + start] + replacement
+
+    expected = ["set", f"CA={name}"] if "CA=" in prefix else ["set", "CA", name]
+    assert shlex.split(completed) == expected
+
+
+@pytest.mark.parametrize("prefix", ["set CA='Example ", 'set CA="Example ', r"set CA=Example\ "])
+def test_completion_keeps_spaces_inside_the_current_value(shell, prefix: str) -> None:
+    snapshot = snapshot_factory()
+    authority = replace(snapshot.certificate_authorities[0], name="Example CA")
+    snapshot = replace(snapshot, certificate_authorities=(authority,))
+    shell.context.workspace.save_assessment(snapshot, [], "scan/all")
+
+    [(replacement, start)] = complete(shell, prefix)
+
+    assert shlex.split(prefix[:len(prefix) + start] + replacement) == ["set", "CA=Example CA"]

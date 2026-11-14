@@ -564,12 +564,8 @@ class ExportCommand(Command):
         return True
 
     def _connection_pairs(self) -> list[tuple[str, str]]:
-        """Connection options never hold a credential, so every value set is exported."""
-        return [
-            (name, value)
-            for name, value in self.context.connection_values.items()
-            if value.strip()
-        ]
+        """Include empty values so replay also clears later connection overrides."""
+        return list(self.context.connection_values.items())
 
     def _module_pairs(self, module: BaseModule) -> tuple[list[tuple[str, str]], list[str]]:
         """Effective module options, less the secrets and the values a finding derived."""
@@ -580,11 +576,11 @@ class ExportCommand(Command):
             if self.context.module_value_sources.get(option.name) == FINDING_SOURCE:
                 continue
             value = self.context.module_values.get(option.name, option.default or "")
-            if not value.strip():
-                continue
             if option.sensitive:
-                secrets.append(option.name)
-            else:
+                if value:
+                    secrets.append(option.name)
+            elif value.strip() or option.name in self.context.module_values:
+                # An explicit empty value can override a finding's preset.
                 pairs.append((option.name, value))
         return pairs, secrets
 
