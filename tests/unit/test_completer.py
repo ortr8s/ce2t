@@ -10,7 +10,11 @@ from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.config.settings import Settings
 from ce2t.modules.base import BaseModule, ModuleOption
 from ce2t.modules.registry import ModuleRegistry
-from ce2t.shell.completer import ShellCompleter
+from ce2t.shell.completer import (
+    COERCION_METHODS,
+    TEMPLATE_CREATING_MODULES,
+    ShellCompleter,
+)
 from ce2t.shell.interactive_shell import InteractiveShell
 from ce2t.shell.session_context import RuntimeContext
 
@@ -76,6 +80,16 @@ def test_selected_module_options_are_completed(shell) -> None:
         ("set TLS_VERIFY f", ["false"]),
         ("set ENCRYPT_PFX ", ["true", "false"]),
         ("set AUTH_METHOD ", ["password", "ntlm_hash"]),
+        ("set METHOD ", ["schannel", "pkinit"]),
+        ("set SAN ", ["csr", "attribute", "both"]),
+        ("set SAN a", ["attribute"]),
+        ("set PROTOCOL ", ["icpr", "wcce"]),
+        ("set OPERATION p", ["PUBLISH_TEMPLATE"]),
+        ("set COERCE ", ["auto", "listen"]),
+        ("set AUTO ", ["true", "false"]),
+        ("set GRANT_ENROLL ", ["true", "false"]),
+        ("set SMB2_SUPPORT ", ["true", "false"]),
+        ("set RECOVER_NT_HASH ", ["true", "false"]),
         ("set DOMAIN ", []),
     ],
 )
@@ -101,3 +115,53 @@ def test_show_finding_completes_known_finding_ids(shell) -> None:
 
     assert texts(shell, "show finding ") == [finding.id, "other-id"]
     assert texts(shell, "show finding oth") == ["other-id"]
+
+
+def test_methods_completes_one_coercion_method_after_the_last_comma(shell) -> None:
+    assert texts(shell, "set METHODS ") == list(COERCION_METHODS)
+    assert complete(shell, "set METHODS petitpotam,") == [
+        ("petitpotam,printerbug", -11),
+        ("petitpotam,dfscoerce", -11),
+        ("petitpotam,mseven", -11),
+    ]
+    assert texts(shell, "set METHODS petitpotam,ms") == ["petitpotam,mseven"]
+    assert texts(shell, "set METHODS mseven,printerbug,") == [
+        "mseven,printerbug,petitpotam",
+        "mseven,printerbug,dfscoerce",
+    ]
+
+
+def test_finding_id_completes_the_same_ids_as_show_finding(shell) -> None:
+    finding = ESC1Check().evaluate(snapshot_factory())[0]
+    shell.context.latest_findings = [finding, replace(finding, id="other-id")]
+
+    assert texts(shell, "set FINDING_ID ") == [finding.id, "other-id"]
+    assert texts(shell, "set finding_id oth") == ["other-id"]
+
+
+def test_ca_and_template_complete_names_of_the_latest_scan(shell) -> None:
+    assert texts(shell, "set CA ") == []
+
+    shell.context.workspace.save_assessment(snapshot_factory(), [], "scan/all")
+
+    assert texts(shell, "set CA ") == ["TEST-CA"]
+    assert texts(shell, "set TEMPLATE ") == ["ESC1"]
+    assert texts(shell, "show data template ") == ["ESC1"]
+    assert texts(shell, "show data ca ") == []
+
+
+def test_a_module_that_creates_its_template_completes_no_template_name(tmp_path: Path) -> None:
+    context = RuntimeContext(Settings(workspace_root=tmp_path))
+    shell = InteractiveShell(context, renderer=None, secret_reader=lambda _: "")
+    try:
+        context.workspace.save_assessment(snapshot_factory(), [], "scan/all")
+        names = {module.name for module in context.module_registry.all()}
+        assert names >= TEMPLATE_CREATING_MODULES
+
+        context.select_module("exploit/esc5")
+        assert texts(shell, "set TEMPLATE ") == []
+
+        context.select_module("exploit/esc4")
+        assert texts(shell, "set TEMPLATE ") == ["ESC1"]
+    finally:
+        context.close()

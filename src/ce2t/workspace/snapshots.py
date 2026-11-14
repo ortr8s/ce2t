@@ -294,6 +294,36 @@ class SnapshotRecords:
         ).fetchone()
         return str(row[0]) if row is not None else None
 
+    def last_scan_ca_names(self) -> tuple[str, ...]:
+        """CA common names of the latest scan, read without loading the whole snapshot."""
+        return tuple(
+            str(row[0])
+            for row in self._connection.execute(
+                """
+                SELECT name FROM certificate_authorities
+                WHERE scan_id = (
+                    SELECT id FROM scan_runs ORDER BY captured_at DESC, rowid DESC LIMIT 1
+                )
+                ORDER BY name
+                """
+            )
+        )
+
+    def last_scan_template_names(self) -> tuple[str, ...]:
+        """Template names (cn) of the latest scan, read without loading the whole snapshot."""
+        return tuple(
+            str(row[0])
+            for row in self._connection.execute(
+                """
+                SELECT name FROM certificate_templates
+                WHERE scan_id = (
+                    SELECT id FROM scan_runs ORDER BY captured_at DESC, rowid DESC LIMIT 1
+                )
+                ORDER BY name
+                """
+            )
+        )
+
     def latest_snapshot(self) -> CollectionSnapshot | None:
         scan = self._connection.execute(
             """
