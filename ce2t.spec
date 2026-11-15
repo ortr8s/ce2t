@@ -10,6 +10,9 @@
 # PATH points to.
 #
 
+from PyInstaller.utils.hooks import collect_submodules
+
+
 a = Analysis(
     ["src/ce2t/__main__.py"],
     pathex=["src"],

@@ -140,7 +140,8 @@ def test_secret_history_filter_works_before_module_selection(tmp_path: Path, lin
 
 
 @pytest.mark.parametrize(
-    "module", ["scan/all", "cert/request", "cert/retrieve", "cert/resubmit", "exploit/esc7"]
+    "module",
+    ["scan/all", "cert/request", "cert/retrieve", "cert/resubmit", "exploit/esc7", "user/modify"],
 )
 def test_run_requires_explicit_connection(tmp_path: Path, module: str) -> None:
     shell, context, output = _shell(tmp_path)

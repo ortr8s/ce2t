@@ -14,6 +14,7 @@ from ce2t.modules.exploit.esc8 import ExploitEsc8Module
 from ce2t.modules.exploit.esc11 import ExploitEsc11Module
 from ce2t.modules.exploit.rollback import RollbackModule
 from ce2t.modules.scan.all import ScanAllModule
+from ce2t.modules.user.modify import UserModifyModule
 
 
 class ModuleRegistry:
@@ -27,6 +28,7 @@ class ModuleRegistry:
                 CertResubmitModule(),
                 CertRetrieveModule(),
                 CertAuthModule(),
+                UserModifyModule(),
                 ExploitEsc4Module(),
                 ExploitEsc5Module(),
                 ExploitEsc7Module(),
