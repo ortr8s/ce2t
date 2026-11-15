@@ -1,5 +1,7 @@
 # PyInstaller spec for a single-file ce2t binary.
 #
+# Build with ./build.sh (Linux) or build.ps1 (Windows), which run:
+#
 #   python -m pip install -e ".[build]"
 #   python -m PyInstaller --clean --noconfirm ce2t.spec   # dist/ce2t (dist/ce2t.exe on Windows)
 #   python -m staticx dist/ce2t dist/ce2t-static          # Linux only: drop the glibc dependency
@@ -7,8 +9,6 @@
 # "python -m" keeps the build on this environment's PyInstaller, whatever "pyinstaller" on
 # PATH points to.
 #
-# PyInstaller does not cross-compile: build on the platform the binary targets.
-from PyInstaller.utils.hooks import collect_submodules
 
 a = Analysis(
     ["src/ce2t/__main__.py"],
