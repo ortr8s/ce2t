@@ -27,13 +27,15 @@ class CertResubmitService:
         request_id = request_id_option(context.values)
         dry_run = boolean_option(context.values, "DRY_RUN", default=True)
         messages = [
-            f"Resubmit request {request_id} on {authority.name} over MS-CSRA "
-            f"as {context.credentials.username}.",
-            "Requires ManageCertificates; a denied request additionally requires ManageCA. "
-            "The CA checks these permissions and officer restrictions when the call runs.",
+            f"Plan for request {request_id} on {authority.name}",
+            f"  Actor:    {context.credentials.username}",
+            "  Right:    ManageCertificates is required, and ManageCA as well for a denied "
+            "request; the CA checks these permissions and officer restrictions when the "
+            "call runs",
+            f"  Resubmit: request {request_id} over MS-CSRA",
         ]
         if dry_run:
-            messages.append("Set DRY_RUN false to resubmit this request.")
+            messages.append("Set DRY_RUN false to execute.")
             return ModuleResult(status="dry-run", messages=tuple(messages))
         # The plan is the dry run's output; a real run reports only what it did.
         messages = []

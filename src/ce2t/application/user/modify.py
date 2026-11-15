@@ -41,8 +41,9 @@ class UserModifyService:
                 status="dry-run",
                 messages=(
                     f"Plan for user {entry.dn}",
-                    f"  Write: {UPN_ATTRIBUTE}: {', '.join(current) or '<absent>'} -> {upn}",
-                    "  Restore: exploit/rollback restores the recorded previous UPN.",
+                    f"  Write:    {UPN_ATTRIBUTE}: {', '.join(current) or '<absent>'} -> {upn}",
+                    "  Restore:  not in this run; exploit/rollback restores the recorded "
+                    "previous UPN",
                     "Set DRY_RUN false to execute.",
                 ),
             )

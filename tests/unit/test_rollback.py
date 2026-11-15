@@ -58,9 +58,9 @@ def test_the_dry_run_lists_the_records_without_restoring(tmp_path: Path) -> None
     assert result.status == "dry-run"
     assert FakeWriter.last is None
     joined = "\n".join(result.messages)
-    assert "1 unrestored modification(s)" in joined
+    assert result.messages[0].startswith("Plan for 1 unrestored modification(s)")
     assert f"{CERTIFICATE_NAME_FLAG_ATTRIBUTE}=0" in joined
-    assert result.messages[-1] == "Set DRY_RUN false to restore them."
+    assert result.messages[-1] == "Set DRY_RUN false to execute."
 
 
 def test_restoring_writes_the_recorded_values_and_closes_the_record(tmp_path: Path) -> None:

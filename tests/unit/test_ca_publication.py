@@ -86,7 +86,7 @@ def test_dry_run_reads_live_template_without_writing_or_journaling(context):
     ctx = replace(context, values={k: v for k, v in VALUES.items() if k != "DRY_RUN"})
     result = ExploitEsc7Service(transport).run(ctx)
     assert result.status == "dry-run"
-    assert "PUBLISH_TEMPLATE SubCA" in " ".join(result.messages)
+    assert "Publish:  add SubCA" in " ".join(result.messages)
     assert not transport.template_writes
     assert not context.workspace.open_ca_modifications()
 

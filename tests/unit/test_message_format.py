@@ -136,9 +136,9 @@ def test_a_real_relay_run_does_not_print_the_plan(tmp_path: Path) -> None:
     planned = run({**BASE_VALUES, "DRY_RUN": "true"})
     executed = run(BASE_VALUES)
 
-    assert any("Bind an SMB relay" in line for line in planned.messages)
+    assert any("SMB relay on port" in line for line in planned.messages)
     assert executed.status == "ok"
-    assert not any("Bind an SMB relay" in line for line in (*progress, *executed.messages))
+    assert not any("SMB relay on port" in line for line in (*progress, *executed.messages))
 
 
 def test_an_interactive_session_writes_plain_lines_while_progress_is_prefixed(
