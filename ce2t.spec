@@ -21,4 +21,10 @@ a = Analysis(
     hiddenimports=collect_submodules("ce2t"),
 )
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, a.binaries, a.datas, name="ce2t", console=True)
+# Ctrl+C in a terminal already reaches the Python process, which shares the bootloader's
+# process group. A bootloader that also forwards it delivers the interrupt twice, and the
+# second one lands outside the shell's handler.
+exe = EXE(
+    pyz, a.scripts, a.binaries, a.datas, name="ce2t", console=True,
+    bootloader_ignore_signals=True,
+)
