@@ -21,6 +21,15 @@ class EnrollmentOutcome:
     errors: tuple[str, ...] = ()
     # DER certificate; kept out of repr so it cannot reach logs or rendered results.
     certificate: bytes | None = field(default=None, repr=False)
+    # pdwDisposition as the CA returned it; None when no response was read.
+    code: int | None = None
+
+    @property
+    def label(self) -> str:
+        """The disposition, with the CA's own code where it is not a CR_DISP_* outcome."""
+        if self.disposition is Disposition.FAILED and self.code is not None:
+            return f"{self.disposition.value}, CA code 0x{self.code:08X}"
+        return self.disposition.value
 
 
 @dataclass(frozen=True, slots=True)

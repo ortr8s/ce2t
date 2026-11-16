@@ -65,6 +65,14 @@ class InteractiveShell:
         except (CE2TError, RuntimeError) as exc:
             self.renderer.error(exc)
             return True
+        except EOFError:
+            # Ctrl+D at a command's own prompt leaves the shell, as at the main prompt.
+            raise
+        except Exception as exc:
+            self.renderer.error(
+                f"Unexpected error ({type(exc).__name__}); the command did not complete"
+            )
+            return True
 
     def run(self) -> None:
         self.renderer.message("CE2T 0.1 — authorized AD CS assessment shell", "bold green")

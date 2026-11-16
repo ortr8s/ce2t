@@ -637,3 +637,30 @@ def test_the_single_option_form_still_takes_a_value_holding_an_equals_sign(tmp_p
         assert context.connection_values["DOMAIN"] == "lab.local"
     finally:
         context.close()
+
+
+def test_an_unexpected_error_in_a_command_does_not_end_the_shell(tmp_path: Path, monkeypatch):
+    shell, context, output = _shell(tmp_path)
+    try:
+        def fail(_args):
+            raise ValueError("do-not-show: unredacted text")
+
+        monkeypatch.setattr(shell.registry.get("show"), "execute", fail)
+        assert shell.dispatch("show options") is True
+        assert "Unexpected error (ValueError)" in output.getvalue()
+        assert "do-not-show" not in output.getvalue()
+    finally:
+        context.close()
+
+
+def test_end_of_input_at_a_commands_prompt_still_leaves_the_shell(tmp_path: Path, monkeypatch):
+    shell, context, _ = _shell(tmp_path)
+    try:
+        def end(_args):
+            raise EOFError
+
+        monkeypatch.setattr(shell.registry.get("show"), "execute", end)
+        with pytest.raises(EOFError):
+            shell.dispatch("show options")
+    finally:
+        context.close()

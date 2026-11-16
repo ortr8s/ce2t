@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from ce2t.models.certificate import Disposition
+from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.enrollment import icpr_worker
 from ce2t.transport.enrollment.enroller import CertificateEnroller
@@ -233,8 +233,8 @@ def test_wcce_worker_sends_attributes_as_a_string_and_maps_the_reply(monkeypatch
         "CertificateTemplate:ESC1\nsan:upn=administrator@example.test\0"
     )
     assert request["pwszAuthority"] == "TEST-CA\0"
-    assert result == {"disposition": "issued", "request_id": 9, "message": "Issued",
-                      "certificate": "3001", "errors": []}
+    assert result == {"disposition": "issued", "code": 3, "request_id": 9,
+                      "message": "Issued", "certificate": "3001", "errors": []}
     assert connection.disconnected
 
 
@@ -357,3 +357,23 @@ def test_worker_dispatch_routes_retrieve_and_request(monkeypatch) -> None:
 
     assert icpr_worker.dispatch({"operation": "retrieve"}) == {"op": "retrieve"}
     assert icpr_worker.dispatch({}) == {"op": "request"}
+
+
+def test_a_code_outside_the_known_dispositions_reaches_the_outcome() -> None:
+    """An HRESULT in pdwDisposition is the only trace of why the CA refused."""
+    from ce2t.transport.enrollment import icpr_worker
+    from ce2t.transport.enrollment.enroller import _outcome
+
+    reply = {
+        "pdwDisposition": 0x80094012,
+        "pdwRequestId": 7,
+        "pctbEncodedCert": {"pb": []},
+        "pctbDispositionMessage": {"pb": []},
+    }
+    outcome = _outcome(icpr_worker.outcome(reply))
+    assert outcome.disposition is Disposition.FAILED
+    assert outcome.code == 0x80094012
+    assert outcome.label == "failed, CA code 0x80094012"
+    # A known disposition reads as before, and so does a failure with no CA response.
+    assert EnrollmentOutcome(Disposition.PENDING, code=5).label == "pending"
+    assert EnrollmentOutcome(Disposition.FAILED).label == "failed"

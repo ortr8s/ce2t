@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from types import TracebackType
+from uuid import UUID
 
 from ldap3 import BASE, MODIFY_REPLACE, Connection
 from ldap3.core.exceptions import (
@@ -78,6 +79,30 @@ class Ldap3DirectoryWriter:
             values[name] = tuple(_decode(name, item) for item in present)
         return values
 
+    def object_guid(self, dn: str) -> str:
+        """Return the objectGUID of the object at dn: its identity across renames."""
+        connection = self._require_connection()
+        try:
+            connection.search(
+                search_base=dn,
+                search_filter="(objectClass=*)",
+                search_scope=BASE,
+                attributes=["objectGUID"],
+            )
+            entries = [
+                item for item in connection.response if item.get("type") == "searchResEntry"
+            ]
+        except LDAPNoSuchObjectResult as exc:
+            raise ObjectMissingError(f"{dn} does not exist") from exc
+        except (LDAPException, OSError) as exc:
+            raise TransportError(
+                f"Reading objectGUID failed ({exc.__class__.__name__}) for {dn}"
+            ) from exc
+        values = dict(entries[0].get("raw_attributes", {})).get("objectGUID") if entries else None
+        if not values or len(values[0]) != 16:
+            raise TransportError(f"The directory returned no objectGUID for {dn}")
+        return str(UUID(bytes_le=bytes(values[0])))
+
     def replace(self, dn: str, changes: Mapping[str, AttributeValues]) -> None:
         """Replace each named attribute with the given values, or remove it for None."""
         if not changes:
@@ -111,7 +136,7 @@ class Ldap3DirectoryWriter:
             ) from exc
 
     def delete(self, dn: str) -> None:
-        """Remove one object. Used to undo a creation this tool recorded."""
+        """Remove one object, named by its DN or as <GUID=objectGUID>."""
         connection = self._require_connection()
         try:
             connection.delete(dn)

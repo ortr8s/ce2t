@@ -156,10 +156,10 @@ def test_cleanup_journal_error_does_not_hide_the_original_failure(operation, mon
 
     update = context.workspace.update_modification
 
-    def fail_restore_update(identifier, state, detail=""):
+    def fail_restore_update(identifier, state, detail="", **kwargs):
         if state == "restored":
             raise WorkspaceError("simulated journal failure")
-        return update(identifier, state, detail)
+        return update(identifier, state, detail, **kwargs)
 
     monkeypatch.setattr(service, "_request", fail_request)
     monkeypatch.setattr(context.workspace, "update_modification", fail_restore_update)

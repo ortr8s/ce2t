@@ -184,7 +184,7 @@ class CertRequestService:
             if outcome.disposition is not Disposition.ISSUED or outcome.certificate is None:
                 detail = f": {outcome.message}" if outcome.message else ""
                 messages.append(
-                    f"[WARNING]: The CA did not issue a certificate ({outcome.disposition.value}"
+                    f"[WARNING]: The CA did not issue a certificate ({outcome.label}"
                     f", request {outcome.request_id}){detail}"
                 )
                 messages.extend(

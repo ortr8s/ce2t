@@ -16,7 +16,10 @@ MODIFICATION_OPERATIONS = frozenset({"modify", "create"})
 
 @dataclass(frozen=True, slots=True)
 class DirectoryModification:
-    """One recorded change to one directory object: attribute writes, or its creation."""
+    """One recorded change to one directory object: attribute writes, or its creation.
+
+    A creation records the new object's objectGUID in applied once the object exists.
+    """
 
     id: int
     module_name: str
@@ -99,7 +102,14 @@ class ModificationJournal:
             raise WorkspaceError("Could not record the planned directory modification") from exc
         return int(cursor.lastrowid or 0)
 
-    def update_modification(self, modification_id: int, state: str, detail: str = "") -> None:
+    def update_modification(
+        self,
+        modification_id: int,
+        state: str,
+        detail: str = "",
+        applied: Mapping[str, tuple[str, ...] | None] | None = None,
+    ) -> None:
+        """Set the state; applied, when given, replaces the recorded applied values."""
         if state not in MODIFICATION_STATES:
             raise WorkspaceError(f"Unknown modification state: {state}")
         try:
@@ -107,10 +117,16 @@ class ModificationJournal:
                 self._connection.execute(
                     """
                     UPDATE directory_modifications
-                    SET state = ?, detail = ?, updated_at = CURRENT_TIMESTAMP
+                    SET state = ?, detail = ?, applied_json = COALESCE(?, applied_json),
+                        updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """,
-                    (state, detail, modification_id),
+                    (
+                        state,
+                        detail,
+                        None if applied is None else json.dumps(dict(applied)),
+                        modification_id,
+                    ),
                 )
         except sqlite3.Error as exc:
             raise WorkspaceError("Could not update the directory modification record") from exc

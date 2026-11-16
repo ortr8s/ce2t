@@ -65,7 +65,7 @@ class CertRetrieveService:
                 pending = outcome.disposition in {Disposition.PENDING, Disposition.DENIED}
                 detail = f": {outcome.message}" if outcome.message else ""
                 messages.append(
-                    f"[WARNING]: Request {request_id} returned {outcome.disposition.value}"
+                    f"[WARNING]: Request {request_id} returned {outcome.label}"
                     f"{detail}; the key at {values['KEY'].strip()} is kept. "
                     + (
                         "Retrieve again once the request is issued at the CA."

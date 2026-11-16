@@ -72,10 +72,10 @@ def san_attribute(payload: dict[str, Any]) -> str:
 def outcome(response: Any) -> dict[str, Any]:
     """Map a CertServerRequest or ICertRequestD::Request reply; both name the fields alike."""
     certificate = b"".join(response["pctbEncodedCert"]["pb"])
+    code = int(response["pdwDisposition"])
     return {
-        "disposition": DISPOSITIONS.get(
-            int(response["pdwDisposition"]), Disposition.FAILED
-        ).value,
+        "disposition": DISPOSITIONS.get(code, Disposition.FAILED).value,
+        "code": code,
         "request_id": int(response["pdwRequestId"]),
         "message": _text(response["pctbDispositionMessage"]),
         "certificate": certificate.hex() if certificate else None,

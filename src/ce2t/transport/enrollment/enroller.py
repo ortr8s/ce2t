@@ -113,6 +113,7 @@ def _outcome(value: Any) -> EnrollmentOutcome:
         message=str(value.get("message", "")),
         errors=tuple(value.get("errors", ())),
         certificate=bytes.fromhex(certificate) if certificate else None,
+        code=None if value.get("code") is None else int(value["code"]),
     )
 
 
