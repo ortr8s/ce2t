@@ -5,10 +5,17 @@ import ssl
 import struct
 from collections.abc import Sequence
 from contextlib import suppress
+from typing import Any
 
-from ldap3 import BASE, NONE, NTLM, SIMPLE, SUBTREE, Connection, Server, Tls
-from ldap3.core.exceptions import LDAPCertificateError, LDAPException, LDAPOperationResult
+from ldap3 import BASE, KERBEROS, NONE, NTLM, SASL, SIMPLE, SUBTREE, Connection, Server, Tls
+from ldap3.core.exceptions import (
+    LDAPCertificateError,
+    LDAPException,
+    LDAPOperationResult,
+    LDAPPackageUnavailableError,
+)
 from ldap3.protocol.microsoft import security_descriptor_control
+from ldap3.protocol.sasl.sasl import send_sasl_negotiation
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
@@ -27,6 +34,54 @@ _AD_BIND_FAILURES = {
     "773": "password must be changed",
     "775": "account locked out",
 }
+# MIT Kerberos minor status codes; keep messages static to avoid logging GSS tokens.
+_KERBEROS_FAILURES = {
+    -1765328230: "Kerberos realm is not configured; set KRB5_CONFIG or configure krb5.conf",
+    -1765328228: "Cannot reach the KDC configured in krb5.conf",
+    -1765328164: "Cannot resolve the KDC configured in krb5.conf",
+    -1765328377: "LDAP service principal is unknown; check DC_HOST_NAME and DOMAIN",
+    -1765328352: "Kerberos ticket has expired; obtain a fresh ccache",
+    -1765328347: "Kerberos clock skew; synchronize the client and domain controller clocks",
+}
+
+
+class _KerberosConnection(Connection):  # type: ignore[misc]
+    """Work around ldap3 2.9.1's bytes/text mismatch and exception-masking SASL abort."""
+
+    def do_sasl_bind(self, controls: object) -> dict[str, Any]:
+        import gssapi
+        from ldap3.protocol.sasl.kerberos import get_channel_bindings
+
+        credentials = gssapi.Credentials(
+            name=gssapi.Name(self.user), usage="initiate", store=self.cred_store,
+        )
+        context = gssapi.SecurityContext(
+            name=gssapi.Name(f"ldap@{self.sasl_credentials[0]}", gssapi.NameType.hostbased_service),
+            mech=gssapi.MechType.kerberos, creds=credentials,
+            channel_bindings=get_channel_bindings(self.socket),
+        )
+        self.sasl_in_progress = True
+        try:
+            token = None
+            while True:
+                outgoing = context.step(token)
+                response = send_sasl_negotiation(self, controls, outgoing or b"")
+                if response["result"] != 14:  # saslBindInProgress
+                    raise TransportError("Kerberos SASL negotiation ended before layer selection")
+                token = response["saslCreds"]
+                if context.complete:
+                    break
+            # RFC 4752: one byte of supported layers and three bytes of maximum buffer size.
+            layers = context.unwrap(token).message
+            if len(layers) != 4 or (layers[0] == 1 and layers[1:] != b"\x00\x00\x00"):
+                raise TransportError("Invalid Kerberos SASL security-layer response")
+            if not layers[0] & 1:
+                raise TransportError("LDAP requires SASL signing or sealing; use LDAPS")
+            selection = context.wrap(b"\x01\x00\x00\x00", encrypt=False).message
+            return dict(send_sasl_negotiation(self, controls, selection))
+        finally:
+            # open_connection closes failed binds; an abort bind can mask the original error.
+            self.sasl_in_progress = False
 
 
 class Ldap3DirectoryTransport:
@@ -154,30 +209,39 @@ def open_connection(
         connect_timeout=settings.connect_timeout,
         get_info=NONE,
     )
-    authentication, bind_user = _bind_identity(settings, credentials)
-    connection = Connection(
+    connection_type = (
+        _KerberosConnection if credentials.method is AuthMethod.KERBEROS else Connection
+    )
+    connection = connection_type(
         server,
-        user=bind_user,
-        password=credentials.secret,
-        authentication=authentication,
         auto_referrals=False,
         check_names=False,
         read_only=read_only,
         raise_exceptions=True,
         receive_timeout=max(1, int(settings.connect_timeout)),
+        **_auth_arguments(settings, credentials),
     )
     try:
         connection.open()
         if not connection.bind():
             _safe_unbind(connection)
             raise TransportError("LDAP bind was rejected")
-    except (LDAPException, OSError, ssl.SSLError, struct.error) as exc:
+    except Exception as exc:
         _safe_unbind(connection)
+        # GSSAPI raises its own exception types, including during credential acquisition.
+        if isinstance(exc, TransportError) or (
+            credentials.method is not AuthMethod.KERBEROS
+            and not isinstance(exc, (LDAPException, OSError, struct.error))
+        ):
+            raise
         protocol = "LDAPS" if settings.use_ldaps else "LDAP"
         raise TransportError(
             f"{protocol} connection failed ({_failure_reason(exc)}); "
             "credentials were not logged"
         ) from exc
+    except BaseException:
+        _safe_unbind(connection)
+        raise
     finally:
         connection.password = None
     return connection
@@ -236,11 +300,18 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
 
 def _failure_reason(exc: Exception) -> str:
     """Name why a connection failed from structured fields, never the exception text."""
+    major, minor = getattr(exc, "maj_code", None), getattr(exc, "min_code", None)
+    if isinstance(major, int) and isinstance(minor, int):
+        signed_minor = (minor + 2**31) % 2**32 - 2**31
+        reason = _KERBEROS_FAILURES.get(signed_minor, exc.__class__.__name__)
+        return f"{reason} (GSSAPI major 0x{major:08x}, minor 0x{minor & 0xFFFFFFFF:08x})"
     if isinstance(exc, LDAPOperationResult):
         description = exc.description or exc.__class__.__name__
         code = _AD_BIND_DATA.search(str(exc.message))
         meaning = _AD_BIND_FAILURES.get(code[1].lower()) if code else None
         return f"{description}: {meaning} (AD code {code[1]})" if code and meaning else description
+    if isinstance(exc, LDAPPackageUnavailableError):
+        return "Kerberos bind needs the gssapi package, which is missing"
     if isinstance(exc, LDAPCertificateError):
         return "certificate does not match DC_IP or DC_HOST_NAME"
     if isinstance(exc, ssl.SSLCertVerificationError):
@@ -257,15 +328,38 @@ def _safe_unbind(connection: Connection) -> None:
         connection.unbind()
 
 
-def _bind_identity(
+def _auth_arguments(
     settings: ConnectionSettings, credentials: CredentialMaterial
-) -> tuple[str, str]:
-    """Normalize a UPN or bare sAMAccountName for the selected ldap3 bind mode."""
+) -> dict[str, object]:
+    """ldap3 Connection authentication kwargs for the selected method.
+
+    Kerberos binds over SASL/GSSAPI: the ticket comes from the ccache at credentials.secret,
+    and the service principal is ldap@DC_HOST_NAME since the socket is opened by DC_IP.
+    """
+    if credentials.method is AuthMethod.KERBEROS:
+        # winkerberos uses Windows logon credentials instead of the supplied file.
+        try:
+            import gssapi  # noqa: F401
+        except ImportError as exc:
+            raise TransportError("Kerberos ccache authentication requires python-gssapi") from exc
+        if not settings.dc_host_name.strip():
+            raise TransportError("Kerberos authentication requires DC_HOST_NAME")
+        return {
+            "authentication": SASL,
+            "sasl_mechanism": KERBEROS,
+            "sasl_credentials": (settings.dc_host_name,),
+            "user": f"{credentials.username}@{settings.domain.upper()}",
+            "cred_store": {"ccache": credentials.secret},
+        }
     username = credentials.username.strip()
     if credentials.method is AuthMethod.PASSWORD:
         bind_user = username if "@" in username else f"{username}@{settings.domain}"
-        return SIMPLE, bind_user
+        return {"authentication": SIMPLE, "user": bind_user, "password": credentials.secret}
 
     account = username.split("@", 1)[0]
     netbios_domain = settings.domain.split(".", 1)[0].upper()
-    return NTLM, f"{netbios_domain}\\{account}"
+    return {
+        "authentication": NTLM,
+        "user": f"{netbios_domain}\\{account}",
+        "password": credentials.secret,
+    }

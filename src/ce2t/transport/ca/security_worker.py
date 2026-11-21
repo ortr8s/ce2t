@@ -21,7 +21,7 @@ from ce2t.transport.ca.csra_worker import (
     SetCASecurity,
     _blob,
 )
-from ce2t.transport.rpc_worker import account, error_text, split_secret
+from ce2t.transport.rpc_worker import account, error_text, split_secret, use_kerberos
 
 
 def security_operation(payload: dict[str, Any]) -> dict[str, Any]:
@@ -53,9 +53,14 @@ def security_operation(payload: dict[str, Any]) -> dict[str, Any]:
         username, domain = account(payload)
         password, lmhash, nthash = split_secret(payload)
         connection = DCOMConnection(
-            payload["address"], username=username, password=password, domain=domain,
+            (payload.get("remote_name") or payload["address"])
+            if payload["method"] == "kerberos" else payload["address"],
+            username=username, password=password, domain=domain,
             lmhash=lmhash, nthash=nthash, oxidResolver=False,
             authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            remoteHost=payload["address"],
+            doKerberos=use_kerberos(payload),
+            kdcHost=payload.get("kdc_host") or None,
         )
         remote = connection.CoCreateInstanceEx(ADMIN_CLASS, ADMIN_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)

@@ -11,6 +11,7 @@ from ce2t.exceptions import ConfigurationError
 class AuthMethod(StrEnum):
     PASSWORD = "password"  # noqa: S105 - authentication mode, not a credential
     NTLM_HASH = "ntlm_hash"
+    KERBEROS = "kerberos"
 
 
 _EMPTY_LM_HASH = "aad3b435b51404eeaad3b435b51404ee"
@@ -32,6 +33,8 @@ class CredentialMaterial:
     username: str
     secret: str = field(repr=False)
     method: AuthMethod = AuthMethod.PASSWORD
+    # For Kerberos, secret is a ccache path; kdc_host is the resolved KDC address for RPC.
+    kdc_host: str = ""
 
     def clear(self) -> None:
         self.secret = ""

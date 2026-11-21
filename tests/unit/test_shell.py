@@ -20,7 +20,7 @@ class DisconnectedSession:
 
 
 class PlaintextSession(DisconnectedSession):
-    def connect(self, settings, credentials):
+    def connect(self, settings, credentials, ccache=None):
         self.connected = True
         self.settings = settings
         credentials.clear()
@@ -225,7 +225,7 @@ def test_show_options_marks_required_and_optional_settings(tmp_path: Path) -> No
             if line.count("│") >= 4 and line.split("│")[1].strip()
         }
         assert rows["DC_IP"] == rows["DC_HOST_NAME"] == "one of"
-        assert rows["USERNAME"] == "yes"
+        assert rows["USERNAME"] == "unless kerberos"
         assert rows["DOMAIN"] == rows["CA_TLS_CERT"] == rows["CA_IP"] == "no"
         assert not {"TARGET", "SERVER_NAME", "CA_FILE", "CA_TARGET"} & rows.keys()
     finally:
@@ -376,7 +376,7 @@ class RecordingSession(PlaintextSession):
 
     secret: str | None = None
 
-    def connect(self, settings, credentials):
+    def connect(self, settings, credentials, ccache=None):
         self.secret = credentials.secret
         return super().connect(settings, credentials)
 

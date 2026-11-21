@@ -46,8 +46,16 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
         "while USE_LDAPS and TLS_VERIFY are true.",
     ),
     "DOMAIN": ("no", "DNS name of the AD domain. Read from the domain controller when unset."),
-    "USERNAME": ("yes", "Account to connect as, by sAMAccountName or UPN."),
-    "AUTH_METHOD": ("no", "password or ntlm_hash. The secret is asked for at connect."),
+    "USERNAME": (
+        "unless kerberos",
+        "Account to connect as, by sAMAccountName or UPN. Taken from the ticket when "
+        "AUTH_METHOD is kerberos.",
+    ),
+    "AUTH_METHOD": (
+        "no",
+        "password, ntlm_hash or kerberos. The secret is asked for at connect. For kerberos, "
+        "give a ccache path, a loot number, or a base64 ccache.",
+    ),
     "USE_LDAPS": ("no", "true: LDAPS on port 636. false: unencrypted LDAP on port 389."),
     "TLS_VERIFY": (
         "no",

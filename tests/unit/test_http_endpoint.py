@@ -179,6 +179,13 @@ def test_https_without_epa_accepts_unbound_ntlm(iis, certificate):
     assert certificate[1] not in server.authenticate_messages[0]
 
 
+def test_kerberos_session_only_probes_ntlm_without_authenticating(iis):
+    server = iis()
+    result = probe(server.payload("https", method="kerberos", secret="ticket.ccache"))
+    assert result == EndpointObservation(present=True, reachable=True, ntlm_enabled=True)
+    assert server.authenticate_messages == []
+
+
 def test_https_with_required_epa_accepts_only_bound_ntlm(iis, certificate):
     server = iis(epa=True)
 

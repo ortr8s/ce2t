@@ -10,20 +10,19 @@
 # PATH points to.
 #
 
-from PyInstaller.utils.hooks import collect_submodules
-
+from PyInstaller.utils.hooks import check_requirement, collect_submodules
 
 a = Analysis(
     ["src/ce2t/__main__.py"],
     pathex=["src"],
+    # pycparser 3 no longer uses the PLY tables requested by the upstream hook.
+    excludes=["pycparser.lextab", "pycparser.yacctab"]
+    if check_requirement("pycparser >= 3") else [],
     # Worker modules are launched by name ("-m ce2t.<module>"), so no import
     # statement leads the analysis to them.
-    hiddenimports=collect_submodules("ce2t"),
+    hiddenimports=collect_submodules("ce2t") + collect_submodules("gssapi"),
 )
 pyz = PYZ(a.pure)
-# Ctrl+C in a terminal already reaches the Python process, which shares the bootloader's
-# process group. A bootloader that also forwards it delivers the interrupt twice, and the
-# second one lands outside the shell's handler.
 exe = EXE(
     pyz, a.scripts, a.binaries, a.datas, name="ce2t", console=True,
     bootloader_ignore_signals=True,

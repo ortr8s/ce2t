@@ -26,7 +26,13 @@ from ce2t.shell.session_context import (
     FINDING_SOURCE,
     RuntimeContext,
 )
-from ce2t.transport.auth import AuthMethod, CredentialMaterial, normalize_ntlm_hash
+from ce2t.transport.auth import (
+    AuthMethod,
+    ConnectionSettings,
+    CredentialMaterial,
+    normalize_ntlm_hash,
+)
+from ce2t.transport.ccache import ResolvedCCache, from_base64, from_path
 
 USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|loot"
 USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
@@ -153,13 +159,16 @@ class ConnectCommand(Command):
         if args:
             raise ConfigurationError("Usage: connect")
         username = self.context.connection_values["USERNAME"].strip()
-        if not username:
-            raise ConfigurationError("Missing connection setting: USERNAME")
         method_text = self.context.connection_values["AUTH_METHOD"].casefold()
         try:
             method = AuthMethod(method_text)
         except ValueError as exc:
-            raise ConfigurationError("AUTH_METHOD must be password or ntlm_hash") from exc
+            raise ConfigurationError(
+                "AUTH_METHOD must be password, ntlm_hash or kerberos"
+            ) from exc
+        # Kerberos takes the identity from the ticket, so USERNAME is optional only there.
+        if method is not AuthMethod.KERBEROS and not username:
+            raise ConfigurationError("Missing connection setting: USERNAME")
         # Settle every setting before asking for the secret.
         settings, notes = resolve_domain_controller(self.context.connection_settings())
         settings.validate()
@@ -171,23 +180,69 @@ class ConnectCommand(Command):
             )
         elif not settings.verify_tls:
             self.renderer.warning("TLS certificate verification is explicitly disabled")
-        prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
-        secret = self._secret_reader(prompt)
-        if not secret:
-            raise ConfigurationError("A credential secret is required")
-        if method is AuthMethod.NTLM_HASH:
-            secret = normalize_ntlm_hash(secret)
+        credentials, ccache = self._read_credential(settings, username, method)
         self.context.ca_host = ""
-        directory = self.context.session_manager.connect(
-            settings,
-            CredentialMaterial(username=username, secret=secret, method=method),
-        )
+        directory = self.context.session_manager.connect(settings, credentials, ccache)
         self.renderer.success(f"Connected using {directory.security_summary}")
         if not self.context.connection_values["CA_HOST_NAME"].strip():
             self.context.ca_host = self._choose_authority(
                 published_authorities(directory, settings.domain)
             )
         return True
+
+    def _read_credential(
+        self, settings: ConnectionSettings, username: str, method: AuthMethod
+    ) -> tuple[CredentialMaterial, ResolvedCCache | None]:
+        """Prompt for the secret and build the credential; a ccache is returned to own its file."""
+        if method is AuthMethod.KERBEROS:
+            if not settings.dc_host_name.strip():
+                raise ConfigurationError(
+                    "Kerberos authentication needs DC_HOST_NAME for the ldap service principal"
+                )
+            raw = self._secret_reader("ccache path, loot #, or base64: ").strip()
+            if not raw:
+                raise ConfigurationError("A credential cache is required")
+            ccache = self._resolve_ccache(raw)
+            principal = f"{ccache.username}@{ccache.domain}"
+            if ccache.domain.casefold() != settings.domain.casefold() or (
+                username and username.casefold() not in {
+                    ccache.username.casefold(), principal.casefold()
+                }
+            ):
+                ccache.cleanup()
+                raise ConfigurationError("USERNAME and DOMAIN must match the ccache principal")
+            return (
+                CredentialMaterial(
+                    username=ccache.username,
+                    secret=str(ccache.path),
+                    method=method,
+                    kdc_host=settings.dc_ip or settings.dc_host_name,
+                ),
+                ccache,
+            )
+        prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
+        secret = self._secret_reader(prompt)
+        if not secret:
+            raise ConfigurationError("A credential secret is required")
+        if method is AuthMethod.NTLM_HASH:
+            secret = normalize_ntlm_hash(secret)
+        return CredentialMaterial(username=username, secret=secret, method=method), None
+
+    def _resolve_ccache(self, raw: str) -> ResolvedCCache:
+        """Resolve ccache input: a loot number, a file path, or a pasted base64 cache."""
+        if raw.isdecimal():
+            record = self.context.workspace.artifact(int(raw))
+            if record is None:
+                raise ConfigurationError(f"There is no loot #{raw}. See show loot")
+            if record.kind.casefold() != "ccache":
+                raise ConfigurationError(f"Loot #{raw} is a {record.kind}, not a ccache")
+            return from_path(Path(record.path))
+        try:
+            if Path(raw).expanduser().is_file():
+                return from_path(Path(raw))
+        except OSError:
+            pass  # A base64 cache can exceed the filesystem's maximum filename length.
+        return from_base64(raw)
 
     def _choose_authority(self, authorities: tuple[CertificateAuthority, ...]) -> str:
         """One CA is assessed per connection: the only one published, or the operator's pick."""

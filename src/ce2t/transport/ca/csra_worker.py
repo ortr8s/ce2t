@@ -14,7 +14,14 @@ from impacket.uuid import string_to_bin, uuidtup_to_bin
 from ce2t.codecs.ca_policy import parse_policy_acl, unpack_agent_rights
 from ce2t.models.ca_policy import AgentRestrictionObservation, CAServicePolicy
 from ce2t.models.constants import MICROSOFT_DEFAULT_POLICY_MODULE
-from ce2t.transport.rpc_worker import account, error_code, error_text, run_worker, split_secret
+from ce2t.transport.rpc_worker import (
+    account,
+    error_code,
+    error_text,
+    run_worker,
+    split_secret,
+    use_kerberos,
+)
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
 ADMIN_CLASS = string_to_bin("d99e6e73-fc88-11d0-b498-00a0c90312f3")
@@ -153,7 +160,8 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
     try:
         username, domain = account(payload)
         connection = DCOMConnection(
-            payload["address"],
+            (payload.get("remote_name") or payload["address"])
+            if payload["method"] == "kerberos" else payload["address"],
             username=username,
             password=password,
             domain=domain,
@@ -161,6 +169,9 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             nthash=nthash,
             oxidResolver=False,
             authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            remoteHost=payload["address"],
+            doKerberos=use_kerberos(payload),
+            kdcHost=payload.get("kdc_host") or None,
         )
         remote = connection.CoCreateInstanceEx(ADMIN_CLASS, ADMIN_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)

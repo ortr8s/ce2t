@@ -93,6 +93,7 @@ class NtlmRelay:
                 "username": credentials.username if credentials else "",
                 "secret": credentials.secret if credentials else "",
                 "method": credentials.method.value if credentials else "",
+                "kdc_host": credentials.kdc_host if credentials else "",
             }
         )
         try:
@@ -265,6 +266,7 @@ def _trigger(
         "username": str(payload.get("username", "")),
         "secret": str(payload.get("secret", "")),
         "method": str(payload.get("method", "")),
+        "kdc_host": str(payload.get("kdc_host", "")),
     }
     methods = tuple(str(name) for name in payload.get("methods", METHODS))
     try:

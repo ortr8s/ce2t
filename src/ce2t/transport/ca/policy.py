@@ -35,6 +35,7 @@ class CAPolicyReader:
                 "username": credentials.username,
                 "secret": credentials.secret,
                 "method": credentials.method.value,
+                "kdc_host": credentials.kdc_host,
             }
         )
         primary = self._worker("ce2t.transport.ca.csra_worker", payload, timeout)

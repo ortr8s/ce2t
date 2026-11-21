@@ -53,9 +53,11 @@ class CASecurityTransport:
     ) -> bytes:
         payload = json.dumps({
             "address": target.address or target.ca_host,
+            "remote_name": target.ca_host,
             "ca_name": target.ca_name, "domain": target.domain,
             "username": credentials.username, "secret": credentials.secret,
             "method": credentials.method.value, "operation": operation,
+            "kdc_host": credentials.kdc_host,
             "expected": expected.hex(), "security": security.hex(),
             "property": property_name,
         })

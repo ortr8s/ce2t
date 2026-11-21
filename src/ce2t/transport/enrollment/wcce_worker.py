@@ -17,7 +17,7 @@ from ce2t.transport.enrollment.icpr_worker import (
     outcome,
     run,
 )
-from ce2t.transport.rpc_worker import account, error_text, split_secret
+from ce2t.transport.rpc_worker import account, error_text, split_secret, use_kerberos
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
 REQUEST_CLASS = string_to_bin("d99e6e74-fc88-11d0-b498-00a0c90312f3")  # CCertRequestD
@@ -53,7 +53,8 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
         username, domain = account(payload)
         password, lmhash, nthash = split_secret(payload)
         connection = DCOMConnection(
-            payload["address"],
+            (payload.get("remote_name") or payload["address"])
+            if payload["method"] == "kerberos" else payload["address"],
             username=username,
             password=password,
             domain=domain,
@@ -61,6 +62,9 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
             nthash=nthash,
             oxidResolver=False,
             authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            remoteHost=payload["address"],
+            doKerberos=use_kerberos(payload),
+            kdcHost=payload.get("kdc_host") or None,
         )
         remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
@@ -86,7 +90,8 @@ def retrieve_certificate(payload: dict[str, Any]) -> dict[str, Any]:
         username, domain = account(payload)
         password, lmhash, nthash = split_secret(payload)
         connection = DCOMConnection(
-            payload["address"],
+            (payload.get("remote_name") or payload["address"])
+            if payload["method"] == "kerberos" else payload["address"],
             username=username,
             password=password,
             domain=domain,
@@ -94,6 +99,9 @@ def retrieve_certificate(payload: dict[str, Any]) -> dict[str, Any]:
             nthash=nthash,
             oxidResolver=False,
             authLevel=RPC_C_AUTHN_LEVEL_PKT_PRIVACY,
+            remoteHost=payload["address"],
+            doKerberos=use_kerberos(payload),
+            kdcHost=payload.get("kdc_host") or None,
         )
         remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)

@@ -23,12 +23,14 @@ class CertificateAdministrator:
     ) -> ResubmitOutcome:
         payload = json.dumps({
             "address": address or ca_host,
+            "remote_name": ca_host,
             "ca_name": ca_name,
             "request_id": request_id,
             "domain": domain,
             "username": credentials.username,
             "secret": credentials.secret,
             "method": credentials.method.value,
+            "kdc_host": credentials.kdc_host,
         })
         try:
             result = subprocess.run(  # noqa: S603

@@ -13,7 +13,7 @@ OPTION_VALUES = {
     "ENCRYPT_PFX": ("true", "false"),
     "USE_LDAPS": ("true", "false"),
     "TLS_VERIFY": ("true", "false"),
-    "AUTH_METHOD": ("password", "ntlm_hash"),
+    "AUTH_METHOD": ("password", "ntlm_hash", "kerberos"),
     "DRY_RUN": ("true", "false"),
     "METHOD": ("schannel", "pkinit"),
     "AUTO": ("true", "false"),

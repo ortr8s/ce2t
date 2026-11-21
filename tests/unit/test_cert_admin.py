@@ -46,7 +46,7 @@ def test_driver_passes_credentials_only_on_stdin_and_keeps_raw_disposition(monke
     assert json.loads(kwargs["input"]) == {
         "ca_name": "TEST-CA", "address": "ca01.example.test", "request_id": 7,
         "domain": "example.test", "username": "operator", "secret": SECRET,
-        "method": "password",
+        "method": "password", "kdc_host": "", "remote_name": "ca01.example.test",
     }
     assert SECRET not in repr(result)
 

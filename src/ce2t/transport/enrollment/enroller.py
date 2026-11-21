@@ -48,6 +48,7 @@ class CertificateEnroller:
                 "username": credentials.username,
                 "secret": credentials.secret,
                 "method": credentials.method.value,
+                "kdc_host": credentials.kdc_host,
             },
         )
 
@@ -77,6 +78,7 @@ class CertificateEnroller:
                 "username": credentials.username,
                 "secret": credentials.secret,
                 "method": credentials.method.value,
+                "kdc_host": credentials.kdc_host,
             },
         )
 

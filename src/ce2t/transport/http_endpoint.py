@@ -99,8 +99,15 @@ def probe(payload: dict[str, str]) -> EndpointObservation:
         status, offered = session.get(path, authorization(scheme, type1.getData()))
         challenge = challenge_token(scheme, offered) if status == 401 else None
         observation = replace(observation, ntlm_enabled=challenge is not None)
-        # Never authenticate over plain HTTP; channel binding only exists on TLS.
-        if challenge is None or not https or not payload.get("secret"):
+        # Never authenticate over plain HTTP; channel binding only exists on TLS. A Kerberos
+        # session holds no NTLM material, so the authenticated confirmation is skipped and only
+        # the anonymous ntlm_enabled signal is reported.
+        if (
+            challenge is None
+            or not https
+            or payload["method"] == "kerberos"
+            or not payload.get("secret")
+        ):
             return observation
         accepted = _authenticates(session, path, scheme, type1, challenge, payload, b"")
         if accepted:
