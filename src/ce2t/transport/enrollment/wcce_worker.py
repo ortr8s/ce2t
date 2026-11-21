@@ -17,7 +17,13 @@ from ce2t.transport.enrollment.icpr_worker import (
     outcome,
     run,
 )
-from ce2t.transport.rpc_worker import account, error_text, split_secret, use_kerberos
+from ce2t.transport.rpc_worker import (
+    account,
+    error_text,
+    kerberos_tickets,
+    split_secret,
+    use_kerberos,
+)
 
 DCERPCSessionError = DCERPCException  # Impacket response decoder uses this module symbol.
 REQUEST_CLASS = string_to_bin("d99e6e74-fc88-11d0-b498-00a0c90312f3")  # CCertRequestD
@@ -65,6 +71,7 @@ def request_certificate(payload: dict[str, Any]) -> dict[str, Any]:
             remoteHost=payload["address"],
             doKerberos=use_kerberos(payload),
             kdcHost=payload.get("kdc_host") or None,
+            **kerberos_tickets(payload),
         )
         remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
@@ -102,6 +109,7 @@ def retrieve_certificate(payload: dict[str, Any]) -> dict[str, Any]:
             remoteHost=payload["address"],
             doKerberos=use_kerberos(payload),
             kdcHost=payload.get("kdc_host") or None,
+            **kerberos_tickets(payload),
         )
         remote = connection.CoCreateInstanceEx(REQUEST_CLASS, REQUEST_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)

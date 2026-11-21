@@ -180,9 +180,9 @@ class ConnectCommand(Command):
             )
         elif not settings.verify_tls:
             self.renderer.warning("TLS certificate verification is explicitly disabled")
-        credentials, ccache = self._read_credential(settings, username, method)
+        credentials = self._read_credential(settings, username, method)
         self.context.ca_host = ""
-        directory = self.context.session_manager.connect(settings, credentials, ccache)
+        directory = self.context.session_manager.connect(settings, credentials)
         self.renderer.success(f"Connected using {directory.security_summary}")
         if not self.context.connection_values["CA_HOST_NAME"].strip():
             self.context.ca_host = self._choose_authority(
@@ -192,8 +192,8 @@ class ConnectCommand(Command):
 
     def _read_credential(
         self, settings: ConnectionSettings, username: str, method: AuthMethod
-    ) -> tuple[CredentialMaterial, ResolvedCCache | None]:
-        """Prompt for the secret and build the credential; a ccache is returned to own its file."""
+    ) -> CredentialMaterial:
+        """Prompt for the secret and build the session credential."""
         if method is AuthMethod.KERBEROS:
             if not settings.dc_host_name.strip():
                 raise ConfigurationError(
@@ -209,16 +209,12 @@ class ConnectCommand(Command):
                     ccache.username.casefold(), principal.casefold()
                 }
             ):
-                ccache.cleanup()
                 raise ConfigurationError("USERNAME and DOMAIN must match the ccache principal")
-            return (
-                CredentialMaterial(
-                    username=ccache.username,
-                    secret=str(ccache.path),
-                    method=method,
-                    kdc_host=settings.dc_ip or settings.dc_host_name,
-                ),
-                ccache,
+            return CredentialMaterial(
+                username=ccache.username,
+                secret=ccache.secret,
+                method=method,
+                kdc_host=settings.dc_ip or settings.dc_host_name,
             )
         prompt = "Password: " if method is AuthMethod.PASSWORD else "NT or LM:NT hash: "
         secret = self._secret_reader(prompt)
@@ -226,7 +222,7 @@ class ConnectCommand(Command):
             raise ConfigurationError("A credential secret is required")
         if method is AuthMethod.NTLM_HASH:
             secret = normalize_ntlm_hash(secret)
-        return CredentialMaterial(username=username, secret=secret, method=method), None
+        return CredentialMaterial(username=username, secret=secret, method=method)
 
     def _resolve_ccache(self, raw: str) -> ResolvedCCache:
         """Resolve ccache input: a loot number, a file path, or a pasted base64 cache."""

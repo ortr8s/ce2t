@@ -2,15 +2,14 @@ from __future__ import annotations
 
 import base64
 import os
-import stat
-import tempfile
+import time
 from io import StringIO
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from impacket.krb5 import constants
-from impacket.krb5.ccache import CCache, Header
+from impacket.krb5.ccache import CCache, CountedOctetString, Credential, Header, KeyBlockV4, Times
 from impacket.krb5.ccache import Principal as CCachePrincipal
 from impacket.krb5.types import Principal as KerberosPrincipal
 from rich.console import Console
@@ -25,7 +24,7 @@ from ce2t.shell.session_context import RuntimeContext
 from ce2t.transport import ccache
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
 from ce2t.transport.ldap import _auth_arguments
-from ce2t.transport.rpc_worker import smb_rpc, split_secret, use_kerberos
+from ce2t.transport.rpc_worker import kerberos_tickets, smb_rpc, split_secret, use_kerberos
 
 
 def _write_ccache(path: Path, principal: str = "alice", realm: str = "LAB.LOCAL") -> None:
@@ -42,13 +41,51 @@ def _write_ccache(path: Path, principal: str = "alice", realm: str = "LAB.LOCAL"
     cache.saveFile(str(path))
 
 
+@pytest.fixture
+def inline_ticket(tmp_path):
+    """A synthetic, unencrypted test ticket; never submitted to a KDC."""
+    from impacket.krb5.asn1 import Ticket
+    from pyasn1.codec.der import encoder
+
+    source = tmp_path / "ticket.ccache"
+    _write_ccache(source)
+    cache = CCache(source.read_bytes())
+    source.unlink()
+    server = CCachePrincipal()
+    server.fromPrincipal(KerberosPrincipal("krbtgt/LAB.LOCAL@LAB.LOCAL", type=2))
+    ticket = Ticket()
+    ticket["tkt-vno"] = 5
+    ticket["realm"] = "LAB.LOCAL"
+    ticket["sname"]["name-type"] = 2
+    ticket["sname"]["name-string"][0] = "krbtgt"
+    ticket["sname"]["name-string"][1] = "LAB.LOCAL"
+    ticket["enc-part"]["etype"] = 18
+    ticket["enc-part"]["cipher"] = b"synthetic-ticket"
+    credential = Credential()
+    credential["client"], credential["server"] = cache.principal, server
+    credential["key"] = KeyBlockV4()
+    credential["key"]["keytype"] = 18
+    credential["key"]["keylen"] = 32
+    credential["key"]["keyvalue"] = b"\x11" * 32
+    credential["time"] = Times()
+    credential["time"]["authtime"] = credential["time"]["starttime"] = int(time.time())
+    credential["time"]["endtime"] = int(time.time()) + 3600
+    credential["tktflags"] = 0x40000000
+    credential.ticket = CountedOctetString()
+    credential.ticket["data"] = encoder.encode(ticket)
+    credential.ticket["length"] = len(credential.ticket["data"])
+    credential.secondTicket = CountedOctetString()
+    credential.secondTicket["data"], credential.secondTicket["length"] = b"", 0
+    cache.credentials = [credential]
+    return base64.b64encode(cache.getData()).decode()
+
+
 def test_from_path_reads_the_client_principal(tmp_path: Path) -> None:
     cache_file = tmp_path / "ticket.ccache"
     _write_ccache(cache_file, "operator", "EXAMPLE.TEST")
     resolved = ccache.from_path(cache_file)
     assert (resolved.username, resolved.domain) == ("operator", "EXAMPLE.TEST")
-    assert resolved.temporary is False
-    resolved.cleanup()
+    assert resolved.secret == str(cache_file)
     assert cache_file.exists()  # a user's own file is never deleted
 
 
@@ -61,7 +98,7 @@ def test_from_path_keeps_the_full_principal_and_resolves_relative_paths(tmp_path
     _write_ccache(tmp_path / "ticket.ccache", "service/host")
     monkeypatch.chdir(tmp_path)
     resolved = ccache.from_path(Path("ticket.ccache"))
-    assert resolved.path == tmp_path / "ticket.ccache"
+    assert resolved.secret == str(tmp_path / "ticket.ccache")
     assert resolved.username == "service/host"
 
 
@@ -76,27 +113,30 @@ def test_empty_client_name_is_rejected(tmp_path):
         ccache.from_path(path)
 
 
-def test_interrupted_cache_validation_removes_the_temporary_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(ccache.tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(ccache, "_read_principal", Mock(side_effect=KeyboardInterrupt))
-    with pytest.raises(KeyboardInterrupt):
-        ccache.from_base64(base64.b64encode(b"cache data").decode())
-    assert not list(tmp_path.iterdir())
+@pytest.fixture
+def no_cache_files(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("Inline ccache must not access a file")
+
+    for name in ("builtins.open", "os.open", "tempfile.mkstemp"):
+        monkeypatch.setattr(name, forbidden)
+    monkeypatch.setattr(Path, "write_bytes", forbidden)
+    monkeypatch.setattr(Path, "write_text", forbidden)
+    monkeypatch.setattr(CCache, "loadFile", forbidden)
+    monkeypatch.setattr(CCache, "saveFile", forbidden)
 
 
-def test_from_base64_writes_a_private_temporary_file(tmp_path: Path) -> None:
+def test_from_base64_stays_in_memory(tmp_path: Path, monkeypatch) -> None:
     source = tmp_path / "ticket.ccache"
     _write_ccache(source, "alice", "LAB.LOCAL")
     blob = base64.b64encode(source.read_bytes()).decode()
-
-    resolved = ccache.from_base64(blob)
-    try:
-        assert (resolved.username, resolved.domain) == ("alice", "LAB.LOCAL")
-        assert resolved.temporary is True
-        assert stat.S_IMODE(resolved.path.stat().st_mode) == 0o600
-    finally:
-        resolved.cleanup()
-    assert not resolved.path.exists()
+    source.unlink()
+    monkeypatch.setattr("tempfile.mkstemp", Mock(side_effect=AssertionError("file created")))
+    resolved = ccache.from_base64(blob[:20] + " \n" + blob[20:])
+    assert (resolved.username, resolved.domain) == ("alice", "LAB.LOCAL")
+    assert resolved.secret == f"base64:{blob}"
+    assert blob not in repr(resolved)
+    assert not list(tmp_path.iterdir())
 
 
 def test_from_base64_rejects_non_base64() -> None:
@@ -109,12 +149,120 @@ def test_from_base64_rejects_a_valid_base64_that_is_not_a_ccache() -> None:
         ccache.from_base64(base64.b64encode(b"garbage bytes").decode())
 
 
-def test_from_base64_leaves_no_file_when_the_cache_is_invalid() -> None:
-    before = set(Path(tempfile.gettempdir()).glob("ce2t-*.ccache"))
+def test_invalid_base64_cache_never_accesses_files(no_cache_files) -> None:
     with pytest.raises(ConfigurationError):
         ccache.from_base64(base64.b64encode(b"garbage bytes").decode())
-    after = set(Path(tempfile.gettempdir()).glob("ce2t-*.ccache"))
-    assert after == before
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_native_memory_cache_is_usable_and_destroyed(inline_ticket, no_cache_files, interrupt):
+    gssapi = pytest.importorskip("gssapi")
+    secret = ccache.from_base64(inline_ticket).secret
+    try:
+        with ccache.gssapi_cache(secret) as name:
+            assert name.startswith("MEMORY:")
+            credentials = gssapi.Credentials(usage="initiate", store={"ccache": name})
+            assert str(credentials.name) == "alice@LAB.LOCAL"
+            assert credentials.lifetime > 0
+            if interrupt:
+                raise KeyboardInterrupt
+    except KeyboardInterrupt:
+        assert interrupt
+    with pytest.raises(gssapi.exceptions.GSSError):
+        gssapi.Credentials(usage="initiate", store={"ccache": name})
+
+
+def test_native_import_failure_destroys_partial_cache(inline_ticket, no_cache_files, monkeypatch):
+    library = ccache._krb5()
+    destroy = Mock(wraps=library.krb5_cc_destroy)
+    free = Mock(wraps=library.krb5_free_context)
+    library.krb5_cc_destroy = destroy
+    library.krb5_free_context = free
+    library.krb5_cc_store_cred = Mock(return_value=12)
+    monkeypatch.setattr(ccache, "_krb5", lambda: library)
+    with (
+        pytest.raises(TransportError, match="status 0x0000000c"),
+        ccache.gssapi_cache(f"base64:{inline_ticket}"),
+    ):
+        pytest.fail("Failed import must not yield a cache")
+    destroy.assert_called_once()
+    free.assert_called_once()
+
+
+def test_native_memory_cache_accepts_v3(inline_ticket, no_cache_files):
+    from impacket.krb5.ccache import KeyBlockV3
+
+    gssapi = pytest.importorskip("gssapi")
+    cache = ccache.decode_base64(inline_ticket)
+    credential = cache.credentials[0]
+    header = Credential.CredentialHeaderV3()
+    header.fields.update(credential.header.fields)
+    header["key"] = KeyBlockV3()
+    header["key"].fields.update(credential["key"].fields)
+    credential.header = header
+    data = b"\x05\x03" + cache.principal.getData() + credential.getData()
+    with ccache.gssapi_cache("base64:" + base64.b64encode(data).decode()) as name:
+        credentials = gssapi.Credentials(usage="initiate", store={"ccache": name})
+        assert str(credentials.name) == "alice@LAB.LOCAL"
+
+
+@pytest.mark.parametrize("service", ["host", "cifs"])
+def test_inline_rpc_uses_matching_service_ticket(inline_ticket, no_cache_files, service):
+    cache = ccache.decode_base64(inline_ticket)
+    credential = cache.credentials[0]
+    credential["server"].fromPrincipal(KerberosPrincipal(f"{service}/ca.lab.local@LAB.LOCAL"))
+    secret = "base64:" + base64.b64encode(cache.getData()).decode()
+    payload = {"address": "192.0.2.20", "remote_name": "ca.lab.local",
+               "method": "kerberos", "secret": secret}
+    tickets = kerberos_tickets(payload, service)
+    assert set(tickets) == {"TGS"}
+    assert tickets["TGS"]["sessionKey"].contents == b"\x11" * 32
+    payload["remote_name"] = "other.lab.local"
+    with pytest.raises(TransportError, match="no TGT or ticket"):
+        kerberos_tickets(payload, service)
+
+
+def test_inline_ldap_cache_is_not_exposed_to_ldap3(inline_ticket, no_cache_files, monkeypatch):
+    from ce2t.transport.ldap import open_connection
+
+    gssapi = pytest.importorskip("gssapi")
+    connection = Mock()
+    factory = Mock(return_value=connection)
+    monkeypatch.setattr("ce2t.transport.ldap._KerberosConnection", factory)
+    open_connection(
+        _settings(), CredentialMaterial("alice", f"base64:{inline_ticket}", AuthMethod.KERBEROS),
+        read_only=True,
+    )
+    name = factory.call_args.kwargs["cred_store"]["ccache"]
+    assert name.startswith("MEMORY:")
+    assert inline_ticket not in repr(factory.call_args)
+    with pytest.raises(gssapi.exceptions.GSSError):
+        gssapi.Credentials(usage="initiate", store={"ccache": name})
+
+
+def test_inline_smb_rpc_uses_tickets_without_file_lookup(
+    inline_ticket, no_cache_files, monkeypatch,
+):
+    monkeypatch.setenv("KRB5CCNAME", "unrelated.ccache")
+    factory = Mock()
+    monkeypatch.setattr("ce2t.transport.rpc_worker.transport.SMBTransport", factory)
+    smb_rpc({
+        "address": "192.0.2.20", "remote_name": "ca.lab.local", "domain": "lab.local",
+        "username": "alice", "secret": f"base64:{inline_ticket}", "method": "kerberos",
+    }, r"\cert")
+    assert factory.call_args.kwargs["TGT"]["sessionKey"].contents == b"\x11" * 32
+    assert os.environ["KRB5CCNAME"] == "unrelated.ccache"
+
+
+def test_inline_rpc_rejects_cache_without_usable_ticket(tmp_path, monkeypatch):
+    source = tmp_path / "empty.ccache"
+    _write_ccache(source)
+    blob = base64.b64encode(source.read_bytes()).decode()
+    monkeypatch.setenv("KRB5CCNAME", "unrelated.ccache")
+    with pytest.raises(TransportError, match="no TGT or ticket"):
+        kerberos_tickets({
+            "address": "192.0.2.20", "method": "kerberos", "secret": f"base64:{blob}",
+        })
 
 
 def test_split_secret_empties_credentials_for_kerberos() -> None:
@@ -191,8 +339,9 @@ def test_smb_and_rpc_both_use_kerberos(monkeypatch) -> None:
     ("enrollment.wcce_worker", "request_certificate"),
     ("enrollment.wcce_worker", "retrieve_certificate"),
 ])
+@pytest.mark.parametrize("inline", [False, True])
 def test_dcom_uses_kerberos_and_preserves_the_service_hostname(
-    monkeypatch, module_name, operation
+    monkeypatch, module_name, operation, inline, inline_ticket,
 ) -> None:
     from importlib import import_module
 
@@ -202,7 +351,8 @@ def test_dcom_uses_kerberos_and_preserves_the_service_hostname(
     monkeypatch.setattr(module, "DCOMConnection", factory)
     getattr(module, operation)({
         "address": "192.0.2.20", "remote_name": "ca.lab.local", "domain": "lab.local",
-        "username": "alice", "secret": "ticket.ccache", "method": "kerberos",
+        "username": "alice", "secret": f"base64:{inline_ticket}" if inline else "ticket.ccache",
+        "method": "kerberos",
         "kdc_host": "192.0.2.10", "request_id": 7, "operation": "read",
     })
     assert factory.call_count == 1
@@ -212,7 +362,11 @@ def test_dcom_uses_kerberos_and_preserves_the_service_hostname(
     assert kwargs["doKerberos"] is True
     assert kwargs["kdcHost"] == "192.0.2.10"
     assert kwargs["password"] == ""
-    assert os.environ["KRB5CCNAME"] == "ticket.ccache"
+    if inline:
+        assert kwargs["TGT"]["sessionKey"].contents == b"\x11" * 32
+        assert "KRB5CCNAME" not in os.environ
+    else:
+        assert os.environ["KRB5CCNAME"] == "ticket.ccache"
 
 
 def test_gssapi_failure_is_redacted_and_closes_ldap(monkeypatch) -> None:
@@ -347,26 +501,23 @@ def test_kerberos_bind_preserves_gssapi_failure_without_sending_abort(kerberos_b
 @pytest.mark.parametrize(("username", "domain"), [
     ("bob", "lab.local"), ("alice@other.local", "lab.local"), ("alice", "other.local"),
 ])
-def test_mismatched_cache_identity_is_rejected_and_cleaned(tmp_path, monkeypatch, username, domain):
+def test_mismatched_cache_identity_is_rejected(tmp_path, monkeypatch, username, domain):
     from dataclasses import replace
 
     source = tmp_path / "ticket.ccache"
     _write_ccache(source)
     resolved = ccache.from_path(source)
-    resolved.temporary = True
     command = ConnectCommand(Mock(), Mock(), secret_reader=lambda _: "ticket")
     monkeypatch.setattr(command, "_resolve_ccache", lambda _: resolved)
     with pytest.raises(ConfigurationError, match="must match"):
         command._read_credential(replace(_settings(), domain=domain), username, AuthMethod.KERBEROS)
-    assert not source.exists()
+    assert source.exists()
 
 
 @pytest.mark.parametrize("error", [TransportError("bind failed"), KeyboardInterrupt()])
-def test_failed_connect_cleans_temporary_cache_and_credentials(tmp_path, monkeypatch, error):
+def test_failed_connect_clears_credentials(tmp_path, monkeypatch, error):
     source = tmp_path / "ticket.ccache"
     _write_ccache(source)
-    resolved = ccache.from_path(source)
-    resolved.temporary = True
     directory = Mock()
     directory.connect.side_effect = error
     monkeypatch.setattr(
@@ -375,8 +526,8 @@ def test_failed_connect_cleans_temporary_cache_and_credentials(tmp_path, monkeyp
     credentials = CredentialMaterial("alice", str(source), AuthMethod.KERBEROS)
     manager = SessionManager()
     with pytest.raises(type(error)):
-        manager.connect(_settings(), credentials, resolved)
-    assert not source.exists()
+        manager.connect(_settings(), credentials)
+    assert source.exists()
     assert credentials.secret == ""
     assert not manager.connected
 
@@ -428,8 +579,10 @@ def test_connect_with_a_base64_kerberos_ticket_and_cleanup(
         assert credentials.method.value == "kerberos"
         assert credentials.username == "alice"  # taken from the ticket, USERNAME was unset
         assert credentials.kdc_host == "192.0.2.10"
-        ticket_file = Path(credentials.secret)
-        assert ticket_file.exists()
+        assert credentials.secret == "base64:" + "".join(blob.split())
+        owned = context.session_manager._credentials
+        credentials.clear()
     finally:
         context.close()
-    assert not ticket_file.exists()  # the temporary ccache is removed on disconnect
+    assert owned.secret == ""
+    assert source.exists()

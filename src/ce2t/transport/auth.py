@@ -33,7 +33,7 @@ class CredentialMaterial:
     username: str
     secret: str = field(repr=False)
     method: AuthMethod = AuthMethod.PASSWORD
-    # For Kerberos, secret is a ccache path; kdc_host is the resolved KDC address for RPC.
+    # For Kerberos, secret is a ccache path or base64:<data>; kdc_host selects the KDC for RPC.
     kdc_host: str = ""
 
     def clear(self) -> None:

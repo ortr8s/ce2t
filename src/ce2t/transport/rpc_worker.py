@@ -11,7 +11,9 @@ from impacket import nt_errors
 from impacket.dcerpc.v5 import transport
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY
 
+from ce2t.exceptions import TransportError
 from ce2t.models.ca_policy import CAServicePolicy, policy_to_dict
+from ce2t.transport.ccache import decode_base64
 
 REGISTRY_PIPE_UNAVAILABLE = frozenset({
     nt_errors.STATUS_OBJECT_NAME_NOT_FOUND,
@@ -39,8 +41,7 @@ def error_text(operation: str, exc: Exception) -> str:
 def split_secret(payload: dict[str, str]) -> tuple[str, str, str]:
     """Return (password, lmhash, nthash) for the payload's authentication method.
 
-    For Kerberos the payload secret is a ccache path, not a credential, so all three are empty:
-    the ticket is loaded from the cache instead (see use_kerberos).
+    For Kerberos these are empty; use the selected file or inline tickets instead.
     """
     password, lmhash, nthash = payload["secret"], "", ""
     if payload["method"] == "ntlm_hash":
@@ -54,11 +55,29 @@ def split_secret(payload: dict[str, str]) -> tuple[str, str, str]:
 
 
 def use_kerberos(payload: dict[str, str]) -> bool:
-    """Point KRB5CCNAME at the payload's ccache when Kerberos is selected; return the flag."""
+    """Select Kerberos and point KRB5CCNAME at file caches only, within this worker."""
     if payload["method"] != "kerberos":
         return False
-    os.environ["KRB5CCNAME"] = payload["secret"]
+    if not payload["secret"].startswith("base64:"):
+        os.environ["KRB5CCNAME"] = payload["secret"]
     return True
+
+
+def kerberos_tickets(payload: dict[str, str], service: str = "host") -> dict[str, Any]:
+    """Give Impacket inline tickets directly, disabling its file-cache lookup."""
+    if payload["method"] != "kerberos" or not payload["secret"].startswith("base64:"):
+        return {}
+    cache = decode_base64(payload["secret"].removeprefix("base64:"))
+    realm = cache.principal.realm["data"].decode("utf-8").upper()
+    tgt = cache.getCredential(f"krbtgt/{realm}@{realm}", anySPN=False)
+    if tgt is not None:
+        return {"TGT": tgt.toTGT()}
+    host = payload.get("remote_name") or payload["address"]
+    principal = f"{service}/{host}@{realm}"
+    tgs = cache.getCredential(principal, anySPN=False)
+    if tgs is not None:
+        return {"TGS": tgs.toTGS(principal)}
+    raise TransportError("The supplied ccache has no TGT or ticket for the requested RPC service")
 
 
 def account(payload: dict[str, str]) -> tuple[str, str]:
@@ -81,6 +100,7 @@ def smb_rpc(payload: dict[str, str], pipe: str) -> tuple[Any, Any]:
         domain=domain,
         lmhash=lmhash,
         nthash=nthash,
+        **kerberos_tickets(payload, "cifs"),
     )
     rpc_transport.set_connect_timeout(10)
     dce = rpc_transport.get_dce_rpc()

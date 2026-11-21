@@ -5,6 +5,7 @@ import ssl
 import struct
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import replace
 from typing import Any
 
 from ldap3 import BASE, KERBEROS, NONE, NTLM, SASL, SIMPLE, SUBTREE, Connection, Server, Tls
@@ -19,6 +20,7 @@ from ldap3.protocol.sasl.sasl import send_sasl_negotiation
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
+from ce2t.transport.ccache import gssapi_cache
 from ce2t.transport.interfaces import RawDirectoryEntry
 
 # The sub-code AD puts in a rejected bind's diagnostic message ("... data 775, v4f7c").
@@ -190,6 +192,18 @@ def open_connection(
     settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
 ) -> Connection:
     """Bind to the DC under the configured TLS policy. Writes need read_only=False."""
+    if credentials.method is AuthMethod.KERBEROS:
+        with gssapi_cache(credentials.secret) as cache:
+            # ldap3 includes cred_store in its repr/logs; only give it a cache name.
+            return _open_connection(
+                settings, replace(credentials, secret=cache), read_only=read_only,
+            )
+    return _open_connection(settings, credentials, read_only=read_only)
+
+
+def _open_connection(
+    settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
+) -> Connection:
     settings.validate()
     tls = None
     if settings.use_ldaps:

@@ -18,6 +18,7 @@ from ce2t.transport.rpc_worker import (
     account,
     error_code,
     error_text,
+    kerberos_tickets,
     run_worker,
     split_secret,
     use_kerberos,
@@ -172,6 +173,7 @@ def collect(payload: dict[str, str]) -> CAServicePolicy:
             remoteHost=payload["address"],
             doKerberos=use_kerberos(payload),
             kdcHost=payload.get("kdc_host") or None,
+            **kerberos_tickets(payload),
         )
         remote = connection.CoCreateInstanceEx(ADMIN_CLASS, ADMIN_INTERFACE)
         remote.get_cinstance().set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
