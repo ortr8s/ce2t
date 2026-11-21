@@ -249,14 +249,17 @@ class RuntimeContext:
         return bound
 
     def validate_session_identity(self) -> str:
-        """Return the session's domain, which may have been derived at connect."""
+        """Check explicit identity options against the account resolved at connect."""
         identity = self.session_manager.identity
         domain = self.connection_values["DOMAIN"].casefold().strip()
+        username = self.connection_values["USERNAME"].casefold().strip()
         if (
             identity is None
             or (domain and domain != identity[0].casefold().strip())
-            or identity[1].casefold().strip()
-            != self.connection_values["USERNAME"].casefold().strip()
+            or (username and username not in {
+                identity[1].casefold().strip(),
+                f"{identity[1]}@{identity[0]}".casefold().strip(),
+            })
         ):
             raise ConfigurationError("Assessment identity changed; reconnect before assessment")
         return identity[0]
@@ -270,7 +273,7 @@ class RuntimeContext:
         return ModuleRunContext(
             directory=self.session_manager.directory,
             domain=domain,
-            username=self.connection_values["USERNAME"],
+            username=credentials.username,
             workspace=self.workspace,
             values=dict(self.module_values),
             # Resolved at connect: DC_IP, DC_HOST_NAME and DOMAIN may have been derived.

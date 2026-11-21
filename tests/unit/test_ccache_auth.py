@@ -549,9 +549,14 @@ class _FakeDirectory:
 
 
 @pytest.mark.parametrize("username", ["", "alice", "ALICE@LAB.LOCAL"])
-def test_connect_with_a_base64_kerberos_ticket_and_cleanup(
-    tmp_path: Path, monkeypatch, username: str
+@pytest.mark.parametrize("cache_input", ["base64", "path", "loot"])
+def test_kerberos_connect_and_scan_use_ticket_identity(
+    tmp_path: Path, monkeypatch, username: str, cache_input: str,
 ) -> None:
+    from types import SimpleNamespace
+
+    scan = Mock(return_value=SimpleNamespace(snapshot=None, findings=()))
+    monkeypatch.setattr("ce2t.application.scan.all.ScanService.run", scan)
     monkeypatch.setattr(
         "ce2t.application.session_manager.Ldap3DirectoryTransport", _FakeDirectory
     )
@@ -561,8 +566,10 @@ def test_connect_with_a_base64_kerberos_ticket_and_cleanup(
     blob = blob[:40] + " \n" * 300 + blob[40:]
     output = StringIO()
     context = RuntimeContext(Settings(workspace_root=tmp_path))
+    loot = context.workspace.add_artifact("ccache", str(source), "alice@LAB.LOCAL", "cert/auth")
+    secret = {"base64": blob, "path": str(source), "loot": str(loot)}[cache_input]
     renderer = ConsoleRenderer(Console(file=output, force_terminal=False, color_system=None))
-    shell = InteractiveShell(context, renderer, secret_reader=lambda _: blob)
+    shell = InteractiveShell(context, renderer, secret_reader=lambda _: secret)
     context.connection_values["USERNAME"] = username
     try:
         for line in (
@@ -579,9 +586,24 @@ def test_connect_with_a_base64_kerberos_ticket_and_cleanup(
         assert credentials.method.value == "kerberos"
         assert credentials.username == "alice"  # taken from the ticket, USERNAME was unset
         assert credentials.kdc_host == "192.0.2.10"
-        assert credentials.secret == "base64:" + "".join(blob.split())
+        expected = "base64:" + "".join(blob.split()) if cache_input == "base64" else str(source)
+        assert credentials.secret == expected
         owned = context.session_manager._credentials
         credentials.clear()
+        shell.dispatch("use scan/all")
+        shell.dispatch("run")
+        scan.assert_called_once()
+        assert scan.call_args.args[1:3] == ("lab.local", "alice")
+        assert scan.call_args.kwargs["credentials"].username == "alice"
+        assert scan.call_args.kwargs["credentials"].secret == ""
+        assert owned.secret == expected
+        assert "identity changed" not in output.getvalue()
+
+        # Explicitly selecting a different actor must still require a new bind.
+        shell.dispatch("set USERNAME bob")
+        shell.dispatch("run")
+        scan.assert_called_once()
+        assert "identity changed; reconnect" in output.getvalue()
     finally:
         context.close()
     assert owned.secret == ""
