@@ -75,7 +75,7 @@ class InteractiveShell:
             return True
 
     def run(self) -> None:
-        self.renderer.message("CE2T 0.1 — authorized AD CS assessment shell", "bold green")
+        self.renderer.message("CE2T 1.0 — ADCS Enumeration and Exploitation Tool", "bold green")
         try:
             keep_running = True
             while keep_running:
