@@ -5,7 +5,6 @@ import ssl
 import struct
 from collections.abc import Sequence
 from contextlib import suppress
-from dataclasses import replace
 from typing import Any
 
 from ldap3 import BASE, KERBEROS, NONE, NTLM, SASL, SIMPLE, SUBTREE, Connection, Server, Tls
@@ -13,14 +12,14 @@ from ldap3.core.exceptions import (
     LDAPCertificateError,
     LDAPException,
     LDAPOperationResult,
-    LDAPPackageUnavailableError,
 )
+from ldap3.operation.bind import bind_operation
 from ldap3.protocol.microsoft import security_descriptor_control
-from ldap3.protocol.sasl.sasl import send_sasl_negotiation
 
 from ce2t.exceptions import TransportError
 from ce2t.transport.auth import AuthMethod, ConnectionSettings, CredentialMaterial
-from ce2t.transport.ccache import gssapi_cache
+from ce2t.transport.ccache import ldap_bind_token
+from ce2t.transport.http_endpoint import channel_binding
 from ce2t.transport.interfaces import RawDirectoryEntry
 
 # The sub-code AD puts in a rejected bind's diagnostic message ("... data 775, v4f7c").
@@ -36,53 +35,44 @@ _AD_BIND_FAILURES = {
     "773": "password must be changed",
     "775": "account locked out",
 }
-# MIT Kerberos minor status codes; keep messages static to avoid logging GSS tokens.
+# Kerberos protocol error codes; never include a KDC's raw diagnostic/token in logs.
 _KERBEROS_FAILURES = {
-    -1765328230: "Kerberos realm is not configured; set KRB5_CONFIG or configure krb5.conf",
-    -1765328228: "Cannot reach the KDC configured in krb5.conf",
-    -1765328164: "Cannot resolve the KDC configured in krb5.conf",
-    -1765328377: "LDAP service principal is unknown; check DC_HOST_NAME and DOMAIN",
-    -1765328352: "Kerberos ticket has expired; obtain a fresh ccache",
-    -1765328347: "Kerberos clock skew; synchronize the client and domain controller clocks",
+    7: "LDAP service principal is unknown; check DC_HOST_NAME and DOMAIN",
+    32: "Kerberos ticket has expired; obtain a fresh ccache",
+    33: "Kerberos ticket is not yet valid; check the client and domain controller clocks",
+    37: "Kerberos clock skew; synchronize the client and domain controller clocks",
+    41: "Kerberos ticket cannot be decrypted by the service; check DC_HOST_NAME",
 }
 
 
 class _KerberosConnection(Connection):  # type: ignore[misc]
-    """Work around ldap3 2.9.1's bytes/text mismatch and exception-masking SASL abort."""
+    """Use Impacket's portable Kerberos exchange inside ldap3's connection lifecycle."""
+
+    def __init__(self, *args: Any, ccache: CredentialMaterial, **kwargs: Any) -> None:
+        self._ccache: CredentialMaterial | None = ccache
+        super().__init__(*args, **kwargs)
 
     def do_sasl_bind(self, controls: object) -> dict[str, Any]:
-        import gssapi
-        from ldap3.protocol.sasl.kerberos import get_channel_bindings
-
-        credentials = gssapi.Credentials(
-            name=gssapi.Name(self.user), usage="initiate", store=self.cred_store,
-        )
-        context = gssapi.SecurityContext(
-            name=gssapi.Name(f"ldap@{self.sasl_credentials[0]}", gssapi.NameType.hostbased_service),
-            mech=gssapi.MechType.kerberos, creds=credentials,
-            channel_bindings=get_channel_bindings(self.socket),
-        )
         self.sasl_in_progress = True
         try:
-            token = None
-            while True:
-                outgoing = context.step(token)
-                response = send_sasl_negotiation(self, controls, outgoing or b"")
-                if response["result"] != 14:  # saslBindInProgress
-                    raise TransportError("Kerberos SASL negotiation ended before layer selection")
-                token = response["saslCreds"]
-                if context.complete:
-                    break
-            # RFC 4752: one byte of supported layers and three bytes of maximum buffer size.
-            layers = context.unwrap(token).message
-            if len(layers) != 4 or (layers[0] == 1 and layers[1:] != b"\x00\x00\x00"):
-                raise TransportError("Invalid Kerberos SASL security-layer response")
-            if not layers[0] & 1:
-                raise TransportError("LDAP requires SASL signing or sealing; use LDAPS")
-            selection = context.wrap(b"\x01\x00\x00\x00", encrypt=False).message
-            return dict(send_sasl_negotiation(self, controls, selection))
+            if self._ccache is None:
+                raise TransportError("Kerberos credentials have been cleared; reconnect")
+            binding = (channel_binding(self.socket.getpeercert(binary_form=True))
+                       if self.server.ssl else b"\0" * 16)
+            token, verify = ldap_bind_token(
+                self._ccache.secret, self.sasl_credentials[0], self.server.host, binding,
+            )
+            # GSSAPI selects this adapter in ldap3; AD's wire mechanism is GSS-SPNEGO.
+            request = bind_operation(self.version, SASL, None, None, "GSS-SPNEGO", token)
+            self.post_send_single_response(self.send("bindRequest", request, controls))
+            result = dict(self.result)
+            if result["result"] == 0:
+                verify(result.get("saslCreds", b""))
+            elif result["result"] == 14:
+                raise TransportError("Unexpected continuation of Kerberos SPNEGO negotiation")
+            return result
         finally:
-            # open_connection closes failed binds; an abort bind can mask the original error.
+            self._ccache = None
             self.sasl_in_progress = False
 
 
@@ -192,18 +182,6 @@ def open_connection(
     settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
 ) -> Connection:
     """Bind to the DC under the configured TLS policy. Writes need read_only=False."""
-    if credentials.method is AuthMethod.KERBEROS:
-        with gssapi_cache(credentials.secret) as cache:
-            # ldap3 includes cred_store in its repr/logs; only give it a cache name.
-            return _open_connection(
-                settings, replace(credentials, secret=cache), read_only=read_only,
-            )
-    return _open_connection(settings, credentials, read_only=read_only)
-
-
-def _open_connection(
-    settings: ConnectionSettings, credentials: CredentialMaterial, *, read_only: bool
-) -> Connection:
     settings.validate()
     tls = None
     if settings.use_ldaps:
@@ -242,7 +220,7 @@ def _open_connection(
             raise TransportError("LDAP bind was rejected")
     except Exception as exc:
         _safe_unbind(connection)
-        # GSSAPI raises its own exception types, including during credential acquisition.
+        # Impacket and ASN.1 parsing have their own exception types.
         if isinstance(exc, TransportError) or (
             credentials.method is not AuthMethod.KERBEROS
             and not isinstance(exc, (LDAPException, OSError, struct.error))
@@ -258,6 +236,8 @@ def _open_connection(
         raise
     finally:
         connection.password = None
+        if credentials.method is AuthMethod.KERBEROS:
+            connection._ccache = None
     return connection
 
 
@@ -314,18 +294,17 @@ def read_root_dse(settings: ConnectionSettings) -> RawDirectoryEntry:
 
 def _failure_reason(exc: Exception) -> str:
     """Name why a connection failed from structured fields, never the exception text."""
-    major, minor = getattr(exc, "maj_code", None), getattr(exc, "min_code", None)
-    if isinstance(major, int) and isinstance(minor, int):
-        signed_minor = (minor + 2**31) % 2**32 - 2**31
-        reason = _KERBEROS_FAILURES.get(signed_minor, exc.__class__.__name__)
-        return f"{reason} (GSSAPI major 0x{major:08x}, minor 0x{minor & 0xFFFFFFFF:08x})"
+    from impacket.krb5.kerberosv5 import KerberosError
+
+    if isinstance(exc, KerberosError):
+        code = exc.getErrorCode()
+        reason = _KERBEROS_FAILURES.get(code, "Kerberos request rejected")
+        return f"{reason} (Kerberos code {code})"
     if isinstance(exc, LDAPOperationResult):
         description = exc.description or exc.__class__.__name__
         code = _AD_BIND_DATA.search(str(exc.message))
         meaning = _AD_BIND_FAILURES.get(code[1].lower()) if code else None
         return f"{description}: {meaning} (AD code {code[1]})" if code and meaning else description
-    if isinstance(exc, LDAPPackageUnavailableError):
-        return "Kerberos bind needs the gssapi package, which is missing"
     if isinstance(exc, LDAPCertificateError):
         return "certificate does not match DC_IP or DC_HOST_NAME"
     if isinstance(exc, ssl.SSLCertVerificationError):
@@ -344,18 +323,13 @@ def _safe_unbind(connection: Connection) -> None:
 
 def _auth_arguments(
     settings: ConnectionSettings, credentials: CredentialMaterial
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """ldap3 Connection authentication kwargs for the selected method.
 
-    Kerberos binds over SASL/GSSAPI: the ticket comes from the ccache at credentials.secret,
-    and the service principal is ldap@DC_HOST_NAME since the socket is opened by DC_IP.
+    The Kerberos adapter keeps the cache outside ldap3's logged connection fields.
+    The service uses DC_HOST_NAME; both the LDAP socket and KDC use DC_IP.
     """
     if credentials.method is AuthMethod.KERBEROS:
-        # winkerberos uses Windows logon credentials instead of the supplied file.
-        try:
-            import gssapi  # noqa: F401
-        except ImportError as exc:
-            raise TransportError("Kerberos ccache authentication requires python-gssapi") from exc
         if not settings.dc_host_name.strip():
             raise TransportError("Kerberos authentication requires DC_HOST_NAME")
         return {
@@ -363,7 +337,7 @@ def _auth_arguments(
             "sasl_mechanism": KERBEROS,
             "sasl_credentials": (settings.dc_host_name,),
             "user": f"{credentials.username}@{settings.domain.upper()}",
-            "cred_store": {"ccache": credentials.secret},
+            "ccache": credentials,
         }
     username = credentials.username.strip()
     if credentials.method is AuthMethod.PASSWORD:

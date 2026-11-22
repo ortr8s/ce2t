@@ -23,15 +23,16 @@ python -m ce2t
 ```
 
 On Windows, activate with `.venv\Scripts\Activate.ps1`. The installed `ce2t`
-command also starts the shell. On non-Windows platforms installation includes
-python-gssapi; building it requires a compiler and the system Kerberos development
-libraries when a suitable wheel is unavailable.
+command also starts the shell.
 
 `./build.sh` builds `dist/ce2t` and `dist/ce2t-static` on Linux. The script uses
 `.venv`, installs the build dependencies, and runs PyInstaller and staticx;
 staticx also needs `patchelf` on `PATH`. On Windows, `./build.ps1` builds
 `dist/ce2t.exe`. Both scripts use `ce2t.spec`. The Linux staticx package bundles
-runtime libraries; Kerberos realm/KDC configuration is still external.
+runtime libraries. On macOS, build a native executable with
+`python -m pip install -e ".[build]"` and
+`python -m PyInstaller --clean --noconfirm ce2t.spec` (without staticx).
+Build each executable on its target operating system.
 
 Development checks are `pytest`, `ruff check src tests`, and `mypy`.
 
@@ -123,13 +124,14 @@ instead reads a Kerberos credential cache: a ccache file path, a `show loot` num
 base64-encoded ccache (the output of `cat ticket.ccache | base64`). The ticket supplies the
 identity, so `USERNAME` is optional; when set, it must match the cache, as must `DOMAIN`.
 `DC_HOST_NAME` is required for the `ldap` service principal. Base64 caches stay in memory:
-LDAP uses a native MEMORY cache and RPC receives tickets directly, without temporary files.
-Inline LDAP caches require MIT Kerberos 1.20 or newer. LDAP Kerberos requires python-gssapi
-and a configured Kerberos environment (KDC discovery through DNS or `krb5.conf`); `DC_IP`
-selects the LDAP socket address and the KDC for RPC, but does not configure GSSAPI's KDC.
-On Windows, Kerberos LDAP also requires a working python-gssapi/Kerberos installation;
-the default dependencies and build do not install it. The in-memory LDAP import uses
-MIT Kerberos APIs. Password and NTLM authentication do not require them.
+LDAP and RPC parse tickets directly with Impacket, without temporary files.
+The same authentication implementation is used on Linux, macOS and Windows; it does
+not require python-gssapi, MIT Kerberos, a system ticket cache or `krb5.conf`.
+`DC_IP` selects the KDC for both LDAP and RPC. An exact cached LDAP service ticket
+can be used without contacting the KDC; otherwise a TGT is needed to request one.
+LDAP authenticates through Kerberos-only SPNEGO, verifies the server's Kerberos
+reply and supplies TLS channel binding when LDAPS is enabled. It does not negotiate
+SASL signing/sealing on plain LDAP; use LDAPS if the DC requires LDAP signing.
 Connection secrets cannot be supplied through `set` and are never written to the
 workspace database. Credentials are retained in memory for the connected session
 so CA RPC reads need no second login. They are cleared when the session closes or
@@ -159,26 +161,10 @@ through the scan, or match the cache's client name or full principal. Changing
 authentication mode affects the next `connect`; a new bind attempt closes the
 previous session, even if that attempt fails.
 
-GSSAPI needs a realm-to-KDC mapping from DNS or `krb5.conf`. If the system
-configuration has no mapping for the lab, an example configuration is:
-
-```ini
-[libdefaults]
-    default_realm = EXAMPLE.COM
-    dns_lookup_kdc = false
-    rdns = false
-
-[realms]
-    EXAMPLE.COM = {
-        kdc = 192.0.2.10
-    }
-```
-
-Save it outside the credential cache and launch with
-`KRB5_CONFIG=/absolute/path/krb5.conf ./ce2t-static` on Linux. Use your own realm
-and KDC address. A realm-configuration error needs this mapping; `Kerberos clock
-skew` needs synchronized clocks; an expired ticket needs replacement. Changing
-`TLS_VERIFY` affects certificate validation, not these Kerberos requirements.
+For Kerberos failures, check that `DC_HOST_NAME` names the DC's LDAP service and
+`DC_IP` reaches its KDC (TCP port 88). Clock skew requires synchronized clocks;
+an expired ticket needs replacement. `KRB5_CONFIG` does not affect CE2T's ticket
+exchange. Changing `TLS_VERIFY` only affects TLS certificate validation.
 
 With Kerberos, CA RPC uses the same ticket identity. The HTTP probe still checks
 for NTLM advertisement, but skips authenticated HTTPS EPA probes that require a

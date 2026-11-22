@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import base64
 import binascii
-import ctypes
 import struct
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
-from uuid import uuid4
 
-from impacket.krb5.ccache import CCache, Credential, KeyBlockV4
+from impacket.krb5 import constants
+from impacket.krb5.asn1 import AP_REP, AP_REQ, TGS_REP, Authenticator, EncAPRepPart, seq_set
+from impacket.krb5.ccache import CCache
+from impacket.krb5.gssapi import GSS_C_MUTUAL_FLAG, GSS_C_REPLAY_FLAG, CheckSumField
+from impacket.krb5.kerberosv5 import getKerberosTGS
+from impacket.krb5.types import KerberosTime, Principal, Ticket
+from impacket.spnego import GSSAPI, SPNEGO_NegTokenInit, SPNEGO_NegTokenResp, TypesMech
+from pyasn1.codec.der import decoder, encoder
 
 from ce2t.exceptions import ConfigurationError, TransportError
 
@@ -88,98 +92,97 @@ def _read_principal(ccache: CCache) -> tuple[str, str]:
     return username, domain
 
 
-class _Krb5Data(ctypes.Structure):
-    _fields_ = [("magic", ctypes.c_int32), ("length", ctypes.c_uint), ("data", ctypes.c_char_p)]
+def ldap_bind_token(
+    secret: str, hostname: str, kdc_host: str, binding: bytes,
+) -> tuple[bytes, Callable[[bytes], None]]:
+    """Build a Kerberos-only SPNEGO token and its mutual-authentication verifier.
 
-
-def _krb5() -> Any:
-    # Use the very same MIT library as GSSAPI (also inside the frozen binary).
-    try:
-        from gssapi.raw import ext_krb5
-    except ImportError as exc:
-        raise TransportError(
-            "In-memory LDAP ccache requires python-gssapi with MIT Kerberos"
-        ) from exc
-
-    library = ctypes.CDLL(ext_krb5.__file__)
-    pointer, string = ctypes.c_void_p, ctypes.c_char_p
-    signatures = {
-        "init_context": [ctypes.POINTER(pointer)],
-        "cc_resolve": [pointer, string, ctypes.POINTER(pointer)],
-        "parse_name": [pointer, string, ctypes.POINTER(pointer)],
-        "cc_initialize": [pointer, pointer, pointer],
-        "unmarshal_credentials": [pointer, ctypes.POINTER(_Krb5Data), ctypes.POINTER(pointer)],
-        "cc_store_cred": [pointer, pointer, pointer],
-        "cc_destroy": [pointer, pointer],
-        "free_principal": [pointer, pointer],
-        "free_creds": [pointer, pointer],
-        "free_context": [pointer],
-    }
-    try:
-        for name, arguments in signatures.items():
-            function = getattr(library, f"krb5_{name}")
-            function.argtypes = arguments
-            function.restype = None if name.startswith("free_") else ctypes.c_int32
-    except AttributeError as exc:
-        raise TransportError("In-memory LDAP ccache requires MIT Kerberos 1.20 or newer") from exc
-    return library
-
-
-def _check_krb5(code: int) -> None:
-    if code:
-        raise TransportError(
-            f"Cannot import in-memory Kerberos cache (status 0x{code & 0xFFFFFFFF:08x})"
+    Both FILE v3/v4 and inline caches use Impacket, with no native GSSAPI or cache writes.
+    """
+    cache = (decode_base64(secret.removeprefix("base64:")) if secret.startswith("base64:")
+             else _parse(Path(secret).read_bytes()))
+    _, realm = _read_principal(cache)
+    service = f"ldap/{hostname}@{realm}"
+    now = datetime.now(UTC)
+    credential = cache.getCredential(service, anySPN=False)
+    if credential is not None and credential["time"]["endtime"] > now.timestamp():
+        tgs = credential.toTGS(service)
+        encoded, cipher, key = tgs["KDC_REP"], tgs["cipher"], tgs["sessionKey"]
+    else:
+        tgt_credential = cache.getCredential(f"krbtgt/{realm}@{realm}", anySPN=False)
+        if tgt_credential is None:
+            if credential is not None:
+                raise TransportError("Kerberos ticket has expired; obtain a fresh ccache")
+            raise TransportError("The supplied ccache has no TGT or ticket for the LDAP service")
+        if tgt_credential["time"]["endtime"] <= now.timestamp():
+            raise TransportError("Kerberos ticket has expired; obtain a fresh ccache")
+        tgt = tgt_credential.toTGT()
+        encoded, cipher, _, key = getKerberosTGS(
+            Principal(service, type=constants.PrincipalNameType.NT_SRV_INST.value),
+            realm, kdc_host, tgt["KDC_REP"], tgt["cipher"], tgt["sessionKey"],
         )
 
+    reply = decoder.decode(encoded, asn1Spec=TGS_REP())[0]
+    ticket = Ticket()
+    ticket.from_asn1(reply["ticket"])
+    owner = Principal()
+    owner.from_asn1(reply, "crealm", "cname")
+    authenticator = Authenticator()
+    authenticator["authenticator-vno"] = 5
+    authenticator["crealm"] = str(reply["crealm"])
+    seq_set(authenticator, "cname", owner.components_to_asn1)
+    now = datetime.now(UTC)
+    authenticator["ctime"] = KerberosTime.to_asn1(now)
+    authenticator["cusec"] = now.microsecond
+    checksum = CheckSumField()
+    checksum["Bnd"] = binding
+    checksum["Flags"] = GSS_C_MUTUAL_FLAG | GSS_C_REPLAY_FLAG
+    authenticator["cksum"]["cksumtype"] = 0x8003
+    authenticator["cksum"]["checksum"] = checksum.getData()
+    request = AP_REQ()
+    request["pvno"], request["msg-type"] = 5, constants.ApplicationTagNumbers.AP_REQ.value
+    request["ap-options"] = constants.encodeFlags([constants.APOptions.mutual_required.value])
+    seq_set(request, "ticket", ticket.to_asn1)
+    request["authenticator"]["etype"] = cipher.enctype
+    request["authenticator"]["cipher"] = cipher.encrypt(
+        key, 11, encoder.encode(authenticator), None,
+    )
+    mechanism = TypesMech["MS KRB5 - Microsoft Kerberos 5"]
+    token = SPNEGO_NegTokenInit()
+    token["MechTypes"] = [mechanism]
+    envelope = GSSAPI()
+    envelope["UUID"] = TypesMech["KRB5 - Kerberos 5"]
+    envelope["Payload"] = b"\x01\x00" + encoder.encode(request)
+    token["MechToken"] = envelope.getData()
 
-def _escape_principal(value: bytes) -> bytes:
-    for old, new in ((b"\\", b"\\\\"), (b"/", b"\\/"), (b"@", b"\\@"),
-                     (b"\0", b"\\0"), (b"\n", b"\\n"), (b"\t", b"\\t"), (b"\b", b"\\b")):
-        value = value.replace(old, new)
-    return value
+    def verify(response: bytes) -> None:
+        # Do not accept LDAP success until the server proves possession of the ticket key.
+        try:
+            negotiation = SPNEGO_NegTokenResp(response)
+            if negotiation.fields.get("NegState", b"\x00") != b"\x00":
+                raise ValueError("Incomplete SPNEGO exchange")
+            if negotiation.fields.get("SupportedMech", mechanism) not in (
+                mechanism, TypesMech["KRB5 - Kerberos 5"],
+            ):
+                raise ValueError("Unexpected SPNEGO mechanism")
+            response_token = negotiation["ResponseToken"]
+            if response_token.startswith(b"\x60"):
+                wrapped = GSSAPI(response_token)
+                if wrapped["OID"] not in (mechanism, TypesMech["KRB5 - Kerberos 5"]):
+                    raise ValueError("Unexpected GSS mechanism")
+                response_token = wrapped["Payload"]
+                if not response_token.startswith(b"\x02\x00"):
+                    raise ValueError("Expected AP-REP")
+                response_token = response_token[2:]
+            reply, trailing = decoder.decode(response_token, asn1Spec=AP_REP())
+            if trailing or int(reply["enc-part"]["etype"]) != cipher.enctype:
+                raise ValueError("Invalid AP-REP")
+            clear = cipher.decrypt(key, 12, reply["enc-part"]["cipher"].asOctets())
+            proof = decoder.decode(clear, asn1Spec=EncAPRepPart())[0]
+            if (str(proof["ctime"]) != KerberosTime.to_asn1(now)
+                    or int(proof["cusec"]) != now.microsecond):
+                raise ValueError("AP-REP timestamp mismatch")
+        except Exception as exc:
+            raise TransportError("Kerberos server mutual authentication failed") from exc
 
-
-@contextmanager
-def gssapi_cache(secret: str) -> Iterator[str]:
-    """Expose an inline cache as MIT MEMORY for the bind, then destroy it; never write a file."""
-    if not secret.startswith("base64:"):
-        yield secret
-        return
-    cache = decode_base64(secret.removeprefix("base64:"))
-    library = _krb5()
-    context, handle, principal = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
-    name = f"MEMORY:ce2t-{uuid4().hex}"
-    try:
-        _check_krb5(library.krb5_init_context(ctypes.byref(context)))
-        _check_krb5(library.krb5_cc_resolve(context, name.encode(), ctypes.byref(handle)))
-        owner = b"/".join(_escape_principal(c["data"]) for c in cache.principal.components)
-        owner += b"@" + _escape_principal(cache.principal.realm["data"])
-        _check_krb5(library.krb5_parse_name(context, owner, ctypes.byref(principal)))
-        _check_krb5(library.krb5_cc_initialize(context, handle, principal))
-        for credential in cache.credentials:
-            # The native unmarshaller expects FILE v4, including for an input v3 cache.
-            header = Credential.CredentialHeaderV4()
-            for key in ("client", "server", "time", "is_skey", "tktflags", "num_address"):
-                header[key] = credential[key]
-            header["key"] = KeyBlockV4()
-            for key in ("keytype", "keylen", "keyvalue"):
-                header["key"][key] = credential["key"][key]
-            data = header.getData() + credential.getData()[len(credential.header):]
-            buffer = _Krb5Data(0, len(data), data)
-            native = ctypes.c_void_p()
-            try:
-                _check_krb5(library.krb5_unmarshal_credentials(
-                    context, ctypes.byref(buffer), ctypes.byref(native),
-                ))
-                _check_krb5(library.krb5_cc_store_cred(context, handle, native))
-            finally:
-                if native:
-                    library.krb5_free_creds(context, native)
-        yield name
-    finally:
-        if principal:
-            library.krb5_free_principal(context, principal)
-        if handle:
-            library.krb5_cc_destroy(context, handle)
-        if context:
-            library.krb5_free_context(context)
+    return token.getData(), verify

@@ -15,12 +15,15 @@ from PyInstaller.utils.hooks import check_requirement, collect_submodules
 a = Analysis(
     ["src/ce2t/__main__.py"],
     pathex=["src"],
+    # LDAP uses Impacket; do not bundle ldap3's optional native Kerberos backends.
     # pycparser 3 no longer uses the PLY tables requested by the upstream hook.
-    excludes=["pycparser.lextab", "pycparser.yacctab"]
-    if check_requirement("pycparser >= 3") else [],
+    excludes=["gssapi", "winkerberos"] + (
+        ["pycparser.lextab", "pycparser.yacctab"]
+        if check_requirement("pycparser >= 3") else []
+    ),
     # Worker modules are launched by name ("-m ce2t.<module>"), so no import
     # statement leads the analysis to them.
-    hiddenimports=collect_submodules("ce2t") + collect_submodules("gssapi"),
+    hiddenimports=collect_submodules("ce2t"),
 )
 pyz = PYZ(a.pure)
 exe = EXE(

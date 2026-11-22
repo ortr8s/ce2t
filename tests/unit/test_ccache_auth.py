@@ -154,56 +154,138 @@ def test_invalid_base64_cache_never_accesses_files(no_cache_files) -> None:
         ccache.from_base64(base64.b64encode(b"garbage bytes").decode())
 
 
-@pytest.mark.parametrize("interrupt", [False, True])
-def test_native_memory_cache_is_usable_and_destroyed(inline_ticket, no_cache_files, interrupt):
-    gssapi = pytest.importorskip("gssapi")
-    secret = ccache.from_base64(inline_ticket).secret
-    try:
-        with ccache.gssapi_cache(secret) as name:
-            assert name.startswith("MEMORY:")
-            credentials = gssapi.Credentials(usage="initiate", store={"ccache": name})
-            assert str(credentials.name) == "alice@LAB.LOCAL"
-            assert credentials.lifetime > 0
-            if interrupt:
-                raise KeyboardInterrupt
-    except KeyboardInterrupt:
-        assert interrupt
-    with pytest.raises(gssapi.exceptions.GSSError):
-        gssapi.Credentials(usage="initiate", store={"ccache": name})
+def _service_cache(inline_ticket, enctype=18):
+    from impacket.krb5.asn1 import Ticket
+    from pyasn1.codec.der import decoder, encoder
 
-
-def test_native_import_failure_destroys_partial_cache(inline_ticket, no_cache_files, monkeypatch):
-    library = ccache._krb5()
-    destroy = Mock(wraps=library.krb5_cc_destroy)
-    free = Mock(wraps=library.krb5_free_context)
-    library.krb5_cc_destroy = destroy
-    library.krb5_free_context = free
-    library.krb5_cc_store_cred = Mock(return_value=12)
-    monkeypatch.setattr(ccache, "_krb5", lambda: library)
-    with (
-        pytest.raises(TransportError, match="status 0x0000000c"),
-        ccache.gssapi_cache(f"base64:{inline_ticket}"),
-    ):
-        pytest.fail("Failed import must not yield a cache")
-    destroy.assert_called_once()
-    free.assert_called_once()
-
-
-def test_native_memory_cache_accepts_v3(inline_ticket, no_cache_files):
-    from impacket.krb5.ccache import KeyBlockV3
-
-    gssapi = pytest.importorskip("gssapi")
     cache = ccache.decode_base64(inline_ticket)
     credential = cache.credentials[0]
-    header = Credential.CredentialHeaderV3()
-    header.fields.update(credential.header.fields)
-    header["key"] = KeyBlockV3()
-    header["key"].fields.update(credential["key"].fields)
-    credential.header = header
-    data = b"\x05\x03" + cache.principal.getData() + credential.getData()
-    with ccache.gssapi_cache("base64:" + base64.b64encode(data).decode()) as name:
-        credentials = gssapi.Credentials(usage="initiate", store={"ccache": name})
-        assert str(credentials.name) == "alice@LAB.LOCAL"
+    credential["server"].fromPrincipal(KerberosPrincipal("ldap/dc.lab.local@LAB.LOCAL", type=2))
+    credential["key"]["keytype"] = enctype
+    credential["key"]["keylen"] = 32 if enctype == 18 else 16
+    credential["key"]["keyvalue"] = b"\x11" * credential["key"]["keylen"]
+    ticket = decoder.decode(credential.ticket["data"], asn1Spec=Ticket())[0]
+    ticket["sname"]["name-string"][0] = "ldap"
+    ticket["sname"]["name-string"][1] = "dc.lab.local"
+    credential.ticket["data"] = encoder.encode(ticket)
+    credential.ticket["length"] = len(credential.ticket["data"])
+    return cache
+
+
+def _server_response(token, key, *, wrapped=True, bad_time=False):
+    """Decrypt the client authenticator and return an encrypted server proof."""
+    from impacket.krb5.asn1 import AP_REP, AP_REQ, Authenticator, EncAPRepPart
+    from impacket.krb5.crypto import _enctype_table
+    from impacket.spnego import GSSAPI, SPNEGO_NegTokenInit, SPNEGO_NegTokenResp, TypesMech
+    from pyasn1.codec.der import decoder, encoder
+
+    negotiation = SPNEGO_NegTokenInit(token)
+    assert negotiation["MechTypes"] == [TypesMech["MS KRB5 - Microsoft Kerberos 5"]]
+    envelope = GSSAPI(negotiation["MechToken"])
+    assert envelope["OID"] == TypesMech["KRB5 - Kerberos 5"]
+    assert envelope["Payload"][:2] == b"\x01\x00"
+    request = decoder.decode(envelope["Payload"][2:], asn1Spec=AP_REQ())[0]
+    assert request["ap-options"][constants.APOptions.mutual_required.value] == 1
+    assert list(map(str, request["ticket"]["sname"]["name-string"])) == ["ldap", "dc.lab.local"]
+    cipher = _enctype_table[key.enctype]
+    clear = cipher.decrypt(key, 11, request["authenticator"]["cipher"].asOctets())
+    authenticator = decoder.decode(clear, asn1Spec=Authenticator())[0]
+    proof = EncAPRepPart()
+    proof["ctime"] = str(authenticator["ctime"])
+    proof["cusec"] = (int(authenticator["cusec"]) + int(bad_time)) % 1000000
+    reply = AP_REP()
+    reply["pvno"], reply["msg-type"] = 5, 15
+    reply["enc-part"]["etype"] = key.enctype
+    reply["enc-part"]["cipher"] = cipher.encrypt(key, 12, encoder.encode(proof), None)
+    response_token = encoder.encode(reply)
+    if wrapped:
+        envelope = GSSAPI()
+        envelope["UUID"] = TypesMech["KRB5 - Kerberos 5"]
+        envelope["Payload"] = b"\x02\x00" + response_token
+        response_token = envelope.getData()
+    response = SPNEGO_NegTokenResp()
+    response["NegState"] = b"\x00"
+    response["SupportedMech"] = TypesMech["MS KRB5 - Microsoft Kerberos 5"]
+    response["ResponseToken"] = response_token
+    return response.getData(), authenticator
+
+
+@pytest.mark.parametrize("enctype", [18, 17, 23])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_portable_ldap_cache_token(inline_ticket, no_cache_files, monkeypatch, enctype, wrapped):
+    import sys
+
+    from impacket.krb5.crypto import Key
+    from impacket.krb5.gssapi import GSS_C_MUTUAL_FLAG, CheckSumField
+
+    monkeypatch.setitem(sys.modules, "gssapi", None)
+    monkeypatch.setenv("KRB5CCNAME", "unrelated.ccache")
+    cache = _service_cache(inline_ticket, enctype)
+    secret = "base64:" + base64.b64encode(cache.getData()).decode()
+    kdc = Mock(side_effect=AssertionError("Matching service ticket needs no KDC"))
+    monkeypatch.setattr(ccache, "getKerberosTGS", kdc)
+    binding = b"\x44" * 16
+    token, verify = ccache.ldap_bind_token(secret, "dc.lab.local", "192.0.2.10", binding)
+    key = Key(enctype, cache.credentials[0]["key"]["keyvalue"])
+    response, auth = _server_response(token, key, wrapped=wrapped)
+    assert str(auth["crealm"]) == "LAB.LOCAL"
+    assert list(map(str, auth["cname"]["name-string"])) == ["alice"]
+    assert int(auth["cksum"]["cksumtype"]) == 0x8003
+    checksum = CheckSumField(auth["cksum"]["checksum"].asOctets())
+    assert checksum["Bnd"] == binding
+    assert checksum["Flags"] & GSS_C_MUTUAL_FLAG
+    verify(response)
+    with pytest.raises(TransportError, match="mutual authentication failed"):
+        verify(response[:-1] + bytes([response[-1] ^ 1]))
+    bad_response, _ = _server_response(token, key, bad_time=True)
+    with pytest.raises(TransportError, match="mutual authentication failed"):
+        verify(bad_response)
+    with pytest.raises(TransportError, match="mutual authentication failed"):
+        verify(b"malformed-secret-response")
+    assert os.environ["KRB5CCNAME"] == "unrelated.ccache"
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_ldap_file_cache_and_v3_use_selected_dc(inline_ticket, tmp_path, monkeypatch, version):
+    from impacket.krb5.ccache import KeyBlockV3
+
+    cache = ccache.decode_base64(inline_ticket)
+    credential = cache.credentials[0]
+    if version == 3:
+        header = Credential.CredentialHeaderV3()
+        header.fields.update(credential.header.fields)
+        header["key"] = KeyBlockV3()
+        header["key"].fields.update(credential["key"].fields)
+        credential.header = header
+        data = b"\x05\x03" + cache.principal.getData() + credential.getData()
+    else:
+        data = cache.getData()
+    source = tmp_path / "selected.ccache"
+    source.write_bytes(data)
+    service = _service_cache(inline_ticket).credentials[0].toTGS()
+    kdc = Mock(return_value=(service["KDC_REP"], service["cipher"], None, service["sessionKey"]))
+    monkeypatch.setattr(ccache, "getKerberosTGS", kdc)
+    for secret in (str(source), "base64:" + base64.b64encode(data).decode()):
+        token, verify = ccache.ldap_bind_token(secret, "dc.lab.local", "192.0.2.10", b"\0" * 16)
+        response, _ = _server_response(token, service["sessionKey"])
+        verify(response)
+        args = kdc.call_args.args
+        assert str(args[0]) == "ldap/dc.lab.local@LAB.LOCAL"
+        assert args[1:3] == ("LAB.LOCAL", "192.0.2.10")
+        assert args[5].contents == b"\x11" * 32
+    assert source.read_bytes() == data
+
+
+@pytest.mark.parametrize("expired", [False, True])
+def test_ldap_rejects_unusable_cache(inline_ticket, no_cache_files, expired):
+    cache = _service_cache(inline_ticket)
+    if expired:
+        cache.credentials[0]["time"]["endtime"] = 1
+    else:
+        cache.credentials[0]["server"].fromPrincipal(KerberosPrincipal("cifs/dc.lab.local@LAB.LOCAL"))
+    secret = "base64:" + base64.b64encode(cache.getData()).decode()
+    with pytest.raises(TransportError, match="expired" if expired else "no TGT or ticket"):
+        ccache.ldap_bind_token(secret, "dc.lab.local", "192.0.2.10", b"\0" * 16)
 
 
 @pytest.mark.parametrize("service", ["host", "cifs"])
@@ -222,22 +304,23 @@ def test_inline_rpc_uses_matching_service_ticket(inline_ticket, no_cache_files, 
         kerberos_tickets(payload, service)
 
 
-def test_inline_ldap_cache_is_not_exposed_to_ldap3(inline_ticket, no_cache_files, monkeypatch):
+@pytest.mark.parametrize("failure", [None, OSError("secret details"), KeyboardInterrupt()])
+def test_ldap_clears_secret_after_connect(inline_ticket, no_cache_files, monkeypatch, failure):
     from ce2t.transport.ldap import open_connection
 
-    gssapi = pytest.importorskip("gssapi")
     connection = Mock()
-    factory = Mock(return_value=connection)
-    monkeypatch.setattr("ce2t.transport.ldap._KerberosConnection", factory)
-    open_connection(
-        _settings(), CredentialMaterial("alice", f"base64:{inline_ticket}", AuthMethod.KERBEROS),
-        read_only=True,
-    )
-    name = factory.call_args.kwargs["cred_store"]["ccache"]
-    assert name.startswith("MEMORY:")
-    assert inline_ticket not in repr(factory.call_args)
-    with pytest.raises(gssapi.exceptions.GSSError):
-        gssapi.Credentials(usage="initiate", store={"ccache": name})
+    connection.open.side_effect = failure
+    monkeypatch.setattr("ce2t.transport.ldap._KerberosConnection", Mock(return_value=connection))
+    credentials = CredentialMaterial("alice", f"base64:{inline_ticket}", AuthMethod.KERBEROS)
+    if failure is None:
+        open_connection(_settings(), credentials, read_only=True)
+    else:
+        with pytest.raises(KeyboardInterrupt if isinstance(failure, KeyboardInterrupt)
+                           else TransportError):
+            open_connection(_settings(), credentials, read_only=True)
+        connection.unbind.assert_called_once()
+    assert connection.password is None
+    assert connection._ccache is None
 
 
 def test_inline_smb_rpc_uses_tickets_without_file_lookup(
@@ -283,7 +366,6 @@ def _settings() -> ConnectionSettings:
 
 
 def test_auth_arguments_binds_kerberos_over_sasl(monkeypatch) -> None:
-    pytest.importorskip("gssapi")
     from ldap3 import KERBEROS, SASL
 
     monkeypatch.setenv("KRB5CCNAME", "original.ccache")
@@ -296,7 +378,7 @@ def test_auth_arguments_binds_kerberos_over_sasl(monkeypatch) -> None:
         "sasl_mechanism": KERBEROS,
         "sasl_credentials": ("dc.lab.local",),
         "user": "alice@LAB.LOCAL",
-        "cred_store": {"ccache": "op.ccache"},
+        "ccache": credentials,
     }
     assert os.environ["KRB5CCNAME"] == "original.ccache"
 
@@ -369,133 +451,103 @@ def test_dcom_uses_kerberos_and_preserves_the_service_hostname(
         assert os.environ["KRB5CCNAME"] == "ticket.ccache"
 
 
-def test_gssapi_failure_is_redacted_and_closes_ldap(monkeypatch) -> None:
-    MissingCredentialsError = pytest.importorskip("gssapi.exceptions").MissingCredentialsError
+@pytest.mark.parametrize(("code", "expected"), [
+    (7, "service principal is unknown"), (32, "ticket has expired"),
+    (37, "clock skew"), (1234, "request rejected"),
+])
+def test_kerberos_failure_is_redacted_and_closes_ldap(monkeypatch, code, expected):
+    from impacket.krb5.kerberosv5 import KerberosError
 
     from ce2t.transport.ldap import open_connection
 
     connection = Mock()
-    connection.bind.side_effect = MissingCredentialsError(0, 0, "sensitive details")
+    connection.bind.side_effect = KerberosError(code)
     monkeypatch.setattr("ce2t.transport.ldap._KerberosConnection", Mock(return_value=connection))
-    with pytest.raises(TransportError, match="MissingCredentialsError") as failure:
+    with pytest.raises(TransportError, match=expected) as failure:
         open_connection(
             _settings(), CredentialMaterial("alice", "ticket.ccache", AuthMethod.KERBEROS),
             read_only=True,
         )
-    assert "sensitive details" not in str(failure.value)
+    assert f"Kerberos code {code}" in str(failure.value)
     connection.unbind.assert_called_once()
-
-
-@pytest.mark.parametrize(("minor", "expected"), [
-    (2529639066, "realm is not configured"),
-    (-1765328230, "realm is not configured"),
-    (2529639068, "Cannot reach the KDC"),
-    (2529638944, "ticket has expired"),
-    (1234, "GSSError"),
-])
-def test_gssapi_errors_report_safe_codes_and_actionable_reasons(minor, expected):
-    from ce2t.transport.ldap import _failure_reason
-
-    GSSError = pytest.importorskip("gssapi.exceptions").GSSError
-    error = GSSError(851968, minor & 0xFFFFFFFF, b"secret-ticket-data")
-    # A signed code may also be supplied by another GSSAPI implementation.
-    error.min_code = minor
-    reason = _failure_reason(error)
-    assert expected in reason
-    assert "major 0x000d0000" in reason
-    assert f"minor 0x{minor & 0xFFFFFFFF:08x}" in reason
-    assert "secret-ticket-data" not in reason
+    assert connection.password is None
+    assert connection._ccache is None
 
 
 @pytest.fixture
-def kerberos_bind(monkeypatch):
-    from types import SimpleNamespace
-
+def kerberos_bind(monkeypatch, inline_ticket):
     from ldap3 import KERBEROS, NONE, SASL, Server
 
     from ce2t.transport.ldap import _KerberosConnection
 
-    gssapi = pytest.importorskip("gssapi")
-    credentials = Mock()
-    monkeypatch.setattr(gssapi, "Credentials", credentials)
-    context = Mock(complete=False)
-
-    def step(token):
-        if token is None:
-            return b"AP-REQ"
-        assert token == b"AP-REP"
-        context.complete = True
-        return None
-
-    context.step.side_effect = step
-    context.unwrap.return_value = SimpleNamespace(message=b"\x01\x00\x00\x00")
-    context.wrap.return_value = SimpleNamespace(message=b"signed-layer-selection")
-    factory = Mock(return_value=context)
-    monkeypatch.setattr(gssapi, "SecurityContext", factory)
-    channel_bindings = object()
-    monkeypatch.setattr(
-        "ldap3.protocol.sasl.kerberos.get_channel_bindings", lambda _: channel_bindings
-    )
+    cache = _service_cache(inline_ticket)
+    secret = "base64:" + base64.b64encode(cache.getData()).decode()
     connection = _KerberosConnection(
         Server("192.0.2.10", get_info=NONE), authentication=SASL, sasl_mechanism=KERBEROS,
         user="alice@LAB.LOCAL", sasl_credentials=("dc.lab.local",),
-        cred_store={"ccache": "selected.ccache"}, raise_exceptions=True,
+        ccache=CredentialMaterial("alice", secret, AuthMethod.KERBEROS), raise_exceptions=True,
     )
+    assert secret not in repr(connection)
     connection.closed = False
     connection.send = Mock()
-    replies = iter([
-        {"result": 14, "saslCreds": b"AP-REP"},
-        {"result": 14, "saslCreds": b"signed-server-layers"},
-        {"result": 0},
-    ])
 
     def receive(_):
-        connection.result = next(replies)
+        request = connection.send.call_args.args[1]["authentication"]["sasl"]
+        assert str(request["mechanism"]) == "GSS-SPNEGO"
+        key = cache.credentials[0].toTGS()["sessionKey"]
+        response, _ = _server_response(bytes(request["credentials"]), key)
+        connection.result = {"result": 0, "saslCreds": response}
         return [connection.result]
 
     connection.post_send_single_response = receive
-    return connection, context, credentials, factory, channel_bindings
+    return connection
 
 
-def test_kerberos_bind_accepts_the_binary_no_layer_offer(kerberos_bind):
-    connection, context, credentials, factory, channel_bindings = kerberos_bind
+def test_kerberos_bind_verifies_server_before_success(kerberos_bind, no_cache_files):
+    connection = kerberos_bind
     assert connection.bind()
     assert connection.bound
     assert not connection.sasl_in_progress
-    assert credentials.call_args.kwargs["store"] == {"ccache": "selected.ccache"}
-    assert str(factory.call_args.kwargs["name"]) == "ldap@dc.lab.local"
-    assert factory.call_args.kwargs["channel_bindings"] is channel_bindings
-    context.unwrap.assert_called_once_with(b"signed-server-layers")
-    context.wrap.assert_called_once_with(b"\x01\x00\x00\x00", encrypt=False)
-    requests = [call.args[1]["authentication"]["sasl"] for call in connection.send.call_args_list]
-    assert [str(request["mechanism"]) for request in requests] == ["GSSAPI"] * 3
-    assert [bytes(request["credentials"]) for request in requests] == [
-        b"AP-REQ", b"", b"signed-layer-selection",
-    ]
+    assert connection.password is None
+    assert connection._ccache is None
+    assert connection.send.call_count == 1
 
 
-@pytest.mark.parametrize("offer", [b"", b"\x01\x00\x00\x01", b"\x02\x00\x10\x00"])
-def test_kerberos_bind_rejects_invalid_or_required_security_layers(kerberos_bind, offer):
-    connection, context, *_ = kerberos_bind
-    context.unwrap.return_value.message = offer
-    with pytest.raises(TransportError):
-        connection.bind()
+@pytest.mark.parametrize("result", [0, 14, 49, 8])
+def test_kerberos_bind_rejects_missing_proof_and_server_failures(kerberos_bind, result):
+    connection = kerberos_bind
+
+    def receive(_):
+        connection.result = {"result": result, "description": "rejected"}
+        return [connection.result]
+
+    connection.post_send_single_response = receive
+    if result in (0, 14):
+        with pytest.raises(TransportError):
+            connection.bind()
+    else:
+        assert not connection.bind()
     assert not connection.bound
     assert not connection.sasl_in_progress
-    assert connection.send.call_count == 2  # no layer selection or error-masking abort
+    assert connection.password is None
+    assert connection._ccache is None
+    assert connection.send.call_count == 1
 
 
-def test_kerberos_bind_preserves_gssapi_failure_without_sending_abort(kerberos_bind):
-    from gssapi.exceptions import MissingCredentialsError
+def test_kerberos_bind_supplies_tls_channel_binding(kerberos_bind, monkeypatch):
+    from ce2t.transport import ldap
 
-    connection, context, *_ = kerberos_bind
-    failure = MissingCredentialsError(0, 0, "sensitive details")
-    context.step.side_effect = failure
-    with pytest.raises(MissingCredentialsError) as caught:
-        connection.bind()
-    assert caught.value is failure
-    assert not connection.sasl_in_progress
-    connection.send.assert_not_called()
+    connection = kerberos_bind
+    connection.server.ssl = True
+    connection.socket = Mock()
+    connection.socket.getpeercert.return_value = b"server-certificate"
+    binding = Mock(return_value=b"\x55" * 16)
+    monkeypatch.setattr(ldap, "channel_binding", binding)
+    token = Mock(wraps=ldap.ldap_bind_token)
+    monkeypatch.setattr(ldap, "ldap_bind_token", token)
+    assert connection.bind()
+    binding.assert_called_once_with(b"server-certificate")
+    assert token.call_args.args[1:] == ("dc.lab.local", "192.0.2.10", b"\x55" * 16)
 
 
 @pytest.mark.parametrize(("username", "domain"), [

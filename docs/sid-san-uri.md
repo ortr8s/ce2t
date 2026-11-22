@@ -82,8 +82,8 @@ run
 ```
 
 At the hidden prompt enter the **ccache** loot number, its file path, or a base64
-ccache. Base64 input stays in memory; LDAP uses a native MEMORY cache and RPC
-receives tickets directly. The username for scanning is taken from the ticket.
+ccache. Base64 input stays in memory; LDAP and RPC use Impacket directly on
+Linux, macOS and Windows. The username for scanning is taken from the ticket.
 This is separate from PKINIT's explicit output file. See
 [connection authentication](../README.md#connection-authentication) for KDC discovery,
 TLS validation and runtime requirements. A KDC rejection is reported by error name;

@@ -101,9 +101,10 @@ SQLite or command arguments.
 `AUTH_METHOD kerberos` uses the ccache identity for both LDAP and RPC. `USERNAME`
 can remain unset, or match the cache's client name or full principal; the scan
 receives the session's resolved account. A base64 ccache stays in memory, while a
-path or ccache loot number uses the existing file. For LDAP, GSSAPI still needs
-KDC discovery through DNS or `krb5.conf`; the resolved DC address selects the KDC
-for RPC. HTTP endpoint probing skips authenticated HTTPS EPA checks under Kerberos,
+path or ccache loot number uses the existing file. Both LDAP and RPC use Impacket
+and the resolved DC address as the KDC on Linux, macOS and Windows; no native
+GSSAPI installation or `krb5.conf` is needed. HTTP endpoint probing skips
+authenticated HTTPS EPA checks under Kerberos,
 so that part of the evidence may remain unknown.
 
 Results are scoped to the connected actor, source/target templates, and shared
