@@ -46,7 +46,7 @@ class ESC16Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name=f"PolicyModules\\{policy.policy_module}\\DisableExtensionList",
-                    observed_value=f"{', '.join(policy.disabled_extensions or ())}; "
+                    observed_value=f"{', '.join(policy.disabled_extensions or ())}\n"
                     f"source={sources.get('disabled_extensions', '<unspecified>')}",
                     expected_secure_value=f"{SZOID_NTDS_CA_SECURITY_EXT} not listed",
                     explanation=(
@@ -95,7 +95,7 @@ class ESC16Check(BaseCheck):
                         "actor with write access to an enrollable account's userPrincipalName "
                         "can make the certificate map to another identity. " + SID_SAN_NOTE
                         + " Because this CA strips the extension CA-wide, nothing "
-                        "contradicts a SAN URI SID on any template it publishes; delivering "
+                        "contradicts a SAN URI SID on any template it publishes. Delivering "
                         "that SAN needs an ESC1-capable template or this CA honouring the "
                         "SAN request attribute (ESC6). "
                         if escalates
@@ -118,7 +118,7 @@ class ESC16Check(BaseCheck):
                         "The CA issues the request without manager approval",
                         "Either domain controllers do not enforce strong certificate binding "
                         "(StrongCertificateBindingEnforcement below 2) or Schannel UPN mapping "
-                        "is enabled; or, under full enforcement, the request carries the victim "
+                        "is enabled, or, under full enforcement, the request carries the victim "
                         "SID in a SAN URI (ESC1-capable template, or this CA's SAN request "
                         "attribute, ESC6)",
                     ),

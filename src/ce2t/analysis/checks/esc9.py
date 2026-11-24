@@ -18,7 +18,7 @@ from ce2t.models.constants import (
 UNVERIFIED_BINDING_REASON = (
     "Domain controller certificate binding (HKLM\\SYSTEM\\CurrentControlSet\\Services\\Kdc\\"
     "StrongCertificateBindingEnforcement) is not read because it normally requires "
-    "administrative rights; the only way to verify this vulnerability exists is to exploit it."
+    "administrative rights. The only way to verify this vulnerability exists is to exploit it."
 )
 # Without the requester SID extension, two mappings reach another identity (MS-PKCA
 # 3.1.5.2.1.6). Which one applies depends on the KDC's binding enforcement, neither read here.
@@ -30,7 +30,7 @@ SID_SAN_NOTE = (
     "strong when the SID matches, and no conflicting security-extension SID is present to "
     "override it. Supplying that SAN needs the template to allow an enrollee-supplied SAN "
     "(ESC1) or the issuing CA to honour the SAN request attribute (ESC6). cert/request takes "
-    "a SID option for this; issuance alone does not prove the mapping, so confirm with "
+    "a SID option for this. Issuance alone does not prove the mapping, so confirm with "
     "cert/auth."
 )
 
@@ -127,7 +127,7 @@ class ESC9Check(BaseCheck):
                         "userPrincipalName/dNSHostName of one",
                         "Either domain controllers do not enforce strong certificate binding "
                         "(StrongCertificateBindingEnforcement below 2) or Schannel UPN mapping "
-                        "is enabled; or, under full enforcement, the request can carry the "
+                        "is enabled, or, under full enforcement, the request can carry the "
                         "victim SID in a SAN URI (template allows an enrollee-supplied SAN, "
                         "ESC1, or the CA honours the SAN request attribute, ESC6)",
                     ),

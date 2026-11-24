@@ -58,7 +58,7 @@ class ESC6Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name=f"PolicyModules\\{policy.policy_module}\\EditFlags",
-                    observed_value=f"0x{policy.edit_flags or 0:08x}; "
+                    observed_value=f"0x{policy.edit_flags or 0:08x}\n"
                     f"source={sources.get('edit_flags', '<unspecified>')}",
                     expected_secure_value="EDITF_ATTRIBUTESUBJECTALTNAME2 (0x00040000) unset",
                     explanation=(

@@ -71,7 +71,11 @@ def test_unrestricted_ca_configuration_is_confirmed():
     assert "restrictions disabled" in finding.exploitability_reason
     assert "issuance and authentication were not attempted" in finding.exploitability_reason
     assert finding.evidence[-1].attribute_name == "CA policy ESC3 configuration assessment"
-    assert "subjects=<any subject>" in finding.evidence[-1].observed_value
+    observed = finding.evidence[-1].observed_value
+    assert "subjects=<any subject>" in observed
+    # The card header carries the status; a source never observed earns no line.
+    assert not observed.startswith("exploitable")
+    assert "sources=" not in observed
 
 
 def test_restricted_ca_names_the_subjects_it_permits():
@@ -287,7 +291,7 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
     finding = result(snapshot)
     assert finding.exploitability.value == status
     observation = next(e for e in finding.evidence if e.attribute_name == "EnrollmentAgentRights")
-    assert observation.observed_value == "absent; source=RRP; status=0x00000002"
+    assert observation.observed_value == "absent\nsource=RRP\nstatus=0x00000002"
     assert "value absent via RRP" in observation.explanation
     assert "restrictions_enabled=RRP" in finding.evidence[-1].observed_value
     if status == "exploitable":

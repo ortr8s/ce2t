@@ -36,7 +36,7 @@ class ESC11Check(BaseCheck):
                 Evidence(
                     source_dn=authority.distinguished_name,
                     attribute_name="InterfaceFlags",
-                    observed_value=f"0x{policy.interface_flags or 0:08x}; "
+                    observed_value=f"0x{policy.interface_flags or 0:08x}\n"
                     f"source={sources.get('interface_flags', '<unspecified>')}",
                     expected_secure_value="IF_ENFORCEENCRYPTICERTREQUEST (0x00000200) set",
                     explanation=(
@@ -74,7 +74,7 @@ class ESC11Check(BaseCheck):
                 title = "ESC11: NTLM relay to RPC enrollment interface"
             elif unresolved:
                 title = (
-                    "ESC11 (unconfirmed): CA accepts unencrypted RPC requests; "
+                    "ESC11 (unconfirmed): CA accepts unencrypted RPC requests, "
                     "template ACLs unknown"
                 )
             else:

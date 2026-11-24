@@ -59,7 +59,7 @@ class ESC7Check(BaseCheck):
                     source_dn=authority.distinguished_name,
                     attribute_name="CA service ACL (Security)",
                     observed_value=(
-                        f"{principal.name} ({principal.sid}): {', '.join(held)}; source={source}"
+                        f"{principal.name} ({principal.sid}): {', '.join(held)}\nsource={source}"
                     ),
                     expected_secure_value="ManageCA and ManageCertificates held by CA admins only",
                     explanation=(

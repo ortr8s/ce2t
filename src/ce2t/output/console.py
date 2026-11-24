@@ -116,16 +116,24 @@ class ConsoleRenderer:
         # Wide enough to keep one "Name (SID)" list entry per line on common terminals.
         evidence_table.add_column("Observed Value", ratio=5)
         evidence_table.add_column("Explanation", ratio=3)
+        previous_explanation = None
         for evidence in finding.evidence:
             source = Text(terminal_safe(evidence.attribute_name), overflow="fold")
             if evidence.source_dn != finding.affected_reference:
                 # Name the object only when the evidence comes from somewhere other than the
                 # affected component, e.g. the target template of an ESC3 path.
                 source.append(f"\non {terminal_safe(_leading_rdn(evidence.source_dn))}", "dim")
+            # A rule with one row per principal repeats its explanation: say it once.
+            explanation = (
+                "Same as above."
+                if evidence.explanation == previous_explanation
+                else evidence.explanation
+            )
+            previous_explanation = evidence.explanation
             evidence_table.add_row(
                 source,
                 Text(terminal_safe(evidence.observed_value)),
-                Text(terminal_safe(evidence.explanation)),
+                Text(terminal_safe(explanation)),
             )
         card.add_row(evidence_table)
 

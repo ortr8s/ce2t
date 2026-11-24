@@ -61,7 +61,7 @@ def test_flag_with_enrollable_authentication_template_is_exploitable() -> None:
     assert "ESC10" in finding.exploitability_reason
     edit_flags = finding.evidence[0]
     assert edit_flags.attribute_name == f"PolicyModules\\{MODULE}\\EditFlags"
-    assert edit_flags.observed_value == "0x0015014e; source=MS-CSRA"
+    assert edit_flags.observed_value == "0x0015014e\nsource=MS-CSRA"
 
 
 def test_template_without_sid_extension_is_exploitable_for_enrolling_actor() -> None:

@@ -181,7 +181,7 @@ def _finding(
                 source_dn=target.distinguished_name,
                 attribute_name=f"{TEMPLATE_SCHEMA_VERSION_ATTRIBUTE} / {RA_SIGNATURE_ATTRIBUTE}",
                 observed_value=(
-                    f"schema={target.schema_version}; "
+                    f"schema={target.schema_version}\n"
                     f"signatures={target.authorized_signatures_required}"
                 ),
                 expected_secure_value="No enrollment-agent issuance path",
@@ -233,7 +233,8 @@ def _finding(
         ),
         prerequisites=(
             "The shared enterprise CA grants the requester CA-level enrollment rights",
-            "CA enrollment-agent restrictions permit the agent, target template, and target user",
+            "CA enrollment-agent restrictions let the agent represent a subject on the "
+            "target template",
             "The represented principal has attributes required by the target template",
             "The authentication service accepts the issued certificate's identity mapping",
         ),

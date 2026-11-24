@@ -24,8 +24,8 @@ from ce2t.models.constants import (
 )
 
 UNVERIFIED_PATCH_REASON = (
-    "The CA's CVE-2024-49019 patch level (November 2024 security update) is not collected; "
-    "an updated CA ignores requester-supplied application policies on schema version 1 "
+    "The CA's CVE-2024-49019 patch level (November 2024 security update) is not collected. "
+    "An updated CA ignores requester-supplied application policies on schema version 1 "
     "templates."
 )
 

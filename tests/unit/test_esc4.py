@@ -257,7 +257,7 @@ def test_downstream_permits_supported_configuration_without_executing_it(mask):
     assert "authentication were not attempted" in finding.exploitability_reason
     assert "identity mapping remain unverified" in finding.exploitability_reason
     assert "security_source=RRP" in finding.evidence[-1].observed_value
-    assert "hypothetical permissions only" in finding.evidence[-2].explanation
+    assert "Hypothetical permissions only" in finding.evidence[-2].explanation
 
 
 @pytest.mark.parametrize(
@@ -415,3 +415,11 @@ def test_multiple_ca_decisions_and_provenance_survive_offline_reanalysis(tmp_pat
         assert ESCAnalyzer().analyze(loaded) == findings
     finally:
         db.close()
+
+
+def test_downstream_row_omits_status_and_an_unobserved_source():
+    snapshot = _with_policy(_snapshot(WRITE_DACL), field_sources=())
+    observed = ESCAnalyzer().run_check("ESC4", snapshot)[0].evidence[-1].observed_value
+    # The card header carries the status; a source never observed earns no line.
+    assert observed.startswith("actor=")
+    assert "security_source" not in observed

@@ -90,14 +90,14 @@ class ESC8Check(BaseCheck):
                 )
             if not templates and unresolved:
                 title = (
-                    "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM; template ACLs unknown"
+                    "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM, template ACLs unknown"
                 )
             elif not templates:
                 title = "ESC8 (precondition): Enrollment endpoint accepts relayed NTLM"
             elif relayable:
                 title = "ESC8: NTLM relay to HTTP enrollment endpoint"
             else:
-                title = "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM; EPA unknown"
+                title = "ESC8 (unconfirmed): Enrollment endpoint accepts NTLM, EPA unknown"
             findings.append(
                 Finding(
                     id=f"{snapshot.scan_id}-{fingerprint[:12]}",

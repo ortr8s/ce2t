@@ -63,7 +63,7 @@ def test_manage_ca_holder_is_exploitable_through_published_template() -> None:
     assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
     assert "issue its own denied request for ESC1" in finding.exploitability_reason
     assert finding.evidence[0].observed_value == (
-        f"operator@example.test ({USER_SID}): ManageCA; source=MS-CSRA"
+        f"operator@example.test ({USER_SID}): ManageCA\nsource=MS-CSRA"
     )
     assert finding.evidence[-1].observed_value == "ESC1"
 
@@ -103,7 +103,7 @@ def test_certificate_manager_is_exploitable_through_requester_subject_template(f
     assert finding.severity == "high"
     assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
     assert "ManageCertificates" in finding.exploitability_reason
-    assert finding.evidence[0].observed_value.endswith(": ManageCertificates; source=MS-CSRA")
+    assert finding.evidence[0].observed_value.endswith(": ManageCertificates\nsource=MS-CSRA")
 
 
 @pytest.mark.parametrize(

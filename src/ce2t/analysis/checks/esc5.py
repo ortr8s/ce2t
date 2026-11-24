@@ -84,7 +84,7 @@ class ESC5Check(BaseCheck):
                     expected_secure_value="PKI object control restricted to PKI administrators",
                     explanation=(
                         "Effective rights evaluated with token memberships, ordered deny/allow "
-                        "ACEs, inheritance scope, and owner rights; classified by object role."
+                        "ACEs, inheritance scope, and owner rights, classified by object role."
                     ),
                 )
                 for principal, path in paths
@@ -129,7 +129,7 @@ class ESC5Check(BaseCheck):
                             "A CA publishes these names but no template object was collected. "
                             "Creating a template with such a name makes it issuable without "
                             "any publish right. A template hidden from the scanning account by "
-                            "its ACL also looks missing; creating it would then fail."
+                            "its ACL also looks missing. Creating it would then fail."
                         ),
                     )
                 )
@@ -202,7 +202,7 @@ def control_path(
         return ControlPath(rights=rights, escalation=escalation)
     confirmed, unresolved = publishing_primitives(snapshot, principal)
     if confirmed:
-        escalation += (f"CreateChild + publish via {'; '.join(confirmed)}",)
+        escalation += (f"CreateChild + publish via {' or '.join(confirmed)}",)
     return ControlPath(
         rights=rights,
         escalation=escalation,
@@ -340,10 +340,10 @@ def _is_templates_container(snapshot: CollectionSnapshot, item: PKIObject) -> bo
 def _describe(path: ControlPath) -> str:
     text = ", ".join(path.rights)
     if path.escalation:
-        return f"{text}; escalation: {', '.join(path.escalation)}"
+        return f"{text}\nescalation: {', '.join(path.escalation)}"
     if path.unresolved_publication:
         return (
-            f"{text}; precondition: publication rights unresolved on "
+            f"{text}\nprecondition: publication rights unresolved on "
             f"{', '.join(path.unresolved_publication)}"
         )
-    return f"{text}; precondition only"
+    return f"{text}\nprecondition only"

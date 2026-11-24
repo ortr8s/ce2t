@@ -85,11 +85,11 @@ def agent_subject_scope(
         if not applies and not _unresolved_membership(ace.sid, agent_token):
             continue
         if not applies:
-            uncertainties.append(f"agent membership of {ace.sid} is not decidable from tokenGroups")
+            uncertainties.append(f"Agent membership of {ace.sid} is not decidable from tokenGroups")
             deny_unsettled |= not ace.allow
             continue
         if not ace.subjects:  # Do not invent semantics for an undocumented empty SID array.
-            uncertainties.append("an enrollment-agent entry carries no subject SIDs")
+            uncertainties.append("An enrollment-agent entry carries no subject SIDs")
             deny_unsettled |= not ace.allow
             continue
         for sid in ace.subjects:
@@ -98,7 +98,7 @@ def agent_subject_scope(
             if ace.allow and denies_all:
                 decided[sid] = False
             elif ace.allow and deny_unsettled:
-                uncertainties.append(f"allow for {sid} follows a deny that may cover it")
+                uncertainties.append(f"Allow for {sid} follows a deny that may cover it")
             else:
                 decided[sid] = ace.allow
         if not ace.allow:

@@ -74,7 +74,7 @@ class ESC4Check(BaseCheck):
                         observed_value=",\n".join(publications) or "<unpublished>",
                         expected_secure_value="Unsafe templates unpublished until remediated",
                         explanation=(
-                            "Publication is an escalation prerequisite; unsafe object control "
+                            "Publication is an escalation prerequisite. Unsafe object control "
                             "also exists on unpublished templates."
                         ),
                     ),

@@ -110,3 +110,25 @@ def test_finding_card_does_not_interpret_markup() -> None:
     text = _render(replace(_finding(), remediation="[bold]x"))
 
     assert "[bold]x" in text
+
+
+def test_finding_card_says_a_repeated_explanation_once() -> None:
+    # Short enough not to wrap in the explanation column, so it can be counted.
+    shared = "Rights evaluated."
+    rows = tuple(
+        Evidence(
+            source_dn=SOURCE_DN,
+            attribute_name="nTSecurityDescriptor",
+            observed_value=f"Principal {index}: WriteDacl",
+            expected_secure_value="Restricted",
+            explanation=shared,
+        )
+        for index in range(3)
+    )
+    finding = _finding()
+    output = _render(replace(finding, evidence=(*rows, finding.evidence[1], rows[0])))
+    # Consecutive rows share the text; a later, separated repeat is stated again.
+    assert output.count(shared) == 2
+    assert output.count("Same as above.") == 2
+    # The data keeps every explanation: only the card shortens it.
+    assert all(row.explanation == shared for row in rows)

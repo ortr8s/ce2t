@@ -56,7 +56,7 @@ def test_unencrypted_rpc_enrollment_with_victim_template_is_exploitable() -> Non
     assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
     assert "ESC1 (domain computers)" in finding.exploitability_reason
     assert "nothing was relayed" in finding.exploitability_reason
-    assert finding.evidence[0].observed_value == "0x00000441; source=MS-CSRA"
+    assert finding.evidence[0].observed_value == "0x00000441\nsource=MS-CSRA"
     assert finding.evidence[-1].observed_value == "ESC1 (domain computers)"
 
 

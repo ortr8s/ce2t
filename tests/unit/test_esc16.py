@@ -45,7 +45,7 @@ def test_disabled_sid_extension_with_enrollable_template_is_reported() -> None:
     assert not finding.title.startswith("ESC16 (precondition)")
     assert finding.affected_object == "TEST-CA"
     assert finding.evidence[0].attribute_name == f"PolicyModules\\{MODULE}\\DisableExtensionList"
-    assert finding.evidence[0].observed_value == f"{SZOID_NTDS_CA_SECURITY_EXT}; source=MS-CSRA"
+    assert finding.evidence[0].observed_value == f"{SZOID_NTDS_CA_SECURITY_EXT}\nsource=MS-CSRA"
     assert "ESC1" in finding.evidence[1].observed_value
 
 
