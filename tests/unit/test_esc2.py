@@ -56,7 +56,7 @@ def test_any_purpose_and_no_eku_produce_evidence_rich_findings(snapshot) -> None
     assert finding.severity == "high"
     assert finding.exploitability is ExploitabilityStatus.UNKNOWN
     assert "have not been verified" in finding.exploitability_reason
-    assert "downstream on-behalf-of targeting" in finding.exploitability_reason
+    assert "Downstream on-behalf-of targeting" in finding.exploitability_reason
     assert len(finding.evidence) == 5
     assert {evidence.attribute_name for evidence in finding.evidence} == {
         "pKIExtendedKeyUsage / msPKI-Certificate-Application-Policy",

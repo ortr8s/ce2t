@@ -18,7 +18,7 @@ from ce2t.models.constants import (
 )
 
 INTERCEPTION_PREREQUISITE = (
-    "impersonating a server also requires a network position to intercept its clients"
+    "Impersonating a server also requires a network position to intercept its clients"
 )
 
 

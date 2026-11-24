@@ -110,6 +110,8 @@ class ConsoleRenderer:
         card.add_row(summary)
 
         card.add_row(_cell(finding.description))
+        card.add_row(_cell("Exploitability Reason", style="bold", justify="center"))
+        card.add_row(_cell(finding.exploitability_reason))
         card.add_row(_cell("Evidence", style="bold", justify="center"))
         evidence_table = Table(box=box.SQUARE, show_edge=False, show_lines=True, expand=True)
         evidence_table.add_column("Object | Attribute", ratio=2)
@@ -120,8 +122,6 @@ class ConsoleRenderer:
         for evidence in finding.evidence:
             source = Text(terminal_safe(evidence.attribute_name), overflow="fold")
             if evidence.source_dn != finding.affected_reference:
-                # Name the object only when the evidence comes from somewhere other than the
-                # affected component, e.g. the target template of an ESC3 path.
                 source.append(f"\non {terminal_safe(_leading_rdn(evidence.source_dn))}", "dim")
             # A rule with one row per principal repeats its explanation: say it once.
             explanation = (

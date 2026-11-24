@@ -112,8 +112,7 @@ class ESC9Check(BaseCheck):
                         "template whose certificates carry no requester SID. An actor with "
                         "write access to an enrollable account's userPrincipalName (or "
                         "dNSHostName) can point it at another identity, enroll, and "
-                        "authenticate as that identity. " + SID_SAN_NOTE + " "
-                        + UNVERIFIED_BINDING_REASON
+                        "authenticate as that identity. " + SID_SAN_NOTE
                     ),
                     remediation=(
                         "Clear CT_FLAG_NO_SECURITY_EXTENSION on the template, and set "

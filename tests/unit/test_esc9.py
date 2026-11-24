@@ -51,7 +51,7 @@ def test_exploitability_is_always_unknown_because_dc_binding_is_not_read(snapsho
     assert "only way to verify this vulnerability exists is to exploit it" in (
         finding.exploitability_reason
     )
-    assert "only way to verify this vulnerability exists is to exploit it" in finding.description
+    assert "only way to verify" not in finding.description
 
 
 def test_fingerprint_is_stable_across_scan_revisions() -> None:

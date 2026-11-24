@@ -72,7 +72,7 @@ def test_http_web_enrollment_with_ntlm_is_exploitable() -> None:
     assert finding.affected_object == "TEST-CA"
     assert finding.exploitability is ExploitabilityStatus.EXPLOITABLE
     assert "ESC1 (domain computers)" in finding.exploitability_reason
-    assert "no account was induced to authenticate" in finding.exploitability_reason
+    assert "No account was induced to authenticate" in finding.exploitability_reason
     assert finding.evidence[0].observed_value == (
         f"{HTTP_URL}: reachable=yes, NTLM=yes, EPA required=n/a (HTTP)"
     )

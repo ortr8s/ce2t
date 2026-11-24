@@ -80,8 +80,13 @@ def test_finding_card_contains_every_section() -> None:
         "Restrict enrollment agent rights.",
     ):
         assert expected in text
-    assert "Current-actor evaluation has not run" not in text
-    assert text.index("Evidence") < text.index("Prerequisites") < text.index("Remediation")
+    assert "Current-actor evaluation has not run" in text
+    assert (
+        text.index("Exploitability Reason")
+        < text.index("Evidence")
+        < text.index("Prerequisites")
+        < text.index("Remediation")
+    )
 
 
 def test_finding_card_omits_empty_prerequisites() -> None:
@@ -132,3 +137,16 @@ def test_finding_card_says_a_repeated_explanation_once() -> None:
     assert output.count("Same as above.") == 2
     # The data keeps every explanation: only the card shortens it.
     assert all(row.explanation == shared for row in rows)
+
+
+def test_finding_card_shows_why_the_status_was_given() -> None:
+    finding = replace(_finding(), exploitability_reason="CA policy requires manual approval")
+    output = _render(finding)
+    assert "CA policy requires manual approval" in output
+    # A section of its own after the description, before the evidence it is drawn from.
+    assert (
+        output.index(finding.description)
+        < output.index("Exploitability Reason")
+        < output.index("CA policy requires manual approval")
+        < output.index("Evidence")
+    )

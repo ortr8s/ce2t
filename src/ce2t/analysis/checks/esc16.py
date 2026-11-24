@@ -97,14 +97,13 @@ class ESC16Check(BaseCheck):
                         + " Because this CA strips the extension CA-wide, nothing "
                         "contradicts a SAN URI SID on any template it publishes. Delivering "
                         "that SAN needs an ESC1-capable template or this CA honouring the "
-                        "SAN request attribute (ESC6). "
+                        "SAN request attribute (ESC6)."
                         if escalates
                         else "The CA disables the requester SID security extension for every "
                         "certificate it issues, but no low-privileged automatic-issuance path "
                         "to an authentication-capable template was found. Any such template "
-                        "published later becomes abusable. "
-                    )
-                    + UNVERIFIED_BINDING_REASON,
+                        "published later becomes abusable."
+                    ),
                     remediation=(
                         f"Remove {SZOID_NTDS_CA_SECURITY_EXT} from DisableExtensionList "
                         "(certutil -config <CA> -setreg policy\\DisableExtensionList "
