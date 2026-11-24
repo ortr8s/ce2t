@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from ce2t.codecs.ca_policy import parse_policy_acl
 from ce2t.models.constants import (
@@ -43,54 +44,76 @@ def ca_service_access(data: bytes, token: frozenset[str], right: int) -> bool | 
     return None if unresolved_allow else False
 
 
-def agent_access(
-    data: bytes,
-    agent_token: frozenset[str],
-    subject_token: frozenset[str],
-    template: str,
-) -> bool | None:
+@dataclass(frozen=True, slots=True)
+class AgentSubjectScope:
+    """Represented subjects an agent token may act for on one template.
+
+    Derived from the enrollment-agent ACL itself: its entries name their subjects, so the
+    scope is a collection result rather than a hypothesis the operator has to supply.
+    """
+
+    unrestricted: bool = False
+    allowed: tuple[str, ...] = ()
+    uncertainties: tuple[str, ...] = ()
+
+    @property
+    def status(self) -> Status:
+        """A named or universal subject permits the path; only an empty scope blocks it."""
+        if self.unrestricted or self.allowed:
+            return Status.EXPLOITABLE
+        return Status.UNKNOWN if self.uncertainties else Status.NOT_EXPLOITABLE
+
+
+def agent_subject_scope(
+    data: bytes, agent_token: frozenset[str], template: str
+) -> AgentSubjectScope:
     entries = parse_policy_acl(data, agents=True)
-    if entries is None:
-        return True
-    uncertain = False
+    if entries is None:  # A null DACL restricts neither the agent nor any subject.
+        return AgentSubjectScope(unrestricted=True)
+    # The first applicable entry decides a subject, so a leading deny survives a later allow.
+    decided: dict[str, bool] = {}
+    # A deny reaches subjects it does not name: every subject when it names a universal SID,
+    # and members of a group SID, whose membership this scope never reads.
+    denies_all = deny_unsettled = False
+    uncertainties: list[str] = []
     for ace in entries:
         if ace.flags & INHERIT_ONLY_ACE:
             continue
         if ace.template and ace.template.casefold() != template.casefold():
             continue
+        applies = ace.sid in agent_token
+        if not applies and not _unresolved_membership(ace.sid, agent_token):
+            continue
+        if not applies:
+            uncertainties.append(f"agent membership of {ace.sid} is not decidable from tokenGroups")
+            deny_unsettled |= not ace.allow
+            continue
         if not ace.subjects:  # Do not invent semantics for an undocumented empty SID array.
-            uncertain = True
+            uncertainties.append("an enrollment-agent entry carries no subject SIDs")
+            deny_unsettled |= not ace.allow
             continue
-        if ace.sid in agent_token and set(ace.subjects) & subject_token:
-            return None if uncertain else ace.allow
-        if _unresolved_membership(ace.sid, agent_token) or any(
-            _unresolved_membership(sid, subject_token) for sid in ace.subjects
-        ):
-            uncertain = True
-    return None if uncertain else False
-
-
-def agent_template_access(
-    data: bytes, agent_token: frozenset[str], template: str
-) -> bool | None:
-    entries = parse_policy_acl(data, agents=True)
-    if entries is None:
-        return True
-    for ace in entries:
-        if ace.flags & INHERIT_ONLY_ACE or (
-            ace.template and ace.template.casefold() != template.casefold()
-        ):
-            continue
-        if ace.sid not in agent_token:
-            if _unresolved_membership(ace.sid, agent_token):
-                return None
-            continue
-        if set(ace.subjects) & {EVERYONE_SID, AUTHENTICATED_USERS_SID}:
-            return ace.allow
-        # Empty/subject-specific scopes cannot establish universal permission
-        # or a universal block without resolving represented users.
-        return None
-    return False
+        for sid in ace.subjects:
+            if sid in decided:
+                continue
+            if ace.allow and denies_all:
+                decided[sid] = False
+            elif ace.allow and deny_unsettled:
+                uncertainties.append(f"allow for {sid} follows a deny that may cover it")
+            else:
+                decided[sid] = ace.allow
+        if not ace.allow:
+            if set(ace.subjects) & {EVERYONE_SID, AUTHENTICATED_USERS_SID}:
+                denies_all = True
+            else:
+                deny_unsettled = True
+    return AgentSubjectScope(
+        # An allowed universal SID widens the scope past the SIDs the ACL happens to name.
+        unrestricted=any(
+            decided.get(sid, False) for sid in (EVERYONE_SID, AUTHENTICATED_USERS_SID)
+        ),
+        allowed=tuple(sorted(sid for sid, allow in decided.items() if allow)),
+        uncertainties=tuple(dict.fromkeys(uncertainties)),
+    )
 
 
 def _unresolved_membership(sid: str, token: frozenset[str]) -> bool:

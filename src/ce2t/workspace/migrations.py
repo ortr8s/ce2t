@@ -316,3 +316,9 @@ CREATE TABLE IF NOT EXISTS artifacts (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
+
+# The ESC3 represented subject is no longer an operator input kept beside a scan: the
+# enrollment-agent ACL names its own subjects, so the scope is derived at analysis time.
+SCHEMA_V13 = """
+DROP TABLE IF EXISTS esc3_verification;
+"""

@@ -395,7 +395,7 @@ class RunCommand(Command):
             f"{len(snapshot.certificate_templates)} template(s), "
             f"{finding_count} finding(s)."
         )
-        for error in snapshot.collection_errors + snapshot.esc3_verification_errors:
+        for error in snapshot.collection_errors:
             self.renderer.warning(f"An issue with data collection has occured : {error}")
         for ca in snapshot.certificate_authorities:
             if ca.service_policy is not None:

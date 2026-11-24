@@ -31,7 +31,6 @@ DEFAULT_CONNECTION_VALUES: dict[str, str] = {
     "CA_TLS_CERT": "",
     "CA_HOST_NAME": "",
     "CA_IP": "",
-    "ESC3_TARGET": "",
 }
 
 # Option name -> (required, description) for `show options`.
@@ -73,10 +72,6 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
     "CA_IP": (
         "no",
         "IP address used to reach the assessed CA. Set it when the CA's name does not resolve.",
-    ),
-    "ESC3_TARGET": (
-        "no",
-        "Account to impersonate in the ESC3 assessment, by sAMAccountName or UPN.",
     ),
 }
 
@@ -279,7 +274,6 @@ class RuntimeContext:
             # Resolved at connect: DC_IP, DC_HOST_NAME and DOMAIN may have been derived.
             connection=self.session_manager.settings,
             credentials=credentials,
-            target_user=self.connection_values["ESC3_TARGET"].strip(),
             ca_server=self.connection_values["CA_HOST_NAME"].strip() or self.ca_host,
             ca_address=self.connection_values["CA_IP"].strip(),
             progress=progress,

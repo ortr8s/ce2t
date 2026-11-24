@@ -29,6 +29,7 @@ from ce2t.workspace.migrations import (
     SCHEMA_V10,
     SCHEMA_V11,
     SCHEMA_V12,
+    SCHEMA_V13,
 )
 from ce2t.workspace.snapshots import SnapshotRecords
 
@@ -175,6 +176,10 @@ class WorkspaceDatabase(
                 self._connection.execute(
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES (12)"
                 )
+                self._connection.executescript(SCHEMA_V13)
+                self._connection.execute(
+                    "INSERT OR IGNORE INTO schema_migrations(version) VALUES (13)"
+                )
                 self._connection.execute(
                     "INSERT OR IGNORE INTO workspace(singleton, name) VALUES (1, ?)",
                     (self.name,),
@@ -211,7 +216,6 @@ class WorkspaceDatabase(
                 self._insert_templates(snapshot)
                 self._insert_publications(snapshot)
                 self._insert_endpoints(snapshot)
-                self._insert_verification(snapshot)
                 self._insert_pki_objects(snapshot)
                 for finding in findings:
                     self._connection.execute(

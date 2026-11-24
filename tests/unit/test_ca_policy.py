@@ -6,8 +6,7 @@ from conftest import DOMAIN_USERS_SID, USER_SID
 from impacket.ldap.ldaptypes import LDAP_SID
 
 from ce2t.analysis.ca_policy_access import (
-    agent_access,
-    agent_template_access,
+    agent_subject_scope,
     ca_enrollment_access,
     ca_service_access,
 )
@@ -19,6 +18,7 @@ from ce2t.models.ca_policy import (
     policy_from_dict,
     policy_to_dict,
 )
+from ce2t.models.finding import ExploitabilityStatus as Status
 from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.ca.policy import CAPolicyReader
 
@@ -78,51 +78,141 @@ def test_ca_service_acl(sd, expected):
     assert ca_enrollment_access(sd, TOKEN) is expected
 
 
+def scope(*rules, template="User", token=None):
+    return agent_subject_scope(descriptor(*rules), token or TOKEN, template)
+
+
 @pytest.mark.parametrize(
-    ("agent", "subjects", "template", "expected"),
+    ("agent", "subjects", "template", "allowed"),
     [
-        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "User", True),
-        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "uSeR", True),
-        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "", True),
-        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "OtherTemplate", False),
-        ("S-1-5-21-111-222-333-1101", [DOMAIN_USERS_SID], "User", False),
-        (DOMAIN_USERS_SID, ["S-1-5-21-111-222-333-1101"], "User", False),
-        ("S-1-5-21-9-9-9-1101", [DOMAIN_USERS_SID], "User", None),
-        (DOMAIN_USERS_SID, ["S-1-5-21-9-9-9-1101"], "User", None),
-        (DOMAIN_USERS_SID, [], "User", None),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "User", (DOMAIN_USERS_SID,)),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "uSeR", (DOMAIN_USERS_SID,)),
+        # An entry without a template name covers every template.
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "", (DOMAIN_USERS_SID,)),
+        (DOMAIN_USERS_SID, [DOMAIN_USERS_SID], "OtherTemplate", ()),
+        ('S-1-5-21-111-222-333-1101', [DOMAIN_USERS_SID], "User", ()),
+        # The represented subject is read out, not matched against a supplied token.
+        (DOMAIN_USERS_SID, ['S-1-5-21-111-222-333-1101'], "User", ('S-1-5-21-111-222-333-1101',)),
     ],
 )
-def test_restrictions_match_all_three_dimensions(agent, subjects, template, expected):
-    sd = descriptor(ace(agent, subjects=subjects, template=template))
-    assert agent_access(sd, TOKEN, TOKEN, "User") is expected
-
-
-def test_restriction_deny_empty_and_null_are_distinct():
-    deny = ace(subjects=[DOMAIN_USERS_SID], allow=False, template="User")
-    allow = ace(subjects=[DOMAIN_USERS_SID], template="User")
-    assert agent_access(descriptor(deny, allow), TOKEN, TOKEN, "User") is False
-    assert agent_access(descriptor(), TOKEN, TOKEN, "User") is False
-    assert agent_access(descriptor(null=True), TOKEN, TOKEN, "User") is True
+def test_scope_reads_subjects_for_the_agent_and_template(agent, subjects, template, allowed):
+    result = scope(ace(agent, subjects=subjects, template=template))
+    assert result.allowed == allowed
+    assert result.uncertainties == ()
 
 
 @pytest.mark.parametrize(
-    ("rules", "expected"),
+    "rules",
     [
-        ([ace(subjects=["S-1-1-0"])], True),
-        ([ace(subjects=["S-1-5-11"])], True),
-        ([ace(subjects=["S-1-1-0"], allow=False)], False),
-        ([ace(subjects=[DOMAIN_USERS_SID])], None),
+        # An agent SID whose membership tokenGroups cannot settle may still apply.
+        [ace('S-1-5-21-9-9-9-1101', subjects=[DOMAIN_USERS_SID], template="User")],
+        # An undocumented empty subject array is not given a meaning.
+        [ace(DOMAIN_USERS_SID, subjects=[], template="User")],
+    ],
+)
+def test_scope_without_a_decidable_subject_is_unknown(rules):
+    result = scope(*rules)
+    assert result.allowed == ()
+    assert result.uncertainties
+    assert result.status is Status.UNKNOWN
+
+
+def test_named_subject_survives_an_undecidable_entry():
+    result = scope(
+        ace('S-1-5-21-9-9-9-1101', subjects=[USER_SID], template="User"),
+        ace(DOMAIN_USERS_SID, subjects=[DOMAIN_USERS_SID], template="User"),
+    )
+    assert result.allowed == (DOMAIN_USERS_SID,)
+    assert result.uncertainties
+    assert result.status is Status.EXPLOITABLE
+
+
+@pytest.mark.parametrize(
+    ("rules", "allowed"),
+    [
+        # The first applicable entry decides a subject, so a leading deny wins.
+        (
+            [
+                ace(subjects=[DOMAIN_USERS_SID], allow=False, template="User"),
+                ace(subjects=[DOMAIN_USERS_SID], template="User"),
+            ],
+            (),
+        ),
+        (
+            [
+                ace(subjects=[DOMAIN_USERS_SID], template="User"),
+                ace(subjects=[DOMAIN_USERS_SID], allow=False, template="User"),
+            ],
+            (DOMAIN_USERS_SID,),
+        ),
+        ([ace(subjects=[USER_SID, DOMAIN_USERS_SID], template="User")],
+         tuple(sorted((USER_SID, DOMAIN_USERS_SID)))),
+        ([ace(subjects=[USER_SID], flags=8, template="User")], ()),
+    ],
+)
+def test_scope_order_decides_each_subject_once(rules, allowed):
+    assert scope(*rules).allowed == allowed
+
+
+@pytest.mark.parametrize(
+    ("rules", "unrestricted"),
+    [
+        ([ace(subjects=["S-1-1-0"], template="User")], True),
+        ([ace(subjects=["S-1-5-11"], template="User")], True),
+        ([ace(subjects=["S-1-1-0"], allow=False, template="User")], False),
+        (
+            [
+                ace(subjects=["S-1-1-0"], allow=False, template="User"),
+                ace(subjects=["S-1-1-0"], template="User"),
+            ],
+            False,
+        ),
         ([ace(subjects=["S-1-1-0"], template="Other")], False),
-        ([ace(subjects=["S-1-1-0"], flags=8)], False),
-        ([ace(subjects=[DOMAIN_USERS_SID], allow=False), ace(subjects=["S-1-1-0"])], None),
-        ([ace(subjects=["S-1-1-0"]), ace(subjects=[DOMAIN_USERS_SID], allow=False)], True),
-        ([ace(subjects=["S-1-1-0"], allow=False), ace(subjects=[DOMAIN_USERS_SID])], False),
-        ([ace("S-1-5-32-555", subjects=["S-1-1-0"])], None),
-        ([ace(subjects=[])], None),
     ],
 )
-def test_target_independent_scope_preserves_order_and_uncertainty(rules, expected):
-    assert agent_template_access(descriptor(*rules), TOKEN, "User") is expected
+def test_universal_subject_widens_the_scope_unless_denied_first(rules, unrestricted):
+    assert scope(*rules).unrestricted is unrestricted
+
+
+REPRESENTED = "S-1-5-21-111-222-333-1106"
+
+
+def test_universal_deny_covers_subjects_it_does_not_name():
+    result = scope(
+        ace(subjects=["S-1-1-0"], allow=False, template="User"),
+        ace(subjects=[REPRESENTED], template="User"),
+    )
+    assert result.allowed == ()
+    assert result.status is Status.NOT_EXPLOITABLE
+
+
+@pytest.mark.parametrize(
+    "deny",
+    [
+        # A group may contain the later subject; tokenGroups of that subject are not read.
+        ace(subjects=[DOMAIN_USERS_SID], allow=False, template="User"),
+        # An agent whose membership is undecidable may be denied this subject.
+        ace("S-1-5-21-9-9-9-1101", subjects=[REPRESENTED], allow=False, template="User"),
+        ace(subjects=[], allow=False, template="User"),
+    ],
+)
+def test_allow_after_an_unsettled_deny_is_not_claimed(deny):
+    result = scope(deny, ace(subjects=[REPRESENTED], template="User"))
+    assert result.allowed == ()
+    assert result.status is Status.UNKNOWN
+
+
+def test_another_agents_entry_leaves_the_scope_settled():
+    result = scope(ace("S-1-5-21-111-222-333-1101", subjects=[], template="User"))
+    assert result.uncertainties == ()
+    assert result.status is Status.NOT_EXPLOITABLE
+
+
+def test_empty_and_null_acl_are_distinct():
+    empty = scope()
+    assert empty.allowed == () and empty.status is Status.NOT_EXPLOITABLE
+    null = agent_subject_scope(descriptor(null=True), TOKEN, "User")
+    assert null.unrestricted is True and null.status is Status.EXPLOITABLE
 
 
 @pytest.mark.parametrize("officers", [False, True])

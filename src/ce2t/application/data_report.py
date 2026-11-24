@@ -150,7 +150,7 @@ class _Report:
             1, "Account Token", sorted(self.principal(sid) for sid in actor.token_sids)
         )
         self.field(1, "Collection Complete", snapshot.complete)
-        errors = snapshot.collection_errors + snapshot.esc3_verification_errors
+        errors = snapshot.collection_errors
         self.field(1, "Collection Errors", list(errors))
 
     def authorities(self) -> None:

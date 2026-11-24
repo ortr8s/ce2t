@@ -69,11 +69,10 @@ workspace's latest scan.
 ## Shell options
 
 Use `unset <OPTION>` to clear an optional value or restore its default, for example
-`unset ESC3_TARGET`. Clear a CA address override with `unset CA_IP` and
-`unset CA_HOST_NAME`. `unset USE_LDAPS` and `unset TLS_VERIFY` restore `true`;
+`unset CA_IP`. Clear the other CA address override with `unset CA_HOST_NAME`. `unset USE_LDAPS` and `unset TLS_VERIFY` restore `true`;
 `unset AUTH_METHOD` restores `password`. Module options revert to their declared
 defaults. LDAP connection/authentication changes take effect on the next `connect`;
-CA overrides and `ESC3_TARGET` take effect on the next `run`.
+CA overrides take effect on the next `run`.
 An explicit `USERNAME` or `DOMAIN` that differs from the authenticated identity
 blocks session-based modules until you reconnect. An unset value uses the session's
 resolved identity. Leaving a module with `back` keeps the connection; selecting a

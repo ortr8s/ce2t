@@ -2,6 +2,7 @@ import json
 from dataclasses import replace
 
 import pytest
+from conftest import DOMAIN_USERS_SID
 from impacket import system_errors
 from test_ca_policy import ace, descriptor
 from test_ca_rrp import PAYLOAD, fake_registry
@@ -15,14 +16,22 @@ from ce2t.transport.ca import rrp_worker as ca_rrp
 from ce2t.transport.ca.policy import CAPolicyReader
 from ce2t.workspace.store import WorkspaceStore
 
+REPRESENTED_SID = "S-1-5-21-111-222-333-1106"
+REPRESENTED_NAME = "target@example.test"
+
 
 def verified_snapshot(**policy_changes):
+    """A collected ESC3 path whose CA policy the parameters vary.
+
+    No represented account is supplied: the assessment derives the permitted subjects
+    from the CA's enrollment-agent ACL, so the fixture only makes one resolvable by name.
+    """
     snapshot = _esc3_snapshot()
-    target = replace(
+    represented = replace(
         snapshot.current_principal,
-        name="target@example.test",
-        sid="S-1-5-21-111-222-333-1106",
-        token_sids=frozenset({"S-1-5-21-111-222-333-1106", "S-1-5-21-111-222-333-513"}),
+        name=REPRESENTED_NAME,
+        sid=REPRESENTED_SID,
+        token_sids=frozenset({REPRESENTED_SID, DOMAIN_USERS_SID}),
     )
     policy = CAServicePolicy(
         security=descriptor(ace()),
@@ -33,10 +42,21 @@ def verified_snapshot(**policy_changes):
     policy = replace(policy, **policy_changes)
     return replace(
         snapshot,
-        esc3_target=target,
+        principals=(*snapshot.principals, represented),
         certificate_authorities=(
             replace(snapshot.certificate_authorities[0], service_policy=policy),
         ),
+    )
+
+
+def restriction(*, subjects=(REPRESENTED_SID,), allow=True, template=None):
+    """An EnrollmentAgentRights entry naming the connected actor as the agent."""
+    snapshot = verified_snapshot()
+    return ace(
+        snapshot.current_principal.sid,
+        subjects=list(subjects),
+        allow=allow,
+        template=snapshot.certificate_templates[1].name if template is None else template,
     )
 
 
@@ -48,21 +68,53 @@ def test_unrestricted_ca_configuration_is_confirmed():
     finding = result(verified_snapshot())
     assert finding.exploitability.value == "exploitable"
     assert finding.confidence == "high"
-    assert "target@example.test" in finding.exploitability_reason
+    assert "restrictions disabled" in finding.exploitability_reason
     assert "issuance and authentication were not attempted" in finding.exploitability_reason
     assert finding.evidence[-1].attribute_name == "CA policy ESC3 configuration assessment"
+    assert "subjects=<any subject>" in finding.evidence[-1].observed_value
+
+
+def test_restricted_ca_names_the_subjects_it_permits():
+    finding = result(
+        verified_snapshot(restrictions_enabled=True, agent_restrictions=descriptor(restriction()))
+    )
+    assert finding.exploitability.value == "exploitable"
+    assert finding.confidence == "high"
+    # The subject is an output of the assessment, not an operator-supplied hypothesis.
+    assert f"{REPRESENTED_NAME} ({REPRESENTED_SID})" in finding.exploitability_reason
+    assert f"subjects={REPRESENTED_NAME} ({REPRESENTED_SID})" in (
+        finding.evidence[-1].observed_value
+    )
+
+
+def test_unresolved_subject_sid_is_still_reported_by_sid():
+    finding = result(
+        verified_snapshot(
+            restrictions_enabled=True,
+            agent_restrictions=descriptor(restriction(subjects=("S-1-5-21-111-222-333-1199",))),
+        )
+    )
+    assert finding.exploitability.value == "exploitable"
+    assert "S-1-5-21-111-222-333-1199" in finding.exploitability_reason
 
 
 @pytest.mark.parametrize(
     ("changes", "status", "reason"),
     [
+        ({}, "exploitable", "restrictions disabled"),
         ({"security": descriptor()}, "not_exploitable", "denies enrollment"),
         ({"security": None}, "unknown", "could not be established"),
         ({"restrictions_enabled": None}, "unknown", "could not be established"),
+        # An empty agent ACL names nobody, so no subject can be represented.
         (
             {"restrictions_enabled": True, "agent_restrictions": descriptor()},
             "not_exploitable",
-            "restrictions block",
+            "no represented subject",
+        ),
+        (
+            {"restrictions_enabled": True, "agent_restrictions": descriptor(null=True)},
+            "exploitable",
+            "any subject",
         ),
         ({"restrictions_enabled": True, "agent_restrictions": b"bad"}, "unknown", "Malformed"),
         ({"restrictions_enabled": True, "agent_restrictions": None}, "unknown", "established"),
@@ -78,70 +130,71 @@ def test_policy_decisions(changes, status, reason):
     assert reason in finding.exploitability_reason
 
 
-def test_restricted_ca_can_still_permit_selected_target():
-    snapshot = verified_snapshot()
-    rule = ace(
-        snapshot.current_principal.sid,
-        subjects=[snapshot.esc3_target.sid],
-        template=snapshot.certificate_templates[1].name,
-    )
-    finding = result(
-        verified_snapshot(restrictions_enabled=True, agent_restrictions=descriptor(rule))
-    )
-    assert finding.exploitability.value == "exploitable"
-
-
 @pytest.mark.parametrize(
-    ("policy_changes", "status"),
+    ("rules", "status", "reason"),
     [
-        ({}, "exploitable"),
-        ({"security": descriptor()}, "not_exploitable"),
-        ({"security": None}, "unknown"),
-        ({"request_disposition": 0x101}, "not_exploitable"),
-        ({"policy_module": "Custom.Policy"}, "unknown"),
-        ({"restrictions_enabled": True, "agent_restrictions": descriptor()}, "not_exploitable"),
+        # A leading deny decides the subject before the later allow is read.
         (
-            {"restrictions_enabled": True, "agent_restrictions": descriptor(null=True)},
-            "exploitable",
+            (restriction(allow=False), restriction()),
+            "not_exploitable",
+            "no represented subject",
         ),
-        ({"restrictions_enabled": True, "agent_restrictions": b"bad"}, "unknown"),
-        ({"restrictions_enabled": None}, "unknown"),
+        ((restriction(), restriction(allow=False)), "exploitable", REPRESENTED_NAME),
+        # Another template's entry does not widen this path.
+        ((restriction(template="Unrelated"),), "not_exploitable", "no represented subject"),
+        # An entry without subject SIDs is not given a meaning.
+        ((restriction(subjects=()),), "unknown", "carries no subject SIDs"),
+        # A deny on a universal SID reaches the subject the later allow names.
+        (
+            (restriction(subjects=("S-1-1-0",), allow=False), restriction()),
+            "not_exploitable",
+            "no represented subject",
+        ),
+        # A deny on a group may reach it; membership of that subject is not read.
+        (
+            (restriction(subjects=(DOMAIN_USERS_SID,), allow=False), restriction()),
+            "unknown",
+            "follows a deny that may cover it",
+        ),
     ],
 )
-def test_automatic_scan_evaluates_ca_without_represented_user(policy_changes, status):
-    snapshot = replace(verified_snapshot(**policy_changes), esc3_target=None)
-    finding = result(snapshot)
-    assert finding.exploitability.value == status
-    assert "template/CA configuration assessment" in finding.exploitability_reason
-    assert "individual represented-user attributes and eligibility were not assessed" in (
-        finding.exploitability_reason
+def test_derived_scope_respects_order_template_and_uncertainty(rules, status, reason):
+    finding = result(
+        verified_snapshot(restrictions_enabled=True, agent_restrictions=descriptor(*rules))
     )
-    assert "verify esc3" not in finding.exploitability_reason
-    assert "set ESC3_TARGET" not in finding.exploitability_reason
+    assert finding.exploitability.value == status
+    assert reason in finding.exploitability_reason
 
 
-def test_automatic_scan_does_not_invent_missing_target_attributes():
-    snapshot = replace(verified_snapshot(), esc3_target=None)
+def test_incomplete_collection_stays_unknown():
+    snapshot = verified_snapshot()
+    assert result(snapshot).exploitability.value == "exploitable"
+    finding = result(replace(snapshot, complete=False))
+    assert finding.exploitability.value == "unknown"
+    assert "recollect before verification" in finding.exploitability_reason
+
+
+def test_multiple_required_signatures_stay_unknown():
+    snapshot = verified_snapshot()
+    source, target = snapshot.certificate_templates
+    target = replace(target, authorized_signatures_required=2)
+    finding = result(replace(snapshot, certificate_templates=(source, target)))
+    assert finding.exploitability.value == "unknown"
+    assert "multiple authorized signatures" in finding.exploitability_reason
+
+
+def test_target_subject_flags_no_longer_block_the_assessment():
+    """Attribute eligibility belongs to one account, so it is checked at request time."""
+    snapshot = verified_snapshot()
     source, target = snapshot.certificate_templates
     snapshot = replace(
         snapshot, certificate_templates=(source, replace(target, name_flags=0x04000000))
     )
     finding = result(snapshot)
     assert finding.exploitability.value == "exploitable"
-    assert "attributes and eligibility were not assessed" in finding.exploitability_reason
-    assert finding.confidence == "medium"
-
-
-def test_automatic_restricted_scope_never_assumes_a_specific_user_is_allowed():
-    snapshot = verified_snapshot()
-    rule = ace(snapshot.current_principal.sid, subjects=[snapshot.esc3_target.sid])
-    snapshot = replace(
-        verified_snapshot(restrictions_enabled=True, agent_restrictions=descriptor(rule)),
-        esc3_target=None,
+    assert "attribute eligibility is checked when the request is made" in (
+        finding.exploitability_reason
     )
-    finding = result(snapshot)
-    assert finding.exploitability.value == "unknown"
-    assert "subject-specific" in finding.exploitability_reason
 
 
 def test_multiple_ca_aggregation_permit_beats_deny_unknown_beats_all_denied():
@@ -173,53 +226,24 @@ def test_multiple_ca_aggregation_permit_beats_deny_unknown_beats_all_denied():
     assert result(snapshot).exploitability.value == "exploitable"
 
 
-def test_unrestricted_path_needs_no_target_but_incomplete_token_stays_unknown():
-    snapshot = verified_snapshot()
-    assert result(replace(snapshot, esc3_target=None)).exploitability.value == "exploitable"
-    assert (
-        result(
-            replace(snapshot, esc3_verification_errors=("tokenGroups unavailable",))
-        ).exploitability.value
-        == "unknown"
-    )
-    assert result(replace(snapshot, complete=False)).exploitability.value == "unknown"
-
-
-def test_target_required_mail_attribute_and_multiple_signatures():
-    snapshot = verified_snapshot()
-    source, target = snapshot.certificate_templates
-    target = replace(target, name_flags=0x04000000)
-    snapshot = replace(snapshot, certificate_templates=(source, target))
-    assert "mail" in result(snapshot).exploitability_reason
-    assert result(snapshot).exploitability.value == "not_exploitable"
-    snapshot = replace(snapshot, esc3_target_attributes=(("mail", "target@example.test"),))
-    assert result(snapshot).exploitability.value == "exploitable"
-    target = replace(target, authorized_signatures_required=2)
-    assert (
-        result(replace(snapshot, certificate_templates=(source, target))).exploitability.value
-        == "unknown"
-    )
-
-
 def test_verification_survives_sqlite_and_offline_reanalysis(tmp_path):
-    snapshot = verified_snapshot()
-    snapshot = replace(snapshot, esc3_target_attributes=(("mail", "target@example.test"),))
+    snapshot = verified_snapshot(
+        restrictions_enabled=True, agent_restrictions=descriptor(restriction())
+    )
     db = WorkspaceStore(tmp_path).open("verified")
     try:
         findings = ESCAnalyzer().analyze(snapshot)
-        db.save_assessment(snapshot, findings, "verify/esc3")
+        db.save_assessment(snapshot, findings, "scan/all")
         loaded = db.latest_snapshot()
         # SQLite sorts template records, while the fixture is in source/target order.
-        assert loaded.esc3_target == snapshot.esc3_target
-        assert loaded.esc3_target_attributes == snapshot.esc3_target_attributes
         assert loaded.certificate_authorities == snapshot.certificate_authorities
         assert ESCAnalyzer().analyze(loaded) == findings
         assert db.active_findings() == findings
+        assert REPRESENTED_NAME in findings[0].exploitability_reason
     finally:
         db.close()
 
 
-@pytest.mark.parametrize("selected_target", [False, True])
 @pytest.mark.parametrize(
     ("changes", "status"),
     [
@@ -232,7 +256,7 @@ def test_verification_survives_sqlite_and_offline_reanalysis(tmp_path):
     ],
 )
 def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
-    monkeypatch, tmp_path, changes, status, selected_target
+    monkeypatch, tmp_path, changes, status
 ):
     fake_registry(monkeypatch, {
         "EnrollmentAgentRights": ca_rrp.rrp.DCERPCSessionError(
@@ -258,7 +282,6 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
     assert dict(policy.field_sources)["restrictions_enabled"] == "RRP"
     snapshot = replace(
         snapshot,
-        esc3_target=snapshot.esc3_target if selected_target else None,
         certificate_authorities=(replace(ca, service_policy=replace(policy, **changes)),),
     )
     finding = result(snapshot)

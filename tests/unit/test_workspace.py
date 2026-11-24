@@ -208,7 +208,13 @@ def test_existing_v1_workspace_is_migrated_additively(tmp_path: Path) -> None:
                 "SELECT name FROM sqlite_master "
                 "WHERE type = 'table' AND name = 'directory_modifications'"
             ).fetchone()
-            assert versions == [(n,) for n in range(1, 13)]
+            verification_table = migrated.execute(
+                "SELECT name FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'esc3_verification'"
+            ).fetchone()
+            assert versions == [(n,) for n in range(1, 14)]
+            # v13 drops the table that held the operator-supplied ESC3 subject.
+            assert verification_table is None
             assert endpoint_table == ("enrollment_endpoints",)
             assert modification_table == ("directory_modifications",)
             columns = migrated.execute(

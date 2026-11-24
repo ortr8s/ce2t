@@ -64,7 +64,8 @@ def test_arguments_are_not_completed_with_command_names(shell) -> None:
 
 def test_set_and_unset_complete_option_names_and_replace_typed_prefix(shell) -> None:
     assert complete(shell, "set dc_") == [("DC_IP", -3), ("DC_HOST_NAME", -3)]
-    assert "ESC3_TARGET" in texts(shell, "unset ")
+    assert "ESC3_TARGET" not in texts(shell, "unset ")
+    assert "CA_HOST_NAME" in texts(shell, "unset ")
     assert "TEMPLATE" not in texts(shell, "set ")
 
 

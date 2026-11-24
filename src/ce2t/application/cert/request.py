@@ -17,6 +17,7 @@ from ce2t.application.outputs import (
     output_pfx_password,
     require_creatable,
 )
+from ce2t.application.represented_account import represented_account_warnings
 from ce2t.codecs.certificate import (
     CertificateMapping,
     InvalidSidError,
@@ -131,6 +132,11 @@ class CertRequestService:
             authority, template, upn, requested_sid, sid_uri, channel, policies,
             requester, agent, protocol, subject, output, principal,
         ) = self._options(context)
+        if agent is not None:
+            # Said before anything is claimed or sent: the represented account, not the
+            # enrollment-agent ACL, decides whether the target template can build a subject.
+            for warning in represented_account_warnings(context, template, requester):
+                context.progress(f"[WARNING]: {warning}")
 
         # Claim the output before enrolling: if the key could not be saved afterwards it
         # would be lost, while the CA keeps the issuance on record.

@@ -6,7 +6,6 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from ce2t.codecs.ca_policy import parse_policy_acl
-from ce2t.enumeration.normalization import string_value
 from ce2t.enumeration.principal_resolver import PrincipalResolver
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CollectionSnapshot, EndpointProtocol, EnrollmentEndpoint
@@ -32,14 +31,11 @@ class CAAssessmentCollector:
         domain: str,
         credentials: CredentialMaterial,
         *,
-        target_user: str = "",
         ca_server: str = "",
         ca_address: str = "",
         progress: Callable[[str], None] = lambda _: None,
     ) -> CollectionSnapshot:
         addresses = _ca_addresses(snapshot, ca_server, ca_address)
-        if target_user:
-            snapshot = self._resolve_target(snapshot, directory, target_user)
         authorities = []
         for ca in snapshot.certificate_authorities:
             progress(f"Reading CA policy: {ca.name} ({ca.dns_host_name}); RPC with RRP recovery")
@@ -142,37 +138,6 @@ class CAAssessmentCollector:
             principals=tuple(principals[sid] for sid in sorted(principals)),
             collection_errors=snapshot.collection_errors + errors,
             complete=snapshot.complete and not errors,
-        )
-
-    @staticmethod
-    def _resolve_target(
-        snapshot: CollectionSnapshot,
-        directory: DirectoryTransport,
-        username: str,
-    ) -> CollectionSnapshot:
-        resolver = PrincipalResolver(directory, snapshot.domain)
-        target, target_errors = resolver.resolve_current(username)
-        errors = list(target_errors)
-        attributes = ("mail", "dNSHostName", "userPrincipalName", "cn")
-        entries = directory.search(
-            target.distinguished_name, "(objectClass=*)", attributes, scope="BASE"
-        )
-        if len(entries) != 1:
-            raise ConfigurationError("Target account attributes could not be read")
-        # Empty tokenGroups can mean access denied/omitted, not an empty group token.
-        for principal in (snapshot.current_principal, target):
-            token = directory.search(
-                principal.distinguished_name, "(objectClass=*)", ["tokenGroups"], scope="BASE"
-            )
-            if len(token) != 1 or not token[0].raw_values("tokenGroups"):
-                errors.append(f"Complete tokenGroups unavailable for {principal.name}")
-        return replace(
-            snapshot,
-            esc3_target=target,
-            esc3_target_attributes=tuple(
-                (name, string_value(entries[0].value(name))) for name in attributes
-            ),
-            esc3_verification_errors=tuple(errors),
         )
 
 

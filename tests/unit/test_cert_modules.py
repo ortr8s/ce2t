@@ -29,11 +29,13 @@ from ce2t.models.certificate import (
 from ce2t.models.constants import (
     APPLICATION_POLICY_EXTENSION_OID,
     CLIENT_AUTH_OID,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_UPN,
     DEFAULT_RSA_KEY_SIZE,
     PKINIT_CLIENT_AUTH_OID,
 )
 from ce2t.transport.auth import ConnectionSettings, CredentialMaterial
 from ce2t.transport.cert_auth import SchannelSession
+from ce2t.transport.interfaces import RawDirectoryEntry
 from ce2t.workspace.store import WorkspaceStore
 
 SETTINGS = ConnectionSettings(
@@ -827,6 +829,28 @@ def _agent_pfx(tmp_path: Path) -> Path:
     return path
 
 
+class _AccountWithoutUpn:
+    """A directory whose represented account carries none of the subject attributes."""
+
+    connected = True
+    security_summary = "fixture"
+
+    def connect(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+    def search(self, base, ldap_filter, attributes, *, scope="SUBTREE"):
+        return [
+            RawDirectoryEntry(
+                dn="CN=Administrator,CN=Users,DC=example,DC=test",
+                attributes={},
+                raw_attributes={},
+            )
+        ]
+
+
 def test_on_behalf_of_submits_an_agent_signed_request(tmp_path: Path) -> None:
     output = tmp_path / "target.pfx"
     enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=11))
@@ -845,6 +869,50 @@ def test_on_behalf_of_submits_an_agent_signed_request(tmp_path: Path) -> None:
     # What reached the CA is the CMC wrapper, not the bare PKCS#10 the service built.
     assert inner_request(enroller.calls[0]["csr"]) is not None
     assert output.exists()
+
+
+def test_on_behalf_of_warns_when_the_represented_account_lacks_a_required_attribute(
+    tmp_path: Path,
+) -> None:
+    """The warning is advisory: the CA, not this tool, decides the request."""
+    output = tmp_path / "target.pfx"
+    enroller = FakeEnroller(EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=12))
+    snapshot = snapshot_factory()
+    snapshot = replace(
+        snapshot,
+        certificate_templates=(
+            replace(snapshot.certificate_templates[0], name_flags=CT_FLAG_SUBJECT_ALT_REQUIRE_UPN),
+        ),
+    )
+    workspace = WorkspaceStore(tmp_path / "ws").open("lab")
+    workspace.save_assessment(snapshot, [], "scan/all")
+    said: list[str] = []
+    context = ModuleRunContext(
+        directory=_AccountWithoutUpn(),
+        domain="example.test",
+        username="operator@example.test",
+        workspace=workspace,
+        values={"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(output),
+                "ON_BEHALF_OF": "EXAMPLE\\administrator",
+                "AGENT_PFX": str(_agent_pfx(tmp_path)),
+                "AGENT_PFX_PASSWORD": AGENT_PASSPHRASE},
+        connection=SETTINGS,
+        credentials=CredentialMaterial("operator@example.test", "secret"),
+        progress=said.append,
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.status == "ok"
+    warning = next(line for line in said if line.startswith("[WARNING]:"))
+    assert "administrator has no userPrincipalName" in warning
+    # The warning is said before the request is built, not after the CA answered.
+    assert said.index(warning) < next(
+        index for index, line in enumerate(said) if line.startswith("Requesting")
+    )
+    assert enroller.calls
 
 
 @pytest.mark.parametrize(

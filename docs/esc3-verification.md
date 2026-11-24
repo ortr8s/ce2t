@@ -10,18 +10,22 @@ run
 `connect` selects the only published CA or asks for one when several are present;
 `CA_HOST_NAME` can select it explicitly. `run` collects that CA and reads its policy with the
 connected account's credentials. No second password prompt, separate
-command, or target-user setting is needed. It evaluates the connected actor's
+command, or represented-user setting is needed. It evaluates the connected actor's
 source/target template enrollment, shared CA permissions, enrollment-agent scope,
 and issuance policy. Permissive configuration is reported automatically; known
-blocks are reported with reasons. Subject-specific or unresolved restrictions
-remain `unknown` without evidence establishing access for a represented user.
-The automatic result describes template/CA exposure, not successful impersonation
-of any particular account.
+blocks are reported with reasons.
 
-Optionally, `ESC3_TARGET` accepts a sAMAccountName or UPN to refine the assessment
-for one represented user, including required account attributes and user/group
-restrictions. This never requires that user's credentials. `unset ESC3_TARGET`
-restores the default assessment without a selected user.
+The represented subjects are read out of the CA's `EnrollmentAgentRights` ACL rather
+than supplied by the operator: each entry names the agents it covers and the subject
+SIDs they may act for, so the assessment reports which subjects the connected actor
+may represent on the target template. Restrictions that are disabled or absent leave
+that scope unbounded, which is reported as any subject. A deny is applied to the subjects it reaches without naming them: one on `Everyone`
+or `Authenticated Users` blocks every later allow, and one on any other SID, which may be
+a group, leaves a later allow `unknown`, because the represented subject's membership is
+not read. The scope also stays `unknown` for an entry carrying no subject SIDs, or an
+agent SID whose membership `tokenGroups` cannot decide. A permitted path names
+the subjects it was established for; it still describes configuration, not successful
+impersonation of any account.
 
 When DNS cannot resolve the CA, optionally set both address overrides:
 
@@ -107,8 +111,8 @@ GSSAPI installation or `krb5.conf` is needed. HTTP endpoint probing skips
 authenticated HTTPS EPA checks under Kerberos,
 so that part of the evidence may remain unknown.
 
-Results are scoped to the connected actor, source/target templates, and shared
-issuing CA; an optional represented user further narrows the assessment:
+Results are scoped to the connected actor, source/target templates, shared
+issuing CA, and the represented subjects the CA policy names:
 
 - `exploitable`: the checked configuration permits this ESC3 path.
 - `not_exploitable`: a checked requirement blocks this specific path, with a reason.
@@ -117,8 +121,10 @@ issuing CA; an optional represented user further narrows the assessment:
 One permitting shared CA is sufficient; a blocked CA does not hide another unknown
 or permitting path. Access denied is never interpreted as restrictions disabled.
 Multiple required signatures, custom policy modules, unsupported ACEs/generic CA
-rights, and unresolved CA-local group membership remain unknown. Required target
-email/UPN/DNS/CN attributes are checked when a represented user is selected.
+rights, and unresolved CA-local group membership remain unknown. Required subject
+email/UPN/DNS/CN attributes belong to one concrete account rather than to the
+configuration, so they are checked when `cert/request` names that account in
+`ON_BEHALF_OF`; a gap is reported there as a warning, not as a scan verdict.
 Missing evidence is not proof that the
 whole CA or domain is safe.
 

@@ -20,7 +20,6 @@ class ScanAllModule(BaseModule):
             context.workspace,
             self.name,
             credentials=context.credentials,
-            target_user=context.target_user,
             ca_server=context.ca_server,
             ca_address=context.ca_address,
             progress=context.progress,

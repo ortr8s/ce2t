@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 
@@ -159,25 +158,6 @@ class SnapshotRecords:
                         json.dumps(policy_to_dict(authority.service_policy)),
                     ),
                 )
-
-    def _insert_verification(self, snapshot: CollectionSnapshot) -> None:
-        target = None
-        if snapshot.esc3_target is not None:
-            target = asdict(snapshot.esc3_target)
-            target["token_sids"] = sorted(snapshot.esc3_target.token_sids)
-        self._connection.execute(
-            """
-            INSERT INTO esc3_verification(
-                scan_id, target_json, attributes_json, errors_json
-            ) VALUES (?, ?, ?, ?)
-            """,
-            (
-                snapshot.scan_id,
-                json.dumps(target),
-                json.dumps(snapshot.esc3_target_attributes),
-                json.dumps(snapshot.esc3_verification_errors),
-            ),
-        )
 
     def _insert_pki_objects(self, snapshot: CollectionSnapshot) -> None:
         for item in snapshot.pki_objects:
@@ -355,22 +335,6 @@ class SnapshotRecords:
         )
         endpoints = self._load_endpoints(scan_id)
         pki_objects = self._load_pki_objects(scan_id)
-        verification = self._connection.execute(
-            "SELECT target_json, attributes_json, errors_json FROM esc3_verification "
-            "WHERE scan_id = ?",
-            (scan_id,),
-        ).fetchone()
-        target = None
-        attributes: tuple[tuple[str, str], ...] = ()
-        verification_errors: tuple[str, ...] = ()
-        if verification:
-            payload = json.loads(verification[0])
-            if payload:
-                payload["token_sids"] = frozenset(payload["token_sids"])
-                payload["principal_type"] = PrincipalType(payload["principal_type"])
-                target = Principal(**payload)
-            attributes = tuple((str(k), str(v)) for k, v in json.loads(verification[1]))
-            verification_errors = tuple(json.loads(verification[2]))
         errors = list(json.loads(scan[6]))
         descriptors = [item.security_descriptor for item in authorities]
         descriptors.extend(item.security_descriptor for item in templates)
@@ -389,9 +353,6 @@ class SnapshotRecords:
             principals=principals,
             enrollment_endpoints=endpoints,
             collection_errors=tuple(errors),
-            esc3_target=target,
-            esc3_target_attributes=attributes,
-            esc3_verification_errors=verification_errors,
             pki_objects=pki_objects,
         )
 

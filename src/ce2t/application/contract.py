@@ -38,7 +38,6 @@ class ModuleRunContext:
     values: Mapping[str, str] = field(default_factory=dict, repr=False)
     connection: ConnectionSettings | None = None
     credentials: CredentialMaterial | None = field(default=None, repr=False)
-    target_user: str = ""
     ca_server: str = ""
     ca_address: str = ""
     progress: Callable[[str], None] = field(default=lambda _: None, repr=False)

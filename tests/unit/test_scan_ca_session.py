@@ -19,11 +19,8 @@ from ce2t.transport.auth import CredentialMaterial
 from ce2t.transport.ca.policy import CAPolicyReader
 
 
-@pytest.mark.parametrize("selected_target", ["", "target@example.test"])
-def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path, selected_target):
+def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path):
     snapshot = verified_snapshot()
-    if not selected_target:
-        snapshot = replace(snapshot, esc3_target=None)
     snapshot = replace(
         snapshot,
         current_principal=replace(snapshot.current_principal, name="operator@example.test"),
@@ -32,13 +29,6 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
     monkeypatch.setattr(
         "ce2t.application.scan.all.DataCollector.collect_all", lambda _: snapshot
     )
-    targets = []
-
-    def resolve(self, collected, directory, target):
-        targets.append(target)
-        return collected
-
-    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", resolve)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
     monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
     reads = []
@@ -65,7 +55,6 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
         DC_HOST_NAME="dc.example.test",
         DOMAIN="example.test",
         USERNAME="operator@example.test",
-        ESC3_TARGET=selected_target,
     )
     try:
         shell.dispatch("connect")
@@ -73,14 +62,12 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
         shell.dispatch("run")
         shell.dispatch("run")
         assert len(prompts) == 1
-        assert targets == (["target@example.test"] * 2 if selected_target else [])
         assert len(reads) == 2
         assert all(c.secret == "" for c, _, _ in reads)
         assert all(name == "operator@example.test" for _, name, _ in reads)
         assert all(address == "" for _, _, address in reads)
         loaded = context.workspace.latest_snapshot()
         assert loaded.current_principal == snapshot.current_principal
-        assert loaded.esc3_target == snapshot.esc3_target
         assert loaded.certificate_authorities[0].service_policy.reader_identity == (
             "operator@example.test"
         )
@@ -123,16 +110,12 @@ def test_one_login_reuses_credentials_and_preserves_actor(monkeypatch, tmp_path,
     assert not any(b"temporary-secret" in p.read_bytes() for p in tmp_path.rglob("*.sqlite*"))
 
 
-@pytest.mark.parametrize("with_target", [False, True])
 @pytest.mark.parametrize("readable", [False, True])
-def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, with_target, readable):
+def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, readable):
     snapshot = verified_snapshot()
-    if not with_target:
-        snapshot = replace(snapshot, esc3_target=None)
     monkeypatch.setattr(
         "ce2t.application.scan.all.DataCollector.collect_all", lambda _: snapshot
     )
-    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
     monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
     calls = []
@@ -156,15 +139,12 @@ def test_scan_collects_policy_and_preserves_unknowns(monkeypatch, tmp_path, with
             context.workspace,
             "scan/all",
             credentials=credentials,
-            target_user="target" if with_target else "",
             ca_server=snapshot.certificate_authorities[0].dns_host_name,
             ca_address="192.0.2.50",
         )
         assert calls == ["192.0.2.50"]
         assert credentials.secret == ""
         assert result.findings[0].exploitability.value == ("exploitable" if readable else "unknown")
-        if not with_target:
-            assert "set ESC3_TARGET" not in result.findings[0].exploitability_reason
         loaded = context.workspace.latest_snapshot()
         assert loaded.certificate_authorities[0].service_policy.errors == (
             () if readable else ("CA policy access denied",)
@@ -306,7 +286,6 @@ def test_run_asks_before_mixing_domains_in_one_workspace(
         return snapshot
 
     monkeypatch.setattr("ce2t.application.scan.all.DataCollector.collect_all", collect_all)
-    monkeypatch.setattr(CAAssessmentCollector, "_resolve_target", lambda self, s, d, u: s)
     monkeypatch.setattr(CAAssessmentCollector, "_resolve_ca_trustees", lambda self, s, d: s)
     monkeypatch.setattr(CAAssessmentCollector, "_probe_endpoints", lambda self, s, *args: s)
     monkeypatch.setattr(CAPolicyReader, "collect", lambda self, ca, *a, **k: ca.service_policy)
