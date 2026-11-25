@@ -294,7 +294,7 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
     assert observation.observed_value == "absent\nsource=RRP\nstatus=0x00000002"
     assert "value absent via RRP" in observation.explanation
     # Every field came over RRP, so the transport is named once.
-    assert "sources=RRP (all fields)" in finding.evidence[-1].observed_value
+    assert "sources=RRP (every collected field)" in finding.evidence[-1].observed_value
     assert "collection_errors=GetOfficerRights access denied" in (
         finding.evidence[-1].observed_value
     )
@@ -359,3 +359,17 @@ def test_card_states_the_ca_decision_once():
     card = output.getvalue()
     assert card.count("CA enrollment permitted. Enrollment-agent restrictions disabled") == 1
     assert card.count("GetCASecurity unavailable") == 1
+
+
+def test_universal_allow_names_the_denied_group():
+    rules = (
+        restriction(subjects=("S-1-5-21-111-222-333-512",), allow=False),
+        restriction(subjects=("S-1-1-0",)),
+    )
+    finding = result(
+        verified_snapshot(restrictions_enabled=True, agent_restrictions=descriptor(*rules))
+    )
+    assert finding.exploitability.value == "exploitable"
+    assert "any subject except members of: S-1-5-21-111-222-333-512" in (
+        finding.exploitability_reason
+    )

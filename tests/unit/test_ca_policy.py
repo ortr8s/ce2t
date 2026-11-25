@@ -497,3 +497,24 @@ def test_csra_multi_string_rejects_other_variant_types():
 
     with pytest.raises(ValueError):
         string_list({"vt": 3})
+
+
+DOMAIN_ADMINS = "S-1-5-21-111-222-333-512"
+
+
+def test_universal_allow_survives_a_group_deny_except_for_its_members():
+    result = scope(
+        ace(subjects=[DOMAIN_ADMINS], allow=False, template="User"),
+        ace(subjects=["S-1-1-0"], template="User"),
+        ace(subjects=[REPRESENTED], allow=False, template="User"),
+    )
+    assert result.status is Status.EXPLOITABLE
+    assert result.except_members_of == (DOMAIN_ADMINS,)
+
+
+def test_universal_allow_after_a_possibly_universal_deny_is_not_claimed():
+    result = scope(
+        ace("S-1-5-21-9-9-9-1101", subjects=["S-1-1-0"], allow=False, template="User"),
+        ace(subjects=["S-1-1-0"], template="User"),
+    )
+    assert result.status is Status.UNKNOWN
