@@ -46,7 +46,7 @@ set DC_HOST_NAME <dc-fqdn>
 set DOMAIN <domain-fqdn>
 set USERNAME <user-upn-or-samaccountname>
 set USE_LDAPS true
-set CA_TLS_CERT <trusted-ca-pem>
+set TLS_CA_CERT <trusted-ca-pem>
 connect
 use scan/all
 run
@@ -54,7 +54,7 @@ findings
 show finding <id>
 ```
 
-Replace the placeholders before running these commands. `CA_TLS_CERT` is optional
+Replace the placeholders before running these commands. `TLS_CA_CERT` is optional
 if the DC certificate is already trusted by the system store. `DOMAIN` can be
 discovered from RootDSE, and `DC_IP` can be resolved from `DC_HOST_NAME`.
 

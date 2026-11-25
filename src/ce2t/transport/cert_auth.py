@@ -191,7 +191,7 @@ def _schannel_error(exc: Exception) -> str:
         (("unable to get local issuer certificate", "unable to verify the first certificate",
           "unable to verify first certificate", "self-signed certificate",
           "self signed certificate"),
-         "The DC TLS certificate chain is not trusted. Set CA_TLS_CERT to a PEM file "
+         "The DC TLS certificate chain is not trusted. Set TLS_CA_CERT to a PEM file "
          "containing the trusted issuing CA chain."),
         (("doesn't match any name", "hostname mismatch", "ip address mismatch"),
          "The DC TLS certificate name does not match. Check DC_HOST_NAME."),
@@ -199,7 +199,7 @@ def _schannel_error(exc: Exception) -> str:
          "A certificate in the DC TLS chain is outside its validity period. "
          "Check the certificates and local clock."),
         (("certificate_verify_failed",),
-         "DC TLS certificate verification failed. Check CA_TLS_CERT, DC_HOST_NAME "
+         "DC TLS certificate verification failed. Check TLS_CA_CERT, DC_HOST_NAME "
          "and the certificate chain."),
         (("connection refused",),
          "The LDAPS connection was refused. Check DC_IP and port 636."),

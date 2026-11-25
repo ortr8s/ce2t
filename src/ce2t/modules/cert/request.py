@@ -14,7 +14,10 @@ class CertRequestModule(BaseModule):
     options = (
         ModuleOption(
             name="FINDING_ID",
-            description="ID of a stored ESC1 or ESC15 finding. Fills CA and TEMPLATE from it.",
+            description=(
+                "ID of a stored ESC1 or ESC15 finding. Fills CA and TEMPLATE from it, and for "
+                "ESC15 also APPLICATION_POLICIES."
+            ),
         ),
         ModuleOption(
             name="CA",

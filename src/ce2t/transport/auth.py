@@ -66,4 +66,4 @@ class ConnectionSettings:
         if missing:
             raise ConfigurationError(f"Missing connection settings: {', '.join(missing)}")
         if self.use_ldaps and self.ca_file is not None and not self.ca_file.is_file():
-            raise ConfigurationError("Configured CA_TLS_CERT does not exist or is not a file")
+            raise ConfigurationError("Configured TLS_CA_CERT does not exist or is not a file")

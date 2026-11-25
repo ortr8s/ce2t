@@ -57,7 +57,7 @@ def test_first_word_completes_commands_case_insensitively(shell) -> None:
 
 
 def test_arguments_are_not_completed_with_command_names(shell) -> None:
-    assert texts(shell, "set c") == ["CA_TLS_CERT", "CA_HOST_NAME", "CA_IP"]
+    assert texts(shell, "set c") == ["CA_HOST_NAME", "CA_IP"]
     assert texts(shell, "run ") == []
     assert texts(shell, "set DC_IP 1") == []
 
@@ -72,7 +72,7 @@ def test_set_and_unset_complete_option_names_and_replace_typed_prefix(shell) -> 
 def test_selected_module_options_are_completed(shell) -> None:
     shell.context.select_module("exploit/test")
 
-    assert texts(shell, "set T") == ["TLS_VERIFY", "TEMPLATE"]
+    assert texts(shell, "set T") == ["TLS_VERIFY", "TLS_CA_CERT", "TEMPLATE"]
 
 
 @pytest.mark.parametrize(

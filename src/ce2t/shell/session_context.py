@@ -28,7 +28,7 @@ DEFAULT_CONNECTION_VALUES: dict[str, str] = {
     "AUTH_METHOD": "password",
     "USE_LDAPS": "true",
     "TLS_VERIFY": "true",
-    "CA_TLS_CERT": "",
+    "TLS_CA_CERT": "",
     "CA_HOST_NAME": "",
     "CA_IP": "",
 }
@@ -60,7 +60,7 @@ CONNECTION_OPTION_HELP: dict[str, tuple[str, str]] = {
         "no",
         "true: validate the LDAPS certificate and host name. false: accept any certificate.",
     ),
-    "CA_TLS_CERT": (
+    "TLS_CA_CERT": (
         "no",
         "PEM file of CA certificates trusted for LDAPS. Replaces the system store.",
     ),
@@ -207,7 +207,7 @@ class RuntimeContext:
     def connection_settings(self) -> ConnectionSettings:
         use_ldaps = _boolean_option("USE_LDAPS", self.connection_values["USE_LDAPS"])
         verify_tls = _boolean_option("TLS_VERIFY", self.connection_values["TLS_VERIFY"])
-        ca_value = self.connection_values["CA_TLS_CERT"].strip()
+        ca_value = self.connection_values["TLS_CA_CERT"].strip()
         return ConnectionSettings(
             dc_ip=self.connection_values["DC_IP"].strip(),
             dc_host_name=self.connection_values["DC_HOST_NAME"].strip(),

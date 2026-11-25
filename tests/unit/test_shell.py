@@ -226,7 +226,7 @@ def test_show_options_marks_required_and_optional_settings(tmp_path: Path) -> No
         }
         assert rows["DC_IP"] == rows["DC_HOST_NAME"] == "one of"
         assert rows["USERNAME"] == "unless kerberos"
-        assert rows["DOMAIN"] == rows["CA_TLS_CERT"] == rows["CA_IP"] == "no"
+        assert rows["DOMAIN"] == rows["TLS_CA_CERT"] == rows["CA_IP"] == "no"
         assert not {"TARGET", "SERVER_NAME", "CA_FILE", "CA_TARGET"} & rows.keys()
     finally:
         context.close()
@@ -404,8 +404,8 @@ def _connect_shell(tmp_path: Path, secret: str):
         (("unset DC_IP",), "Set DC_IP or DC_HOST_NAME"),
         (("set USE_LDAPS yes",), "USE_LDAPS must be true or false"),
         (
-            ("set DC_HOST_NAME dc.example.test", "set CA_TLS_CERT /nonexistent/ca.pem"),
-            "CA_TLS_CERT does not exist",
+            ("set DC_HOST_NAME dc.example.test", "set TLS_CA_CERT /nonexistent/ca.pem"),
+            "TLS_CA_CERT does not exist",
         ),
     ],
 )

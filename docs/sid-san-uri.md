@@ -102,7 +102,7 @@ ESC6-capable). Use only against a domain you are authorized to test.
 both Schannel and PKINIT. Set `DC_IP` or `DC_HOST_NAME` and `PFX`; unset DC metadata is
 resolved using DNS/anonymous RootDSE as for `connect`. Set `DOMAIN` explicitly if discovery
 is unavailable. PKINIT with `DC_IP` and `DOMAIN` does not require LDAP discovery. Schannel
-always uses LDAPS and honors `TLS_VERIFY` and `CA_TLS_CERT`; while `TLS_VERIFY` is true it
+always uses LDAPS and honors `TLS_VERIFY` and `TLS_CA_CERT`; while `TLS_VERIFY` is true it
 requires `DC_HOST_NAME`, which is never taken from RootDSE. Authentication uses the current
 connection options and does not change any existing assessment session or findings.
 
