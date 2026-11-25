@@ -82,7 +82,7 @@ class ESC4Check(BaseCheck):
                         source_dn=template.distinguished_name,
                         attribute_name="template issuance configuration",
                         observed_value=(
-                            f"name_flags=0x{template.name_flags:08x}\n"
+                            f"name_flags=0x{template.name_flags & 0xFFFFFFFF:08x}\n"
                             f"enrollment_flags=0x{template.enrollment_flags:08x}\n"
                             f"signatures={template.authorized_signatures_required}\n"
                             f"policies:\n{indent(policies, '  ')}"

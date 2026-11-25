@@ -68,7 +68,7 @@ class ESC15Check(BaseCheck):
                 Evidence(
                     source_dn=template.distinguished_name,
                     attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
-                    observed_value=f"0x{template.name_flags:08x}",
+                    observed_value=f"0x{template.name_flags & 0xFFFFFFFF:08x}",
                     expected_secure_value="CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT unset",
                     explanation="The requester can supply certificate subject information.",
                 ),

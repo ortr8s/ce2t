@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from conftest import DOMAIN_USERS_SID
 
 import ce2t.analysis.checks
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
@@ -17,7 +18,7 @@ from ce2t.models import (
     EnrollmentEndpoint,
     SecurityDescriptor,
 )
-from ce2t.models.constants import GENERIC_WRITE
+from ce2t.models.constants import GENERIC_WRITE, NO_SECURITY_EXTENSION
 from ce2t.modules.registry import ModuleRegistry
 
 
@@ -104,3 +105,37 @@ def test_every_check_names_a_module_the_registry_can_run() -> None:
     assert len(declared) == len(CheckRegistry().esc_ids)
     runnable = {module.name for module in ModuleRegistry().all()}
     assert {stem: name for stem, name in declared.items() if name not in runnable} == {}
+
+
+def test_evidence_never_renders_a_signed_flag_field(vulnerable_snapshot) -> None:
+    """AD stores these flag fields signed, so hex output has to show the 32-bit value."""
+    original = vulnerable_snapshot.certificate_templates[0]
+    assert original.security_descriptor is not None
+    template = replace(
+        original,
+        # 0x80000001: the high bit AD reports as negative, plus enrollee-supplied subject.
+        name_flags=-2147483647,
+        eku_oids=(),
+        enrollment_flags=NO_SECURITY_EXTENSION,
+        schema_version=1,
+        security_descriptor=SecurityDescriptor(
+            owner_sid=None,
+            dacl=(
+                *original.security_descriptor.dacl,
+                AccessControlEntry(
+                    principal_sid=DOMAIN_USERS_SID, access_mask=GENERIC_WRITE, allow=True
+                ),
+            ),
+        ),
+    )
+    findings = CheckRegistry().run_all(
+        replace(vulnerable_snapshot, certificate_templates=(template,))
+    )
+
+    assert {finding.esc_id for finding in findings} >= {"ESC1", "ESC4", "ESC9", "ESC15", "ESC17"}
+    assert [
+        (finding.esc_id, item.attribute_name)
+        for finding in findings
+        for item in finding.evidence
+        if "0x-" in item.observed_value
+    ] == []
