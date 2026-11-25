@@ -10,13 +10,13 @@ from ce2t.modules.base import BaseModule, ModuleOption
 class CertRequestModule(BaseModule):
     name = "cert/request"
     description = "Request a certificate from an enterprise CA"
-    preset_esc_ids = frozenset({"ESC1", "ESC15"})
+    preset_esc_ids = frozenset({"ESC1", "ESC2", "ESC9", "ESC13", "ESC15"})
     options = (
         ModuleOption(
             name="FINDING_ID",
             description=(
-                "ID of a stored ESC1 or ESC15 finding. Fills CA and TEMPLATE from it, and for "
-                "ESC15 also APPLICATION_POLICIES."
+                "ID of a stored ESC1, ESC2, ESC9, ESC13 or ESC15 finding. Fills CA and TEMPLATE "
+                "from it, and for ESC15 also APPLICATION_POLICIES."
             ),
         ),
         ModuleOption(

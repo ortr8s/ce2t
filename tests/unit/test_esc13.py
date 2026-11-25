@@ -5,7 +5,13 @@ from conftest import DOMAIN_SID, snapshot_factory
 
 from ce2t.analysis.checks.esc13 import ESC13Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.models import ExploitabilityStatus, PKIObject, Principal, PrincipalType
+from ce2t.models import (
+    ExploitabilityStatus,
+    PKIObject,
+    Principal,
+    PrincipalType,
+    ReferenceRole,
+)
 from ce2t.models.constants import PEND_ALL_REQUESTS
 
 POLICY_OID = "1.3.6.1.4.1.311.21.8.1.2.3.4.5.6.7.8"
@@ -117,3 +123,12 @@ def test_fingerprint_is_stable_across_scan_revisions() -> None:
 
     assert first.fingerprint == second.fingerprint
     assert first.id != second.id
+
+
+def test_finding_references_its_template_and_publishing_ca() -> None:
+    finding = ESC13Check().evaluate(_snapshot())[0]
+
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.TEMPLATE, "ESC1"),
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
+    ]

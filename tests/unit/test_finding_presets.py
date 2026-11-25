@@ -188,12 +188,31 @@ def test_switching_workspace_drops_the_binding_but_keeps_operator_values(
 
 def test_finding_of_an_unsupported_esc_is_refused(tmp_path: Path) -> None:
     snapshot = snapshot_factory()
-    other = [replace(finding, esc_id="ESC2") for finding in ESC1Check().evaluate(snapshot)]
+    other = [replace(finding, esc_id="ESC16") for finding in ESC1Check().evaluate(snapshot)]
     context = _context(tmp_path, snapshot=snapshot, findings=other)
     try:
-        with pytest.raises(ConfigurationError, match="no preset for ESC2"):
+        with pytest.raises(ConfigurationError, match="no preset for ESC16"):
             context.set_option("FINDING_ID", other[0].id)
         assert "FINDING_ID" not in context.module_values
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("esc_id", ["ESC2", "ESC9", "ESC13"])
+def test_enrollment_finding_of_another_esc_fills_ca_and_template(
+    tmp_path: Path, esc_id: str
+) -> None:
+    snapshot = snapshot_factory()
+    findings = [replace(finding, esc_id=esc_id) for finding in ESC1Check().evaluate(snapshot)]
+    context = _context(tmp_path, snapshot=snapshot, findings=findings)
+    try:
+        context.set_option("FINDING_ID", findings[0].id)
+
+        assert context.module_values["CA"] == "TEST-CA"
+        assert context.module_values["TEMPLATE"] == "ESC1"
+        # Only ESC15 presets a policy, and the identity to impersonate stays the operator's.
+        assert "APPLICATION_POLICIES" not in context.module_values
+        assert "UPN" not in context.module_values
     finally:
         context.close()
 

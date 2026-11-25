@@ -6,15 +6,17 @@ from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
-    published_ca_names,
+    publishing_authorities,
 )
 from ce2t.models import (
     CollectionSnapshot,
     Evidence,
     ExploitabilityStatus,
     Finding,
+    ObjectReference,
     PKIObject,
     Principal,
+    ReferenceRole,
 )
 from ce2t.models.constants import APPLICATION_POLICY_ATTRIBUTE, EXTENDED_KEY_USAGE_ATTRIBUTE
 
@@ -39,9 +41,10 @@ class ESC13Check(BaseCheck):
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
             descriptor = template.security_descriptor
-            publication_names = published_ca_names(snapshot, template.stable_id)
-            if not publication_names or descriptor is None:
+            authorities = publishing_authorities(snapshot, template.stable_id)
+            if not authorities or descriptor is None:
                 continue
+            publication_names = tuple(authority.name for authority in authorities)
             linked = [
                 (policy, groups.get(policy.group_link_dn.casefold()))
                 for oid in template.issuance_policy_oids
@@ -138,7 +141,24 @@ class ESC13Check(BaseCheck):
                         "The requester can enroll",
                         "The linked group is a universal group whose rights are worth abusing",
                     ),
-                    exploit_module="exploit/esc13",
+                    exploit_module="cert/request",
+                    related=(
+                        ObjectReference(
+                            role=ReferenceRole.TEMPLATE,
+                            stable_id=template.stable_id,
+                            name=template.name,
+                            distinguished_name=template.distinguished_name,
+                        ),
+                        *(
+                            ObjectReference(
+                                role=ReferenceRole.ISSUING_CA,
+                                stable_id=authority.stable_id,
+                                name=authority.name,
+                                distinguished_name=authority.distinguished_name,
+                            )
+                            for authority in authorities
+                        ),
+                    ),
                 )
             )
         return findings

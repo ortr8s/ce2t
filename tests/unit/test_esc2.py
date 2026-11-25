@@ -5,7 +5,7 @@ from conftest import snapshot_factory
 
 from ce2t.analysis.checks.esc2 import ESC2Check
 from ce2t.analysis.esc_analyzer import CheckRegistry, ESCAnalyzer
-from ce2t.models import ExploitabilityStatus
+from ce2t.models import ExploitabilityStatus, ReferenceRole
 from ce2t.models.constants import (
     ANY_PURPOSE_OID,
     BUILTIN_USERS_SID,
@@ -144,3 +144,12 @@ def test_application_policy_precedence_prevents_legacy_any_purpose_false_positiv
     )
 
     assert ESC2Check().evaluate(replace(snapshot, certificate_templates=(template,))) == []
+
+
+def test_finding_references_its_template_and_publishing_ca() -> None:
+    finding = ESC2Check().evaluate(_esc2_snapshot())[0]
+
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.TEMPLATE, "ESC2"),
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
+    ]

@@ -124,7 +124,7 @@ class ESC1Check(BaseCheck):
                         "The requester can enroll",
                         "The target authentication service accepts the issued identity mapping",
                     ),
-                    exploit_module="exploit/esc1",
+                    exploit_module="cert/request",
                     # The template and the CA publishing it.
                     related=(
                         ObjectReference(

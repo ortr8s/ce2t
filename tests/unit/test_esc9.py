@@ -3,7 +3,7 @@ from conftest import snapshot_factory
 
 from ce2t.analysis.checks.esc9 import ESC9Check
 from ce2t.analysis.esc_analyzer import ESCAnalyzer
-from ce2t.models import ExploitabilityStatus
+from ce2t.models import ExploitabilityStatus, ReferenceRole
 from ce2t.models.constants import BUILTIN_USERS_SID, NO_SECURITY_EXTENSION, PEND_ALL_REQUESTS
 
 
@@ -60,3 +60,12 @@ def test_fingerprint_is_stable_across_scan_revisions() -> None:
 
     assert first.fingerprint == second.fingerprint
     assert first.id != second.id
+
+
+def test_finding_references_its_template_and_publishing_ca() -> None:
+    finding = ESC9Check().evaluate(_snapshot())[0]
+
+    assert [(item.role, item.name) for item in finding.related] == [
+        (ReferenceRole.TEMPLATE, "ESC1"),
+        (ReferenceRole.ISSUING_CA, "TEST-CA"),
+    ]

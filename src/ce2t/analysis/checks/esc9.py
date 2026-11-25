@@ -6,9 +6,16 @@ from ce2t.analysis.base_check import BaseCheck
 from ce2t.analysis.checks.evidence_labels import policy_labels, principal_labels
 from ce2t.analysis.template_exposure import (
     low_privileged_enrollers,
-    published_ca_names,
+    publishing_authorities,
 )
-from ce2t.models import CollectionSnapshot, Evidence, ExploitabilityStatus, Finding
+from ce2t.models import (
+    CollectionSnapshot,
+    Evidence,
+    ExploitabilityStatus,
+    Finding,
+    ObjectReference,
+    ReferenceRole,
+)
 from ce2t.models.constants import (
     APPLICATION_POLICY_ATTRIBUTE,
     ENROLLMENT_FLAG_ATTRIBUTE,
@@ -43,9 +50,10 @@ class ESC9Check(BaseCheck):
         findings: list[Finding] = []
         for template in snapshot.certificate_templates:
             descriptor = template.security_descriptor
-            publication_names = published_ca_names(snapshot, template.stable_id)
-            if not publication_names or descriptor is None:
+            authorities = publishing_authorities(snapshot, template.stable_id)
+            if not authorities or descriptor is None:
                 continue
+            publication_names = tuple(authority.name for authority in authorities)
             enrollers = low_privileged_enrollers(snapshot, descriptor)
             conditions = (
                 template.no_security_extension(),
@@ -130,7 +138,24 @@ class ESC9Check(BaseCheck):
                         "victim SID in a SAN URI (template allows an enrollee-supplied SAN, "
                         "ESC1, or the CA honours the SAN request attribute, ESC6)",
                     ),
-                    exploit_module="exploit/esc9",
+                    exploit_module="cert/request",
+                    related=(
+                        ObjectReference(
+                            role=ReferenceRole.TEMPLATE,
+                            stable_id=template.stable_id,
+                            name=template.name,
+                            distinguished_name=template.distinguished_name,
+                        ),
+                        *(
+                            ObjectReference(
+                                role=ReferenceRole.ISSUING_CA,
+                                stable_id=authority.stable_id,
+                                name=authority.name,
+                                distinguished_name=authority.distinguished_name,
+                            )
+                            for authority in authorities
+                        ),
+                    ),
                 )
             )
         return findings

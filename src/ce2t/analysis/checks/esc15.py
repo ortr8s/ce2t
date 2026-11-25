@@ -134,8 +134,7 @@ class ESC15Check(BaseCheck):
                         "The requester can enroll",
                         "The publishing CA lacks the CVE-2024-49019 security update",
                     ),
-                    exploit_module="exploit/esc15",
-                    # The template and the CA publishing it.
+                    exploit_module="cert/request",
                     related=(
                         ObjectReference(
                             role=ReferenceRole.TEMPLATE,
