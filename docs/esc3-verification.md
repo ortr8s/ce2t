@@ -91,8 +91,10 @@ absence evidence retain their previous unknown status until recollected.
 Successful DCOM fields are retained; RRP fills missing fields without mixing
 request-disposition data from different policy modules. Per-field transport sources
 and collection errors are stored in SQLite with the policy evidence. Original
-DCOM failures remain visible even when fallback recovers usable data; evaluation
-uses the available evidence for each requirement. Unsupported or unreadable evidence
+DCOM failures remain visible even when fallback recovers usable data, as
+`collection_errors` in the CA policy assessment evidence; they join the verdict's reason
+only when evidence is still missing. Evaluation uses the available evidence for each
+requirement. Unsupported or unreadable evidence
 stays unknown.
 
 LDAP and CA RPC always use the same connected account. If that account cannot

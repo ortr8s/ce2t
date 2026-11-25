@@ -293,7 +293,11 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
     observation = next(e for e in finding.evidence if e.attribute_name == "EnrollmentAgentRights")
     assert observation.observed_value == "absent\nsource=RRP\nstatus=0x00000002"
     assert "value absent via RRP" in observation.explanation
-    assert "restrictions_enabled=RRP" in finding.evidence[-1].observed_value
+    # Every field came over RRP, so the transport is named once.
+    assert "sources=RRP (all fields)" in finding.evidence[-1].observed_value
+    assert "collection_errors=GetOfficerRights access denied" in (
+        finding.evidence[-1].observed_value
+    )
     if status == "exploitable":
         assert "value absent via RRP" in finding.exploitability_reason
     db = WorkspaceStore(tmp_path).open("absence")
@@ -304,3 +308,54 @@ def test_rrp_absence_flows_through_scan_and_offline_reanalysis(
         assert result(loaded) == finding
     finally:
         db.close()
+
+
+DCOM_DENIED = (
+    "GetCASecurity unavailable (DCERPCException, status 0x80070005)",
+    "GetOfficerRights unavailable (DCERPCException, status 0x80070005)",
+)
+
+
+def test_recovered_transport_errors_are_evidence_not_reasons():
+    """A fallback that read every field leaves the DCOM failures in the row only."""
+    finding = result(
+        verified_snapshot(
+            errors=DCOM_DENIED,
+            field_sources=(("restrictions_enabled", "RRP"), ("security", "RRP")),
+        )
+    )
+    assert finding.exploitability.value == "exploitable"
+    assert "DCERPCException" not in finding.exploitability_reason
+    observed = finding.evidence[-1].observed_value
+    assert f"collection_errors={DCOM_DENIED[0]},\n{DCOM_DENIED[1]}" in observed
+
+
+def test_transport_errors_still_explain_an_unknown_verdict():
+    finding = result(verified_snapshot(security=None, errors=("CA policy access denied",)))
+    assert finding.exploitability.value == "unknown"
+    assert "CA policy access denied" in finding.exploitability_reason
+
+
+def test_mixed_sources_stay_listed_per_field():
+    finding = result(
+        verified_snapshot(field_sources=(("restrictions_enabled", "RRP"), ("security", "MS-CSRA")))
+    )
+    assert "sources=restrictions_enabled=RRP, security=MS-CSRA" in (
+        finding.evidence[-1].observed_value
+    )
+
+
+def test_card_states_the_ca_decision_once():
+    from io import StringIO
+
+    from rich.console import Console
+
+    from ce2t.output.console import ConsoleRenderer
+
+    finding = result(verified_snapshot(errors=DCOM_DENIED))
+    output = StringIO()
+    # Wide enough that no sentence wraps, so it can be counted.
+    ConsoleRenderer(Console(file=output, width=400, color_system=None)).print_finding(finding)
+    card = output.getvalue()
+    assert card.count("CA enrollment permitted. Enrollment-agent restrictions disabled") == 1
+    assert card.count("GetCASecurity unavailable") == 1

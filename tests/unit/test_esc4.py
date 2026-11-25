@@ -258,6 +258,9 @@ def test_downstream_permits_supported_configuration_without_executing_it(mask):
     assert "identity mapping remain unverified" in finding.exploitability_reason
     assert "security_source=RRP" in finding.evidence[-1].observed_value
     assert "Hypothetical permissions only" in finding.evidence[-2].explanation
+    # The decisions are stated once, under the card's Exploitability Reason.
+    assert "automatic issuance" not in finding.evidence[-1].explanation
+    assert "rewriting the DACL" not in finding.evidence[-2].explanation
 
 
 @pytest.mark.parametrize(
