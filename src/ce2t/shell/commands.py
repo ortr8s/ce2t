@@ -535,7 +535,7 @@ class ShowCommand(Command):
                 for key, value in self.context.connection_values.items()
             ]
         )
-        self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
+        # self.renderer.message("One of DC_IP or DC_HOST_NAME is required.")
         if independent:
             self.renderer.message("This module runs without connect and without USERNAME.")
         if self.context.current_module is not None:
