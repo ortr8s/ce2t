@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from prompt_toolkit import PromptSession
 
+from ce2t import __version__
 from ce2t.config.settings import Settings
 from ce2t.exceptions import CE2TError
 from ce2t.output.console import ConsoleRenderer
@@ -14,6 +15,19 @@ from ce2t.shell.commands import build_command_registry
 from ce2t.shell.completer import ShellCompleter
 from ce2t.shell.history import ShellHistory
 from ce2t.shell.session_context import SENSITIVE_OPTION_NAMES, RuntimeContext
+
+ART = r"""  ____   _____   ____    _____
+ / ___| | ____| |___ \  |_   _|
+| |     |  _|     __) |   | |
+| |___  | |___   / __/    | |
+ \____| |_____| |_____|   |_|"""
+
+
+def banner(version: str) -> str:
+    lines = ART.splitlines()
+    lines[-1] += f" v{version}"
+    width = max(len(line) for line in lines)
+    return "\n".join([*lines, "by @ortr8s".rjust(width)])
 
 
 class InteractiveShell:
@@ -75,7 +89,14 @@ class InteractiveShell:
             return True
 
     def run(self) -> None:
-        self.renderer.message("CE2T 1.0 — ADCS Enumeration and Exploitation Tool", "bold green")
+        if self.context.settings.show_banner:
+            # The art already names the tool and its version.
+            self.renderer.message(banner(__version__), "bold green")
+            self.renderer.message("AD [C]S Enumeration and Exploitation Tool", "bold green")
+        else:
+            self.renderer.message(
+                f"CE2T {__version__} — AD [C]S Enumeration and Exploitation Tool", "bold green"
+            )
         try:
             keep_running = True
             while keep_running:

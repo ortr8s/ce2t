@@ -32,7 +32,8 @@ staticx also needs `patchelf` on `PATH`. On Windows, `./build.ps1` builds
 runtime libraries. On macOS, build a native executable with
 `python -m pip install -e ".[build]"` and
 `python -m PyInstaller --clean --noconfirm ce2t.spec` (without staticx).
-Build each executable on its target operating system.
+Build each executable on its target operating system. To start without the ASCII art
+banner, set `show_banner` to `False` in `src/ce2t/config/settings.py` before building.
 
 Development checks are `pytest`, `ruff check src tests`, and `mypy`.
 

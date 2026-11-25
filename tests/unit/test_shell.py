@@ -698,3 +698,63 @@ def test_show_workspaces_marks_a_workspace_opened_under_another_case(tmp_path: P
         assert _listing(output, before) == ["default", "lab (current)"]
     finally:
         context.close()
+
+
+@pytest.mark.parametrize("show_banner", [True, False])
+def test_startup_banner_follows_the_setting(
+    tmp_path: Path, show_banner: bool, monkeypatch: pytest.MonkeyPatch
+):
+    from ce2t.shell import interactive_shell
+    from ce2t.shell.interactive_shell import banner
+
+    # Not the real version, so what is shown can only have come from __version__.
+    monkeypatch.setattr(interactive_shell, "__version__", "9.9")
+    output = StringIO()
+    context = RuntimeContext(
+        Settings(workspace_root=tmp_path, show_banner=show_banner),
+        session_manager=DisconnectedSession(),
+    )
+    shell = InteractiveShell(
+        context, ConsoleRenderer(Console(file=output, force_terminal=False, color_system=None))
+    )
+
+    def end_session(_prompt: str) -> str:
+        raise EOFError
+
+    shell.session.prompt = end_session  # type: ignore[method-assign]
+    shell.run()
+
+    text = output.getvalue()
+    art = banner("9.9").splitlines()
+    assert (art[1] in text) is show_banner
+    assert ("|_| v9.9" in text) is show_banner
+    assert ("by @ortr8s" in text) is show_banner
+    # The art names the tool and version, so the title line repeats neither.
+    assert ("CE2T 9.9 — AD [C]S Enumeration and Exploitation Tool" in text) is not show_banner
+    assert "AD [C]S Enumeration and Exploitation Tool" in text
+    if show_banner:
+        assert text.index(art[-1]) < text.index("AD [C]S Enumeration")
+
+
+def test_banner_credit_stays_aligned_with_the_version():
+    from ce2t.shell.interactive_shell import banner
+
+    for version in ("1.0", "12.3.4"):
+        *_, bottom, credit = banner(version).splitlines()
+        assert bottom.endswith(f"|_| v{version}")
+        assert len(credit) == len(bottom) and credit.endswith("by @ortr8s")
+
+
+def test_package_metadata_takes_its_version_from_the_code():
+    import tomllib
+
+    import ce2t
+
+    project = tomllib.loads(
+        (Path(__file__).resolve().parents[2] / "pyproject.toml").read_text()
+    )
+    # One version, written in ce2t.__version__: pip, wheels and the shell all read it.
+    assert "version" not in project["project"]
+    assert "version" in project["project"]["dynamic"]
+    assert project["tool"]["setuptools"]["dynamic"]["version"] == {"attr": "ce2t.__version__"}
+    assert ce2t.__version__

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ce2t"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Authorized AD CS enumeration and ESC assessment framework"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,6 +34,9 @@ build = [
 
 [project.scripts]
 ce2t = "ce2t.__main__:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "ce2t.__version__" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
