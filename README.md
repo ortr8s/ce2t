@@ -25,14 +25,12 @@ python -m ce2t
 On Windows, activate with `.venv\Scripts\Activate.ps1`. The installed `ce2t`
 command also starts the shell.
 
-`./build.sh` builds `dist/ce2t` and `dist/ce2t-static` on Linux. The script uses
-`.venv`, installs the build dependencies, and runs PyInstaller and staticx;
-staticx also needs `patchelf` on `PATH`. On Windows, `./build.ps1` builds
-`dist/ce2t.exe`. Both scripts use `ce2t.spec`. The Linux staticx package bundles
-runtime libraries. On macOS, build a native executable with
-`python -m pip install -e ".[build]"` and
-`python -m PyInstaller --clean --noconfirm ce2t.spec` (without staticx).
-Build each executable on its target operating system. To start without the ASCII art
+`./build.sh` uses `.venv`, installs the build dependencies, and runs PyInstaller.
+On Linux it builds `dist/ce2t` and, with staticx, `dist/ce2t-static`, which bundles its
+runtime libraries. It first checks for `objdump`, `objcopy` and `patchelf`; on Debian or
+Ubuntu install them with `sudo apt install binutils patchelf`. On macOS it builds a native
+`dist/ce2t`, without staticx. On Windows, `./build.ps1` builds `dist/ce2t.exe`. Both
+scripts use `ce2t.spec`. Build each executable on its target operating system. To start without the ASCII art
 banner, set `show_banner` to `False` in `src/ce2t/config/settings.py` before building.
 
 Development checks are `pytest`, `ruff check src tests`, and `mypy`.
