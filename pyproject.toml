@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "ce2t"
 dynamic = ["version"]
-description = "Authorized AD CS enumeration and ESC assessment framework"
+description = "Authorized AD CS enumeration and exploitation framework"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
-authors = [{ name = "W. Kielich" }]
+authors = [{ name = "ortr8s" }]
 dependencies = [
     "cryptography>=42",
     "impacket>=0.13.1,<0.14",
