@@ -108,7 +108,7 @@ class ESC1Check(BaseCheck):
                     confidence="high",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason="Current-actor evaluation has not run",
-                    affected_object=template.display_name,
+                    affected_object=template.name,
                     affected_reference=template.distinguished_name,
                     description=(
                         "A low-privileged enrollee can request an authentication-capable "

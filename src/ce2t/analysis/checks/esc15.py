@@ -111,7 +111,7 @@ class ESC15Check(BaseCheck):
                     confidence="medium",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason=UNVERIFIED_PATCH_REASON,
-                    affected_object=template.display_name,
+                    affected_object=template.name,
                     affected_reference=template.distinguished_name,
                     description=(
                         "A low-privileged enrollee can supply the subject of a certificate "

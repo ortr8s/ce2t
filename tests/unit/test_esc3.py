@@ -65,7 +65,7 @@ def test_complete_source_and_target_chain_produces_evidence_rich_finding() -> No
     assert len(findings) == 1
     finding = findings[0]
     assert finding.esc_id == "ESC3"
-    assert finding.affected_object == "Enrollment Agent -> On Behalf Of Target"
+    assert finding.affected_object == "EnrollmentAgent -> OnBehalfOfTarget"
     assert finding.severity == "critical"
     assert finding.confidence == "medium"
     assert finding.exploitability.value == "unknown"

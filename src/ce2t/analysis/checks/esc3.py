@@ -121,7 +121,7 @@ def _finding(
         confidence="medium",
         exploitability=ExploitabilityStatus.UNKNOWN,
         exploitability_reason="Current-actor and CA restriction evaluation has not run",
-        affected_object=f"{source.display_name} -> {target.display_name}",
+        affected_object=f"{source.name} -> {target.name}",
         affected_reference=source.distinguished_name,
         description=(
             "A low-privileged principal can enroll in a Certificate Request Agent template "

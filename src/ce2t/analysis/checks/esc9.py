@@ -105,7 +105,7 @@ class ESC9Check(BaseCheck):
                     confidence="medium",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason=UNVERIFIED_BINDING_REASON,
-                    affected_object=template.display_name,
+                    affected_object=template.name,
                     affected_reference=template.distinguished_name,
                     description=(
                         "A low-privileged principal can enroll in an authentication-capable "

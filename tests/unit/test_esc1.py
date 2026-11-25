@@ -93,3 +93,13 @@ def test_inherit_only_enrollment_does_not_create_false_positive(vulnerable_snaps
         ),
     )
     assert ESC1Check().evaluate(snapshot) == []
+
+
+def test_affected_component_is_the_name_modules_accept(vulnerable_snapshot) -> None:
+    """The display name is for people; TEMPLATE takes the template's name (its CN)."""
+    template = replace(
+        vulnerable_snapshot.certificate_templates[0], name="WebServer", display_name="Web Server"
+    )
+    snapshot = replace(vulnerable_snapshot, certificate_templates=(template,))
+    finding = ESC1Check().evaluate(snapshot)[0]
+    assert finding.affected_object == "WebServer"

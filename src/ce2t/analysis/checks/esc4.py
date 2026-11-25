@@ -107,7 +107,7 @@ class ESC4Check(BaseCheck):
                     confidence="high",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason="Current-actor evaluation has not run",
-                    affected_object=template.display_name,
+                    affected_object=template.name,
                     affected_reference=template.distinguished_name,
                     description=(
                         "A low-privileged principal has template-control permissions that can "
