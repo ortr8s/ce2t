@@ -34,7 +34,7 @@ from ce2t.transport.auth import (
 )
 from ce2t.transport.ccache import ResolvedCCache, from_base64, from_path
 
-USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|loot"
+USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|loot|workspaces"
 USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
 USAGE_EXPORT = "Usage: export options"
 USAGE_SET = "Usage: set KEY VALUE, or set KEY=VALUE [KEY=VALUE ...]"
@@ -435,7 +435,10 @@ class FindingsCommand(Command):
 
 class ShowCommand(Command):
     name = "show"
-    description = "Show modules, options, findings, collected data, loot or unrestored changes"
+    description = (
+        "Show modules, options, findings, collected data, loot, workspaces or unrestored "
+        "changes"
+    )
 
     def execute(self, args: list[str]) -> bool:
         if not args:
@@ -456,9 +459,23 @@ class ShowCommand(Command):
             self._show_data(args[1:])
         elif subject == "loot" and len(args) == 1:
             self._show_loot()
+        elif subject == "workspaces" and len(args) == 1:
+            self._show_workspaces()
         else:
             raise ConfigurationError(USAGE_SHOW)
         return True
+
+    def _show_workspaces(self) -> None:
+        store = self.context.workspace_store
+        # Compared as directories: on a case-insensitive filesystem `workspace load LAB`
+        # opens the directory listed as "lab".
+        current = self.context.workspace.directory
+        self.renderer.message(
+            "\n".join(
+                f"{name} (current)" if (store.root / name).samefile(current) else name
+                for name in store.list_workspaces()
+            )
+        )
 
     def _show_loot(self) -> None:
         """Credential files this workspace registered; the secrets stay in those files."""

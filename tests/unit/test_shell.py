@@ -664,3 +664,37 @@ def test_end_of_input_at_a_commands_prompt_still_leaves_the_shell(tmp_path: Path
             shell.dispatch("show options")
     finally:
         context.close()
+
+
+def _listing(output: StringIO, before: int) -> list[str]:
+    return [line.strip() for line in output.getvalue()[before:].splitlines() if line.strip()]
+
+
+def test_show_workspaces_marks_the_open_one(tmp_path: Path):
+    shell, context, output = _shell(tmp_path)
+    try:
+        assert shell.dispatch("workspace new lab")
+        before = len(output.getvalue())
+        assert shell.dispatch("show workspaces")
+        assert _listing(output, before) == ["default", "lab (current)"]
+
+        assert shell.dispatch("workspace load default")
+        before = len(output.getvalue())
+        assert shell.dispatch("show workspaces")
+        assert _listing(output, before) == ["default (current)", "lab"]
+    finally:
+        context.close()
+
+
+def test_show_workspaces_marks_a_workspace_opened_under_another_case(tmp_path: Path):
+    shell, context, output = _shell(tmp_path)
+    try:
+        assert shell.dispatch("workspace new lab")
+        if not (tmp_path / "LAB").exists():
+            pytest.skip("filesystem is case-sensitive: LAB would be another workspace")
+        assert shell.dispatch("workspace load LAB")
+        before = len(output.getvalue())
+        assert shell.dispatch("show workspaces")
+        assert _listing(output, before) == ["default", "lab (current)"]
+    finally:
+        context.close()

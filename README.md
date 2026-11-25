@@ -172,7 +172,8 @@ password or NT hash; unavailable EPA evidence remains unknown.
 ## Workspaces and collected data
 
 CE2T opens `workspaces/default` relative to its working directory. `workspace new`
-and `workspace load` open a named workspace; `workspace list` lists them. Workspaces
+and `workspace load` open a named workspace; `workspace list` lists them, and
+`show workspaces` lists them one per line with the open one marked `(current)`. Workspaces
 hold SQLite snapshots, findings, artifact references and rollback journals.
 Switching workspaces keeps the live connection but clears finding-derived options.
 Before scanning a different domain into an existing workspace, `run` asks for
@@ -189,6 +190,7 @@ assessment histories.
 | `show data export [directory]` | Write a timestamped text report to an existing directory; defaults to the workspace |
 | `show loot` | Registered PFX, KEY and ccache paths, with their artifact kinds |
 | `show rollbacks` | Unrestored directory and CA changes |
+| `show workspaces` | Workspaces, with the open one marked `(current)` |
 
 `FINDING_ID` accepts an active finding supported by the selected module. Explicit
 options override values derived from a finding; `unset` restores the derived
