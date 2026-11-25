@@ -18,6 +18,7 @@ from ce2t.models import (
 )
 from ce2t.models.constants import (
     APPLICATION_POLICY_ATTRIBUTE,
+    CERTIFICATE_NAME_FLAG_ATTRIBUTE,
     ENROLLMENT_FLAG_ATTRIBUTE,
     EXTENDED_KEY_USAGE_ATTRIBUTE,
 )
@@ -39,6 +40,25 @@ SID_SAN_NOTE = (
     "(ESC1) or the issuing CA to honour the SAN request attribute (ESC6). cert/request takes "
     "a SID option for this. Issuance alone does not prove the mapping, so confirm with "
     "cert/auth."
+)
+
+
+# How a certificate from this template can come to name another identity (MS-CRTD 2.4).
+SUPPLIED_DELIVERY = (
+    "The template lets the enrollee supply the subject alternative name, so the request "
+    "itself names the victim, and cert/request carries UPN and SID options for it."
+)
+DIRECTORY_DELIVERY = (
+    "The template builds the subject alternative name from the enrolling account's directory "
+    "attributes, so an actor with write access to an enrollable account's userPrincipalName "
+    "(or dNSHostName) can point it at another identity, enroll, and authenticate as that "
+    "identity. This template ignores a supplied name, so the request cannot add a SID URI."
+)
+NO_DELIVERY = (
+    "The template neither accepts a supplied subject alternative name nor builds one from "
+    "directory attributes, so its certificates carry no identity for a domain controller to "
+    "map to a victim. The absent security extension becomes abusable only if the template "
+    "later gains one of those name flags."
 )
 
 
@@ -65,6 +85,17 @@ class ESC9Check(BaseCheck):
             if not all(conditions):
                 continue
 
+            supplied = template.enrollee_supplies_subject()
+            from_directory = (
+                template.subject_alt_require_upn() or template.subject_alt_require_dns()
+            )
+            if supplied:
+                delivery = SUPPLIED_DELIVERY
+            elif from_directory:
+                delivery = DIRECTORY_DELIVERY
+            else:
+                delivery = NO_DELIVERY
+            deliverable = supplied or from_directory
             fingerprint = hashlib.sha256(f"ESC9|{template.stable_id}".encode()).hexdigest()
             evidence = (
                 Evidence(
@@ -76,6 +107,15 @@ class ESC9Check(BaseCheck):
                         "Issued certificates omit the szOID_NTDS_CA_SECURITY_EXT requester SID, "
                         "so domain controllers can only map them by UPN or DNS name."
                     ),
+                ),
+                Evidence(
+                    source_dn=template.distinguished_name,
+                    attribute_name=CERTIFICATE_NAME_FLAG_ATTRIBUTE,
+                    # AD stores the flags signed; report the 32-bit value.
+                    observed_value=f"0x{template.name_flags & 0xFFFFFFFF:08x}",
+                    expected_secure_value="No name flag that lets a certificate name another "
+                    "identity",
+                    explanation=delivery,
                 ),
                 Evidence(
                     source_dn=template.distinguished_name,
@@ -108,8 +148,13 @@ class ESC9Check(BaseCheck):
                     fingerprint=fingerprint,
                     scan_id=snapshot.scan_id,
                     esc_id=self.esc_id,
-                    title="ESC9: Authentication template without SID security extension",
-                    severity="high",
+                    title=(
+                        "ESC9: Authentication template without SID security extension"
+                        if deliverable
+                        else "ESC9 (precondition): Authentication template without SID "
+                        "security extension"
+                    ),
+                    severity="high" if deliverable else "medium",
                     confidence="medium",
                     exploitability=ExploitabilityStatus.UNKNOWN,
                     exploitability_reason=UNVERIFIED_BINDING_REASON,
@@ -117,10 +162,9 @@ class ESC9Check(BaseCheck):
                     affected_reference=template.distinguished_name,
                     description=(
                         "A low-privileged principal can enroll in an authentication-capable "
-                        "template whose certificates carry no requester SID. An actor with "
-                        "write access to an enrollable account's userPrincipalName (or "
-                        "dNSHostName) can point it at another identity, enroll, and "
-                        "authenticate as that identity. " + SID_SAN_NOTE
+                        "template whose certificates carry no requester SID. "
+                        + delivery
+                        + (f" {SID_SAN_NOTE}" if deliverable else "")
                     ),
                     remediation=(
                         "Clear CT_FLAG_NO_SECURITY_EXTENSION on the template, and set "
@@ -130,8 +174,12 @@ class ESC9Check(BaseCheck):
                     evidence=evidence,
                     prerequisites=(
                         "Template remains published on an enterprise CA",
-                        "The actor controls an account that can enroll, or can write the "
-                        "userPrincipalName/dNSHostName of one",
+                        "The actor controls an account that can enroll"
+                        + (
+                            ", or can write the userPrincipalName/dNSHostName of one"
+                            if from_directory
+                            else ""
+                        ),
                         "Either domain controllers do not enforce strong certificate binding "
                         "(StrongCertificateBindingEnforcement below 2) or Schannel UPN mapping "
                         "is enabled, or, under full enforcement, the request can carry the "

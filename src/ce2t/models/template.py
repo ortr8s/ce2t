@@ -7,6 +7,8 @@ from ce2t.models.constants import (
     CERTIFICATE_REQUEST_AGENT_OID,
     CLIENT_AUTH_OID,
     CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_DNS,
+    CT_FLAG_SUBJECT_ALT_REQUIRE_UPN,
     NO_SECURITY_EXTENSION,
     PEND_ALL_REQUESTS,
     PKINIT_CLIENT_AUTH_OID,
@@ -42,6 +44,12 @@ class CertificateTemplate:
 
     def enrollee_supplies_subject(self) -> bool:
         return bool(self.name_flags & CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT)
+
+    def subject_alt_require_upn(self) -> bool:
+        return bool(self.name_flags & CT_FLAG_SUBJECT_ALT_REQUIRE_UPN)
+
+    def subject_alt_require_dns(self) -> bool:
+        return bool(self.name_flags & CT_FLAG_SUBJECT_ALT_REQUIRE_DNS)
 
     def effective_application_policy_oids(self) -> tuple[str, ...]:
         """Return issued-certificate policies using AD CS precedence rules."""
