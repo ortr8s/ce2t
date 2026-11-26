@@ -1530,3 +1530,59 @@ def test_an_explicit_output_is_never_renamed(tmp_path: Path) -> None:
 
     assert result.artifacts[0].path == str(output)
     assert output.exists()
+
+
+def test_a_upn_the_ca_replaced_is_reported(tmp_path: Path) -> None:
+    enroller = DirectoryNamingEnroller(
+        EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=86),
+        issued_upn="bwayne@example.test",
+    )
+    result = _run(
+        tmp_path,
+        enroller,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC9ad", "UPN": "administrator@example.test",
+         "OUTPUT": str(tmp_path / "loot.pfx")},
+    )
+
+    joined = " ".join(result.messages)
+    assert "[WARNING]" in joined
+    assert "carries UPN bwayne@example.test" in joined
+    assert "not the requested administrator@example.test" in joined
+    assert "from the directory" in joined
+
+
+def test_a_upn_the_ca_dropped_is_reported(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        MappingEnroller(drop_san=True),
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "UPN": "victim@example.test",
+         "OUTPUT": str(tmp_path / "loot.pfx")},
+    )
+
+    joined = " ".join(result.messages)
+    assert "[WARNING]" in joined
+    assert "requested UPN victim@example.test" in joined
+    assert "carries none" in joined
+
+
+def test_an_honoured_upn_is_not_reported(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        MappingEnroller(),
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "UPN": "victim@example.test",
+         "OUTPUT": str(tmp_path / "loot.pfx")},
+    )
+
+    joined = " ".join(result.messages)
+    assert "Issued to CN=operator (UPN victim@example.test)" in joined
+    assert "UPN" not in joined.split("[WARNING]")[-1] or "[WARNING]" not in joined
+
+
+def test_a_request_without_a_upn_is_not_reported_as_changed(tmp_path: Path) -> None:
+    result = _run(
+        tmp_path,
+        MappingEnroller(drop_san=True),
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "OUTPUT": str(tmp_path / "loot.pfx")},
+    )
+
+    assert "[WARNING]" not in " ".join(result.messages)

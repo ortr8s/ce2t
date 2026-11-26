@@ -242,7 +242,7 @@ class CertRequestService:
                 mapping.upn,
             )
             messages.extend(_policy_messages(policies, outcome.certificate))
-            messages.extend(_mapping_messages(requested_sid, mapping))
+            messages.extend(_mapping_messages(upn, requested_sid, mapping))
         finally:
             try:
                 handle.close()
@@ -465,9 +465,24 @@ def _named_after_issuance(
     return target
 
 
-def _mapping_messages(requested_sid: str, mapping: CertificateMapping) -> list[str]:
+def _mapping_messages(
+    requested_upn: str, requested_sid: str, mapping: CertificateMapping
+) -> list[str]:
     """Report issued SID mappings and security-extension precedence, without proving login."""
     messages: list[str] = []
+    if requested_upn and mapping.upn != requested_upn:
+        if mapping.upn:
+            messages.append(
+                f"[WARNING]: the issued certificate carries UPN {mapping.upn}, not the "
+                f"requested {requested_upn}. The template builds the subject alternative "
+                "name from the directory, so the supplied name was ignored"
+            )
+        else:
+            messages.append(
+                f"[WARNING]: requested UPN {requested_upn}, but the issued certificate "
+                "carries none. The template built the subject from the directory, or the "
+                "CA refused the supplied name"
+            )
     san_sid = mapping.san_uri_sid
     extension_sid = mapping.security_extension_sid
     if requested_sid:
