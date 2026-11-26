@@ -76,6 +76,17 @@ class CertificateMapping:
     # the same as the extension being absent.
     security_extension_unreadable: bool = False
 
+    @property
+    def identity_label(self) -> str:
+        """Name the holder for an operator message. A built-from-AD subject can be empty."""
+        if self.subject and self.upn:
+            return f"{self.subject} (UPN {self.upn})"
+        if self.subject:
+            return self.subject
+        if self.upn:
+            return f"UPN {self.upn}"
+        return "no named identity (empty subject, no UPN)"
+
 
 def build_request(
     common_name: str,

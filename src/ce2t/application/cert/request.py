@@ -256,8 +256,7 @@ class CertRequestService:
                     if key_handle is not None and not keep_key:
                         key_path.unlink(missing_ok=True)
 
-        named = f" (UPN {issued_upn})" if issued_upn else ""
-        messages.append(f"Issued to {certificate_subject}{named}")
+        messages.append(f"Issued to {mapping.identity_label}")
         # Issuance is persistent: restoring configuration later does not revoke this certificate.
         messages.append(
             f"Request {outcome.request_id} on {authority.name}; the certificate stays valid "

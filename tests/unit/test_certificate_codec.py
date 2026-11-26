@@ -10,6 +10,7 @@ from cryptography.x509.oid import NameOID
 
 from ce2t.codecs.certificate import (
     UPN_OID,
+    CertificateMapping,
     InvalidSidError,
     build_pfx,
     build_request,
@@ -306,3 +307,26 @@ def test_a_malformed_application_policy_extension_is_a_value_error() -> None:
 
     with pytest.raises(ValueError, match="application policies"):
         issued_application_policies(certificate)
+
+
+@pytest.mark.parametrize(
+    ("subject", "upn", "expected"),
+    [
+        ("CN=operator", "victim@example.test", "CN=operator (UPN victim@example.test)"),
+        ("CN=operator", "", "CN=operator"),
+        # A template that builds the SAN from the directory and sets no subject name flag
+        # issues an empty subject, so the UPN is the only identity to name.
+        ("", "victim@example.test", "UPN victim@example.test"),
+        ("", "", "no named identity (empty subject, no UPN)"),
+    ],
+)
+def test_identity_label_names_what_the_certificate_carries(subject, upn, expected) -> None:
+    mapping = CertificateMapping(
+        subject=subject,
+        not_after=datetime.datetime(2027, 1, 1, tzinfo=datetime.UTC),
+        upn=upn,
+        san_uri_sid="",
+        security_extension_sid="",
+    )
+
+    assert mapping.identity_label == expected
