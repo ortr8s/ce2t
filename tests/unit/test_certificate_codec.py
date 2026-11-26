@@ -28,8 +28,12 @@ from ce2t.models.constants import (
 )
 
 
-def self_sign(csr_der: bytes, *, drop_oids: tuple[str, ...] = ()) -> bytes:
-    """Self-sign the request so the codec can be tested without a CA."""
+def self_sign(csr_der: bytes, *, drop_oids: tuple[str, ...] = (), upn: str = "") -> bytes:
+    """Self-sign the request so the codec can be tested without a CA.
+
+    upn replaces the request's subject alternative name, as a template that builds the SAN
+    from the directory does to a supplied one.
+    """
     request = x509.load_der_x509_csr(csr_der)
     now = datetime.datetime.now(datetime.UTC)
     builder = (
@@ -44,7 +48,15 @@ def self_sign(csr_der: bytes, *, drop_oids: tuple[str, ...] = ()) -> bytes:
     for extension in request.extensions:
         if extension.oid.dotted_string in drop_oids:
             continue
+        if upn and isinstance(extension.value, x509.SubjectAlternativeName):
+            continue
         builder = builder.add_extension(extension.value, critical=extension.critical)
+    if upn:
+        # A DER UTF8String: tag, single-byte length, then the text.
+        value = b"\x0c" + bytes([len(upn)]) + upn.encode()
+        builder = builder.add_extension(
+            x509.SubjectAlternativeName([x509.OtherName(UPN_OID, value)]), critical=False
+        )
     ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     return builder.sign(ca_key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
 

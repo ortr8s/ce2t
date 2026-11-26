@@ -75,6 +75,8 @@ class CertificateMapping:
     # True when the extension is present but no SID could be read from it, which is not
     # the same as the extension being absent.
     security_extension_unreadable: bool = False
+    # The subject's common name on its own, for naming files after the holder.
+    common_name: str = ""
 
     @property
     def identity_label(self) -> str:
@@ -267,6 +269,13 @@ def describe_mapping(certificate: bytes) -> CertificateMapping:
         san_uri_sid=_san_uri_sid(parsed),
         security_extension_sid=extension_sid,
         security_extension_unreadable=unreadable,
+        common_name=next(
+            (
+                str(attribute.value)
+                for attribute in parsed.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+            ),
+            "",
+        ),
     )
 
 

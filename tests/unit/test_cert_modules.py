@@ -1441,3 +1441,92 @@ def test_an_output_path_the_system_cannot_express_is_a_configuration_error(tmp_p
 
     with pytest.raises(ConfigurationError, match="OUTPUT .* cannot be created"):
         create_private(tmp_path / "a\x00b")
+
+
+class DirectoryNamingEnroller(FakeEnroller):
+    """A CA whose template builds the SAN from the directory, ignoring the requested one."""
+
+    def __init__(self, outcome: EnrollmentOutcome, issued_upn: str) -> None:
+        super().__init__(outcome)
+        self.issued_upn = issued_upn
+
+    def request(self, **kwargs) -> EnrollmentOutcome:
+        self.calls.append(kwargs)
+        return replace(
+            self.outcome, certificate=self_sign(kwargs["csr"], upn=self.issued_upn)
+        )
+
+
+def test_default_output_is_named_after_the_issued_upn_not_the_requested_one(
+    tmp_path: Path,
+) -> None:
+    enroller = DirectoryNamingEnroller(
+        EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=86),
+        issued_upn="bwayne@example.test",
+    )
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC9ad", "UPN": "administrator@example.test"},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+        directory = context.workspace.directory
+    finally:
+        context.workspace.close()
+
+    assert result.artifacts[0].path == str(directory / "bwayne_example.pfx")
+    assert result.artifacts[0].principal == "bwayne@example.test"
+    assert not (directory / "administrator_example.pfx").exists()
+    assert load_pfx((directory / "bwayne_example.pfx").read_bytes(), "")[0].startswith(
+        b"-----BEGIN CERTIFICATE-----"
+    )
+
+
+def test_default_output_is_named_after_the_issued_common_name_without_a_upn(
+    tmp_path: Path,
+) -> None:
+    context = _context(
+        tmp_path, {"CA": "TEST-CA", "TEMPLATE": "ESC1", "SUBJECT": "victim"}
+    )
+    try:
+        result = CertRequestService(_issuing_enroller()).run(context)
+        directory = context.workspace.directory
+    finally:
+        context.workspace.close()
+
+    assert result.artifacts[0].path == str(directory / "victim_example.pfx")
+    assert not (directory / "operator_example.pfx").exists()
+
+
+def test_a_matching_issued_identity_keeps_the_name_it_claimed(tmp_path: Path) -> None:
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC1", "UPN": "administrator@example.test"},
+    )
+    try:
+        result = CertRequestService(_issuing_enroller()).run(context)
+        directory = context.workspace.directory
+    finally:
+        context.workspace.close()
+
+    assert result.artifacts[0].path == str(directory / "administrator_example.pfx")
+
+
+def test_an_explicit_output_is_never_renamed(tmp_path: Path) -> None:
+    output = tmp_path / "loot.pfx"
+    enroller = DirectoryNamingEnroller(
+        EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=86),
+        issued_upn="bwayne@example.test",
+    )
+    context = _context(
+        tmp_path,
+        {"CA": "TEST-CA", "TEMPLATE": "ESC9ad", "UPN": "administrator@example.test",
+         "OUTPUT": str(output)},
+    )
+    try:
+        result = CertRequestService(enroller).run(context)
+    finally:
+        context.workspace.close()
+
+    assert result.artifacts[0].path == str(output)
+    assert output.exists()
