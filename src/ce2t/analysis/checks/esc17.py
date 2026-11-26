@@ -126,7 +126,7 @@ class ESC17Check(BaseCheck):
                         "The requester can enroll",
                         "A valuable TLS service is reachable and its clients can be intercepted",
                     ),
-                    exploit_module="exploit/esc17",
+                    exploit_module="cert/request",
                 )
             )
         return findings

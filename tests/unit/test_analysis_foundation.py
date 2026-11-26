@@ -1,7 +1,10 @@
+import ast
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
+import ce2t.analysis.checks
 from ce2t.analysis.acl_analyzer import ACLAnalyzer
 from ce2t.analysis.checks.esc1 import ESC1Check
 from ce2t.analysis.esc_analyzer import CheckRegistry
@@ -15,6 +18,7 @@ from ce2t.models import (
     SecurityDescriptor,
 )
 from ce2t.models.constants import GENERIC_WRITE
+from ce2t.modules.registry import ModuleRegistry
 
 
 def test_acl_analysis_and_exploitability_include_generic_write(
@@ -83,3 +87,20 @@ def test_explicit_check_registry_rejects_duplicates_and_unknown_checks(
         registry.register(ESC1Check())
     with pytest.raises(AnalysisError, match="Unknown ESC check"):
         registry.run_one("ESC99", vulnerable_snapshot)
+
+
+def test_every_check_names_a_module_the_registry_can_run() -> None:
+    """A finding points the operator at a module by name, so the name has to resolve."""
+    declared = {}
+    for path in sorted(Path(ce2t.analysis.checks.__file__).parent.glob("esc*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "exploit_module"
+                and isinstance(node.value, ast.Constant)
+            ):
+                declared[path.stem] = node.value.value
+
+    assert len(declared) == len(CheckRegistry().esc_ids)
+    runnable = {module.name for module in ModuleRegistry().all()}
+    assert {stem: name for stem, name in declared.items() if name not in runnable} == {}

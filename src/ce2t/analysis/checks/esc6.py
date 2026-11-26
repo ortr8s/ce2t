@@ -133,7 +133,7 @@ class ESC6Check(BaseCheck):
                         "The issued certificate omits the requester's SID extension, or domain "
                         "controllers accept weak certificate mapping",
                     ),
-                    exploit_module="exploit/esc6",
+                    exploit_module="cert/request",
                 )
             )
         return findings

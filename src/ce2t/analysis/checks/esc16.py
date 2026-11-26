@@ -121,7 +121,7 @@ class ESC16Check(BaseCheck):
                         "SID in a SAN URI (ESC1-capable template, or this CA's SAN request "
                         "attribute, ESC6)",
                     ),
-                    exploit_module="exploit/esc16",
+                    exploit_module="cert/request",
                 )
             )
         return findings

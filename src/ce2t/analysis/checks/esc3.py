@@ -238,5 +238,5 @@ def _finding(
             "The represented principal has attributes required by the target template",
             "The authentication service accepts the issued certificate's identity mapping",
         ),
-        exploit_module="exploit/esc3",
+        exploit_module="cert/request",
     )
