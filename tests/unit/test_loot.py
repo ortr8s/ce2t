@@ -35,6 +35,11 @@ from ce2t.shell.session_context import RuntimeContext
         ("EXAMPLE\\clken", "", "clken_example"),
         ("clken", "example.com", "clken_example"),
         ("DC02$", "lab.com", "dc02_lab"),
+        # A machine certificate names the host in DNS form, which already carries the domain.
+        ("DC01.example.com", "example.com", "dc01_example"),
+        # Only a name under this domain is a host name; these two are left whole.
+        ("dc02.lab.test", "example.test", "dc02.lab.test_example"),
+        ("john.smith", "example.com", "john.smith_example"),
         ("192.0.2.200", "example.test", "192.0.2.200_example"),
         ("../../etc/passwd", "", "etc_passwd"),
         ("", "", "certificate"),

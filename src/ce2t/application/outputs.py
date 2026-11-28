@@ -70,6 +70,11 @@ def principal_file_stem(principal: str, domain: str = "") -> str:
         account, realm = principal.split("@", 1)
     else:
         account, realm = principal, domain
+        # A certificate's common name can be a host's DNS name, which already carries the
+        # domain; only a name under this domain is one, so john.smith stays as it is.
+        suffix = f".{domain}"
+        if domain and account.casefold().endswith(suffix.casefold()):
+            account = account[: -len(suffix)]
     parts = (account.rstrip("$"), realm.split(".", 1)[0])
     cleaned = (re.sub(r"[^A-Za-z0-9.-]+", "_", part).strip("._-") for part in parts)
     return "_".join(part for part in cleaned if part).casefold() or "certificate"
