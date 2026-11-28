@@ -131,7 +131,10 @@ shell writes are not part of the workspace rollback journal.
 - **Module output files are private.** Certificates, keys and tickets are created
   with `O_EXCL` and mode `0600`; an existing path is refused.
   The workspace registers paths and metadata, not private-key or ticket bytes.
-
+  The mode is a POSIX guarantee. On Windows it only sets the read-only attribute
+  and access follows the DACL inherited from the parent directory, which CE2T
+  leaves alone rather than shelling out to `icacls`; privacy there is the
+  operator's choice of output directory.
 ## Adding things
 
 **A check.** Add `analysis/checks/escN.py` with a `BaseCheck` subclass and register

@@ -111,6 +111,19 @@ Output defaults to an account-based name in the active workspace, with a numeric
 suffix when necessary. An explicit existing `OUTPUT` is refused. On POSIX,
 artifact files are created with mode `0600`.
 
+On Windows that mode only sets the read-only attribute. Access is decided by the
+DACL a file inherits from its parent directory when it is created, and CE2T does
+not alter it. Under a path such as `C:\tools\ce2t` the inherited DACL grants the
+local `Users` group read, so PFX, KEY and ccache files are readable by every
+local account on that host. Keep the working directory and any explicit `OUTPUT`
+under your own profile, such as `%LOCALAPPDATA%` or `%USERPROFILE%`, whose DACL
+already excludes other non-administrator accounts; or restrict the directory
+once yourself, for example
+`icacls C:\ce2t /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F"`, and let new
+files inherit it. A local administrator or SYSTEM reads these files either way.
+`ENCRYPT_PFX` is the only protection here that does not rely on filesystem
+permissions, and it covers the output PFX only, not request keys or ccache files.
+
 ## Connection authentication
 
 `AUTH_METHOD` defaults to `password`. Use `set AUTH_METHOD ntlm_hash` for an
@@ -170,8 +183,12 @@ password or NT hash; unavailable EPA evidence remains unknown.
 
 ## Workspaces and collected data
 
-CE2T opens `workspaces/default` relative to its working directory. `workspace new`
-and `workspace load` open a named workspace; `workspace list` lists them, and
+CE2T opens `workspaces/default` relative to its working directory. The workspace
+directory is created with mode `0700` and its database with `0600`; on Windows
+these modes have no effect, for the reason given under Certificate files and
+passwords, so a workspace under a path other local accounts can read exposes the
+collected directory data and findings to them. `workspace new` and
+`workspace load` open a named workspace; `workspace list` lists them, and
 `show workspaces` lists them one per line with the open one marked `(current)`. Workspaces
 hold SQLite snapshots, findings, artifact references and rollback journals.
 Switching workspaces keeps the live connection but clears finding-derived options.
