@@ -13,9 +13,9 @@ from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import subject_option
 from ce2t.application.outputs import (
     create_private,
+    named_after_issuance,
     output_path,
     output_pfx_password,
-    principal_file_stem,
     require_creatable,
 )
 from ce2t.application.represented_account import represented_account_warnings
@@ -257,7 +257,7 @@ class CertRequestService:
                     if key_handle is not None and not keep_key:
                         key_path.unlink(missing_ok=True)
 
-        output = _named_after_issuance(context, output, mapping, principal)
+        output = named_after_issuance(context, output, mapping, principal)
         messages.append(f"Issued to {mapping.identity_label}")
         # Issuance is persistent: restoring configuration later does not revoke this certificate.
         messages.append(
@@ -442,27 +442,6 @@ def _san_channel(values: Mapping[str, str]) -> str:
     if channel not in SAN_CHANNELS:
         raise ConfigurationError(f"SAN must be one of {', '.join(SAN_CHANNELS)}")
     return channel
-
-
-def _named_after_issuance(
-    context: ModuleRunContext, output: Path, mapping: CertificateMapping, requested: str
-) -> Path:
-    """Move a default output to the identity the CA issued to, which may not be the requested one.
-    """
-    issued = mapping.upn or mapping.common_name
-    if not issued or context.values.get("OUTPUT", "").strip():
-        return output
-    if principal_file_stem(issued, context.domain) == principal_file_stem(
-        requested, context.domain
-    ):
-        return output
-    target = output_path(context, issued, ".pfx")
-    try:
-        output.rename(target)
-    except OSError:
-        # The certificate is already saved under the claimed name, which the run reports.
-        return output
-    return target
 
 
 def _mapping_messages(

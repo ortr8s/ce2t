@@ -7,6 +7,7 @@ from typing import BinaryIO
 
 from ce2t.application.contract import ModuleRunContext
 from ce2t.application.options import boolean_option
+from ce2t.codecs.certificate import CertificateMapping
 from ce2t.exceptions import ConfigurationError
 
 
@@ -89,7 +90,36 @@ def output_path(
     if chosen:
         return Path(chosen).expanduser()
     stem = principal_file_stem(principal, context.domain)
-    directory = context.workspace.directory
+    return _free_name(context.workspace.directory, stem, extension, reserved)
+
+
+def named_after_issuance(
+    context: ModuleRunContext, output: Path, mapping: CertificateMapping, requested: str
+) -> Path:
+    """Rename a default output after the identity the CA issued to, not the requested one.
+    """
+    issued = mapping.upn or mapping.common_name
+    if not issued or context.values.get("OUTPUT", "").strip():
+        return output
+    stem = principal_file_stem(issued, context.domain)
+    if stem == principal_file_stem(requested, context.domain):
+        return output
+    target = _free_name(output.parent, stem, output.suffix)
+    try:
+        output.rename(target)
+    except OSError:
+        # The certificate is already saved under the claimed name, which the run reports.
+        return output
+    return target
+
+
+def _free_name(
+    directory: Path, stem: str, extension: str, reserved: tuple[str, ...] = ()
+) -> Path:
+    """A free file in directory named after stem, numbered when that name is taken.
+
+    reserved lists suffixes of companion files, such as a request key, that must be free too.
+    """
     number = 1
     while True:
         name = f"{stem}{extension}" if number == 1 else f"{stem}_{number}{extension}"

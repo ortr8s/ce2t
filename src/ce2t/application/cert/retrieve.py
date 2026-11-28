@@ -8,7 +8,12 @@ from ce2t.application.ca_target import authority_address, workspace_authority
 from ce2t.application.cert.request import KEY_SUFFIX
 from ce2t.application.contract import Artifact, ModuleResult, ModuleRunContext
 from ce2t.application.options import request_id_option
-from ce2t.application.outputs import create_private, output_path, output_pfx_password
+from ce2t.application.outputs import (
+    create_private,
+    named_after_issuance,
+    output_path,
+    output_pfx_password,
+)
 from ce2t.codecs.certificate import (
     CertificateMapping,
     build_pfx,
@@ -39,11 +44,14 @@ class CertRetrieveService:
         # Load the key before claiming the output, so a bad key file costs no retrieval.
         key_path = values["KEY"].strip()
         key = self._load_key(key_path)
+        claimed_for = ""
         if not values.get("OUTPUT", "").strip() and key_path.endswith(KEY_SUFFIX):
-            # The key lies beside the PFX path cert/request meant for this request.
+            # The key lies beside the PFX path cert/request meant for this request. That
+            # path is the operator's own directory, so it keeps the name they can see.
             output = Path(key_path.removesuffix(KEY_SUFFIX)).expanduser()
         else:
-            output = output_path(context, f"request_{request_id}", ".pfx")
+            claimed_for = f"request_{request_id}"
+            output = output_path(context, claimed_for, ".pfx")
 
         handle = create_private(output)
         saved = False
@@ -104,6 +112,8 @@ class CertRetrieveService:
                 if not saved:
                     output.unlink(missing_ok=True)
 
+        if claimed_for:
+            output = named_after_issuance(context, output, mapping, claimed_for)
         messages.extend(_mapping_messages(mapping))
         named = f" (UPN {mapping.upn})" if mapping.upn else ""
         messages.append(f"Retrieved {mapping.subject}{named} for request {request_id}")

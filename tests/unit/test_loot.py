@@ -7,6 +7,7 @@ import pytest
 from rich.console import Console
 from test_cert_modules import _context, _issuing_enroller
 from test_cert_retrieve import FakeRetriever, _saved_request
+from test_certificate_codec import self_sign
 from test_exploit_esc8 import BASE_VALUES
 from test_exploit_esc8 import run as run_relay
 
@@ -14,6 +15,7 @@ from ce2t.application.cert.request import CertRequestService
 from ce2t.application.cert.retrieve import CertRetrieveService
 from ce2t.application.contract import Artifact, ModuleResult
 from ce2t.application.outputs import principal_file_stem
+from ce2t.codecs.certificate import build_request, private_key_pem
 from ce2t.config.settings import Settings
 from ce2t.models.certificate import Disposition, EnrollmentOutcome
 from ce2t.modules.base import BaseModule, ModuleOption
@@ -102,11 +104,37 @@ def test_cert_retrieve_defaults_to_the_path_the_request_was_meant_for(tmp_path: 
     assert result.artifacts[0].principal == "victim@example.test"
 
 
-def test_a_relayed_certificate_is_named_after_the_victim(tmp_path: Path) -> None:
+def test_a_relayed_certificate_is_named_after_the_issued_identity(tmp_path: Path) -> None:
+    # The path is claimed from VICTIM before the relay, because a coerced authentication is
+    # spent once. The CA issues to DC02$ of its own choosing, and the file follows it.
     result, _ = run_relay(tmp_path, {**BASE_VALUES, "VICTIM": "dc02.lab.test"})
 
-    assert Path(result.artifacts[0].path).name == "dc02_lab.pfx"
-    assert Path(result.artifacts[0].path).parent == tmp_path / "ws" / "lab"
+    workspace = tmp_path / "ws" / "lab"
+    assert Path(result.artifacts[0].path).name == "dc02_example.pfx"
+    assert Path(result.artifacts[0].path).parent == workspace
+    assert (workspace / "dc02_example.pfx").exists()
+    assert not (workspace / "dc02_lab.pfx").exists()
+    # The request key is inside the PFX on success, so no key file is left under either name.
+    assert list(workspace.glob("*.key.pem")) == []
+
+
+def test_cert_retrieve_is_named_after_the_identity_the_ca_issued(tmp_path: Path) -> None:
+    csr, key = build_request("operator", "victim@example.test")
+    key_path = tmp_path / "saved.pem"
+    key_path.write_bytes(private_key_pem(key))
+    retriever = FakeRetriever(
+        EnrollmentOutcome(disposition=Disposition.ISSUED, request_id=7, certificate=self_sign(csr))
+    )
+    context = _context(tmp_path, {"CA": "TEST-CA", "REQUEST_ID": "7", "KEY": str(key_path)})
+    try:
+        result = CertRetrieveService(retriever).run(context)
+        directory = context.workspace.directory
+    finally:
+        context.workspace.close()
+
+    # Not request_7.pfx: the retrieved certificate names the account it was issued to.
+    assert result.artifacts[0].path == str(directory / "victim_example.pfx")
+    assert not (directory / "request_7.pfx").exists()
 
 
 # The registry ---------------------------------------------------------------------------
