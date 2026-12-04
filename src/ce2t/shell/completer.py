@@ -27,7 +27,7 @@ OPTION_VALUES = {
 }
 
 # METHODS takes several of these at once, in the order they are tried.
-COERCION_METHODS = ("petitpotam", "printerbug", "dfscoerce", "mseven")
+COERCION_METHODS = ("petitpotam", "printerbug", "dfscoerce", "shadowcoerce", "mseven")
 
 # These modules create the template TEMPLATE names, so the names the latest scan holds are
 # the ones it cannot take; the name is typed by hand there.

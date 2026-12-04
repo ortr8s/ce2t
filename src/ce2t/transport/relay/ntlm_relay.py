@@ -23,14 +23,16 @@ WORKER_MARGIN = 45
 COERCE_MODES = ("auto", "listen")
 # What the authentication is relayed to: /certsrv over HTTP (ESC8) or ICPR over RPC (ESC11).
 HTTP, RPC = "http", "rpc"
-DEFAULT_TIMEOUT = 120
+# Long enough for a full coercion sweep to finish: every method, every pipe, and a
+# connect timeout on each pipe a silent victim never answers.
+DEFAULT_TIMEOUT = 300
 _EMIT_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True, slots=True)
 class CoercionRecord:
     method: str
-    dispatched: bool
+    coerced: bool
     detail: str
 
 
@@ -281,7 +283,7 @@ def _trigger(
         errors.append(str(exc))
         return
     records.extend(
-        CoercionRecord(attempt.method, attempt.dispatched, attempt.detail)
+        CoercionRecord(attempt.method, attempt.coerced, attempt.detail)
         for attempt in attempts
     )
 
@@ -304,7 +306,7 @@ def to_dict(outcome: RelayOutcome) -> dict[str, Any]:
             "errors": list(enrollment.errors),
         },
         "coercion": [
-            {"method": item.method, "dispatched": item.dispatched, "detail": item.detail}
+            {"method": item.method, "coerced": item.coerced, "detail": item.detail}
             for item in outcome.coercion
         ],
         "errors": list(outcome.errors),
@@ -322,7 +324,7 @@ def _outcome(value: Any) -> RelayOutcome:
         coercion=tuple(
             CoercionRecord(
                 method=str(item["method"]),
-                dispatched=bool(item["dispatched"]),
+                coerced=bool(item["coerced"]),
                 detail=str(item["detail"]),
             )
             for item in value.get("coercion", ())

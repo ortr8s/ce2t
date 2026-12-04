@@ -173,8 +173,8 @@ def test_coercion_that_brings_no_victim_still_reports_its_attempts(certsrv, coer
     outcome = relay(payload(server, csr, free_port(), timeout=0.3))
 
     assert outcome.enrollment is None
-    # The diagnostic that matters: the calls were dispatched, nothing arrived.
-    assert outcome.coercion[0].dispatched is True
+    # The diagnostic that matters: a call fired, nothing arrived.
+    assert outcome.coercion[0].coerced is True
     assert any("within" in error for error in outcome.errors)
 
 
@@ -228,7 +228,7 @@ def test_coercion_goes_quiet_once_the_victim_arrived(certsrv, coercion, material
         )
         while not stop():
             time.sleep(0.01)
-        announce("petitpotam: dispatched (call returned the expected error)")
+        announce("petitpotam: coerced (call returned the expected error)")
         return attempts
 
     monkeypatch.setattr(relay_module, "coerce", reply_late)

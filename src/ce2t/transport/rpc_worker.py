@@ -5,10 +5,11 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from typing import Any
 
 from impacket import nt_errors
-from impacket.dcerpc.v5 import transport
+from impacket.dcerpc.v5 import epm, transport
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_GSS_NEGOTIATE, RPC_C_AUTHN_LEVEL_PKT_PRIVACY
 
 from ce2t.exceptions import TransportError
@@ -86,8 +87,13 @@ def account(payload: dict[str, str]) -> tuple[str, str]:
     return username, "" if "@" in username else payload["domain"]
 
 
-def smb_rpc(payload: dict[str, str], pipe: str) -> tuple[Any, Any]:
-    """Return an SMB named-pipe RPC transport and its packet-privacy DCE/RPC handle."""
+def smb_rpc(payload: dict[str, str], pipe: str, *, privacy: bool = True) -> tuple[Any, Any]:
+    """Return an SMB named-pipe RPC transport and its DCE/RPC handle.
+
+    `privacy` asks for packet privacy on the bind, which is what every caller here
+    wants. Pass false for an interface that rejects the bind over an authenticated
+    pipe and is willing to talk on the SMB session's own authentication.
+    """
     username, domain = account(payload)
     password, lmhash, nthash = split_secret(payload)
     rpc_transport = transport.SMBTransport(
@@ -103,6 +109,44 @@ def smb_rpc(payload: dict[str, str], pipe: str) -> tuple[Any, Any]:
         **kerberos_tickets(payload, "cifs"),
     )
     rpc_transport.set_connect_timeout(10)
+    dce = rpc_transport.get_dce_rpc()
+    if use_kerberos(payload):
+        rpc_transport.set_kerberos(True, kdcHost=payload.get("kdc_host") or None)
+        dce.set_auth_type(RPC_C_AUTHN_GSS_NEGOTIATE)
+    if privacy:
+        dce.set_auth_level(RPC_C_AUTHN_LEVEL_PKT_PRIVACY)
+    return rpc_transport, dce
+
+
+def dynamic_endpoint(address: str, interface: bytes, timeout: int = 5) -> str:
+    """Ask the host's endpoint mapper on port 135 where `interface` listens over TCP."""
+    rpc_transport = transport.DCERPCTransportFactory(rf"ncacn_ip_tcp:{address}[135]")
+    rpc_transport.set_connect_timeout(timeout)
+    dce = rpc_transport.get_dce_rpc()
+    dce.connect()
+    try:
+        return str(epm.hept_map(address, interface, protocol="ncacn_ip_tcp", dce=dce))
+    finally:
+        with suppress(Exception):
+            dce.disconnect()
+
+
+def tcp_rpc(payload: dict[str, str], interface: bytes) -> tuple[Any, Any]:
+    """Return a TCP RPC transport and handle for the endpoint the mapper names."""
+    username, domain = account(payload)
+    password, lmhash, nthash = split_secret(payload)
+    address = payload["address"]
+    rpc_transport = transport.DCERPCTransportFactory(dynamic_endpoint(address, interface))
+    rpc_transport.set_connect_timeout(10)
+    rpc_transport.setRemoteHost(payload.get("remote_name") or address)
+    rpc_transport.set_credentials(
+        username=username,
+        password=password,
+        domain=domain,
+        lmhash=lmhash,
+        nthash=nthash,
+        **kerberos_tickets(payload),
+    )
     dce = rpc_transport.get_dce_rpc()
     if use_kerberos(payload):
         rpc_transport.set_kerberos(True, kdcHost=payload.get("kdc_host") or None)

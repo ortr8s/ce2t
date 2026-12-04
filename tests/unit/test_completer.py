@@ -125,12 +125,14 @@ def test_methods_completes_one_coercion_method_after_the_last_comma(shell) -> No
     assert complete(shell, "set METHODS petitpotam,") == [
         ("petitpotam,printerbug", -11),
         ("petitpotam,dfscoerce", -11),
+        ("petitpotam,shadowcoerce", -11),
         ("petitpotam,mseven", -11),
     ]
     assert texts(shell, "set METHODS petitpotam,ms") == ["petitpotam,mseven"]
     assert texts(shell, "set METHODS mseven,printerbug,") == [
         "mseven,printerbug,petitpotam",
         "mseven,printerbug,dfscoerce",
+        "mseven,printerbug,shadowcoerce",
     ]
 
 
