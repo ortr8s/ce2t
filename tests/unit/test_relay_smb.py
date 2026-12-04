@@ -214,6 +214,24 @@ def test_a_relayed_authentication_passes_through_unchanged(relay):
     assert exchange["second"]["Status"] == nt_errors.STATUS_LOGON_FAILURE
 
 
+def test_the_challenge_assigns_a_nonzero_session_id(relay):
+    """A real SMB2 client refuses to continue on session 0 and restarts the handshake
+    (MS-SMB2 3.3.5.5.3), so the challenge must carry a server-assigned, non-zero
+    SessionID, and the dismissal must keep it.
+    """
+    listener, connect = relay()
+    join = serve(listener, FakeTarget())
+    victim = connect()
+
+    victim.negotiate()
+    exchange = authenticate(victim)
+    join()
+
+    # Round one is answered on session 0; the challenge assigns the real id.
+    assert exchange["first"]["SessionID"] != 0
+    assert exchange["second"]["SessionID"] == exchange["first"]["SessionID"]
+
+
 def test_the_relay_offers_signing_without_requiring_it(relay):
     listener, connect = relay()
     join = serve(listener, FakeTarget())
@@ -377,6 +395,38 @@ def test_a_non_ntlm_token_is_refused(relay):
 
     with pytest.raises(TransportError, match="not an NTLM NEGOTIATE"):
         join()
+
+
+def test_a_restarted_handshake_in_the_second_round_is_reported(relay):
+    """A victim that restarts NTLM after the challenge sends a fresh NEGOTIATE in the
+    second round, not the AUTHENTICATE the relay waits for. mseven (MS-EVEN) is where
+    this was seen; the message names the type that actually arrived, not just "not an
+    AUTHENTICATE", so a live run says what the victim did.
+    """
+    listener, connect = relay()
+    target = FakeTarget()
+    join = serve(listener, target)
+    victim = connect()
+
+    victim.negotiate()
+    initial = SPNEGO_NegTokenInit()
+    initial["MechTypes"] = [MECH]
+    initial["MechToken"] = ntlm.getNTLMSSPType1("WORKSTATION", VICTIM_DOMAIN, False).getData()
+    # Round one is a genuine NEGOTIATE, so the relay challenges and latches challenged.
+    victim.session_setup(initial.getData())
+
+    # Round two carries another NEGOTIATE rather than the AUTHENTICATE the relay expects.
+    restart = SPNEGO_NegTokenResp()
+    restart["ResponseToken"] = ntlm.getNTLMSSPType1(
+        "WORKSTATION", VICTIM_DOMAIN, False
+    ).getData()
+    victim.send(smb2.SMB2_SESSION_SETUP, _session_body(restart.getData()))
+
+    with pytest.raises(TransportError, match="NTLM NEGOTIATE where an NTLM AUTHENTICATE"):
+        join()
+    # The target was challenged once but never handed an authentication to forward.
+    assert target.negotiate_messages == [initial["MechToken"]]
+    assert target.authenticate_messages == []
 
 
 def test_a_malformed_spnego_token_is_refused(relay):
