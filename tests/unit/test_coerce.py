@@ -11,6 +11,7 @@ import sys
 
 import pytest
 from impacket.dcerpc.v5 import even, rprn
+from impacket.nmb import NetBIOSTimeout
 from impacket.uuid import uuidtup_to_bin
 
 from ce2t.exceptions import ConfigurationError
@@ -54,6 +55,8 @@ BAD_NETWORK_PATH = session_error(0xC00000BE)
 # Not replies at all: the transport died under the call.
 DEV_NOT_EXIST = session_error(0x36)  # ERROR_DEV_NOT_EXIST, the share is gone
 BROKEN_PIPE = BrokenPipeError(32, "Broken pipe")
+# Not a failure: the victim went quiet because it is busy reaching for the listener.
+HELD_OPEN = NetBIOSTimeout()
 
 
 class FakeDce:
@@ -203,6 +206,31 @@ def test_the_same_reply_is_read_per_method(rpc):
     assert only(rpc, "petitpotam").coerced is False
     assert only(rpc, "dfscoerce").coerced is True
     assert only(rpc, "shadowcoerce").coerced is True
+
+
+def test_a_call_the_victim_never_answers_counts_as_coerced(rpc):
+    # The case a live relay actually produces: the victim stops answering the call
+    # while it reaches for the listener, so the read times out after the
+    # authentication has already arrived. Reading that as a failure reports a
+    # successful relay as "not coerced".
+    rpc["reply"] = lambda label: HELD_OPEN
+
+    attempt = only(rpc, "petitpotam")
+
+    assert attempt.coerced is True
+    assert "held the call open" in attempt.detail
+    # It stops there rather than spending the rest of the sweep on a busy victim.
+    assert len(rpc["sent"]) == 1
+    assert pipes(rpc) == [r"\efsrpc"]
+
+
+def test_a_held_open_call_counts_for_every_method(rpc):
+    # No marker list is consulted for this, so it must not depend on the method.
+    rpc["reply"] = lambda label: HELD_OPEN
+
+    attempts = coerce(PAYLOAD, LISTENER)
+
+    assert [a.method for a in attempts if a.coerced] == list(METHODS)
 
 
 @pytest.mark.parametrize("failure", [BROKEN_PIPE, DEV_NOT_EXIST], ids=["socket", "dev_gone"])

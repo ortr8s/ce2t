@@ -27,6 +27,7 @@ from impacket.dcerpc.v5.ndr import (
     NDRUniConformantArray,
 )
 from impacket.dcerpc.v5.rpcrt import DCERPCException
+from impacket.nmb import NetBIOSTimeout
 from impacket.uuid import uuidtup_to_bin
 
 from ce2t.exceptions import ConfigurationError
@@ -787,6 +788,8 @@ def _send(
         try:
             dce.request(request)  # type: ignore[attr-defined]
         except Exception as exc:  # noqa: BLE001 - the reply code is what classifies it
+            if _held_open(exc):
+                return True, f"{label} held the call open ({_reply(exc)})"
             text = str(exc)
             if any(marker in text for marker in method.fired):
                 return True, f"{label} fired ({_reply(exc)})"
@@ -805,6 +808,18 @@ def _send(
     if unclear:
         return False, f"{len(refused)} refused, {'; '.join(unclear)}"
     return False, f"all {len(refused)} calls refused"
+
+
+def _held_open(exc: Exception) -> bool:
+    """True when the call never came back, which is how a coercion that works behaves.
+
+    A victim that starts resolving our path stops answering the call that asked it to,
+    so the read times out. That is the opposite of a failure: with a listener bound the
+    authentication has normally already arrived by then, while a victim that declines
+    answers promptly with a status instead. Reading the timeout as "nothing happened"
+    reports a successful relay as a failed coercion.
+    """
+    return isinstance(exc, NetBIOSTimeout | TimeoutError)
 
 
 def _connection_lost(exc: Exception) -> bool:
