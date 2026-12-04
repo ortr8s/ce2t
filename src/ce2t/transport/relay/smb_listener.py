@@ -39,6 +39,10 @@ SMB1_NEGOTIATE = 0x72
 SMB2_DIALECT_STRINGS = (b"SMB 2.???\x00", b"SMB 2.002\x00")
 # 100ns intervals between 1601-01-01 and the Unix epoch.
 FILETIME_EPOCH = 116444736000000000
+# A victim may restart NTLM after a challenge instead of completing it (seen with mseven/
+# MS-EVEN). Each restart is honoured with a fresh challenge; this caps a victim that keeps
+# restarting without ever authenticating, so one connection cannot spin forever.
+MAX_HANDSHAKE_RESTARTS = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +131,7 @@ class SmbRelayListener:
         negotiated = False
         challenged = False
         session_id = 0
+        restarts = 0
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -162,6 +167,22 @@ class SmbRelayListener:
                 session_id = _new_session_id()
                 _send(connection, _challenge_response(packet, challenge, session_id))
                 challenged = True
+                continue
+            # Already challenged. A victim that restarts NTLM sends a fresh NEGOTIATE here
+            # rather than the AUTHENTICATE, which mseven (MS-EVEN) does intermittently. The
+            # authentication is spent once, so honour the restart with a new challenge
+            # instead of abandoning it; NTLM binds each challenge to its NEGOTIATE, so the
+            # target is asked for a fresh one.
+            restart = _restart_negotiate(token)
+            if restart is not None:
+                restarts += 1
+                if restarts > MAX_HANDSHAKE_RESTARTS:
+                    raise TransportError(
+                        "The victim kept restarting the NTLM handshake without completing it"
+                    )
+                challenge = target.challenge(restart)
+                session_id = _new_session_id()
+                _send(connection, _challenge_response(packet, challenge, session_id))
                 continue
             authenticate = _authenticate_message(token)
             identity = _identity(authenticate)
@@ -330,6 +351,25 @@ def _authenticate_message(blob: bytes) -> bytes:
             _unwrap(blob, SPNEGO_NegTokenResp, "ResponseToken"), NTLM_AUTHENTICATE, "AUTHENTICATE"
         )
     raise TransportError("The victim's second token is not an NTLM authentication")
+
+
+def _restart_negotiate(token: bytes) -> bytes | None:
+    """The fresh NTLM NEGOTIATE a post-challenge token restarts with, else None.
+    """
+    try:
+        if token.startswith(NTLMSSP):
+            message = token
+        elif token[:1] == bytes([ASN1_APPLICATION_CONSTRUCTED]):
+            message = bytes(SPNEGO_NegTokenInit(token)["MechToken"])
+        elif token[:1] == bytes([ASN1_NEG_TOKEN_RESP]):
+            message = bytes(SPNEGO_NegTokenResp(token)["ResponseToken"])
+        else:
+            return None
+    except Exception:  # noqa: BLE001 - impacket parses SPNEGO by raising; treat as not a restart
+        return None
+    if message.startswith(NTLMSSP) and message[8:12] == NTLM_NEGOTIATE:
+        return message
+    return None
 
 
 def _unwrap(blob: bytes, structure: type, field: str) -> bytes:

@@ -18,7 +18,11 @@ from impacket.spnego import SPNEGO_NegTokenInit, SPNEGO_NegTokenResp, TypesMech
 from test_http_endpoint import challenge_message
 
 from ce2t.exceptions import ConfigurationError, TransportError
-from ce2t.transport.relay.smb_listener import RelayedIdentity, SmbRelayListener
+from ce2t.transport.relay.smb_listener import (
+    MAX_HANDSHAKE_RESTARTS,
+    RelayedIdentity,
+    SmbRelayListener,
+)
 
 MECH = TypesMech["NTLMSSP - Microsoft NTLM Security Support Provider"]
 VICTIM_DOMAIN = "LAB"
@@ -397,11 +401,55 @@ def test_a_non_ntlm_token_is_refused(relay):
         join()
 
 
-def test_a_restarted_handshake_in_the_second_round_is_reported(relay):
+def test_a_restarted_handshake_is_rechallenged_and_completes(relay):
     """A victim that restarts NTLM after the challenge sends a fresh NEGOTIATE in the
-    second round, not the AUTHENTICATE the relay waits for. mseven (MS-EVEN) is where
-    this was seen; the message names the type that actually arrived, not just "not an
-    AUTHENTICATE", so a live run says what the victim did.
+    second round, not the AUTHENTICATE. mseven (MS-EVEN) does this intermittently, and
+    the coerced authentication is spent once, so the relay honours the restart with a
+    fresh challenge rather than abandoning it. The victim then completes against that
+    second challenge, and the target is challenged twice but authenticated once.
+    """
+    listener, connect = relay()
+    target = FakeTarget()
+    join = serve(listener, target)
+    victim = connect()
+
+    victim.negotiate()
+    first_negotiate = ntlm.getNTLMSSPType1("WORKSTATION", VICTIM_DOMAIN, False)
+    initial = SPNEGO_NegTokenInit()
+    initial["MechTypes"] = [MECH]
+    initial["MechToken"] = first_negotiate.getData()
+    # Round one is a genuine NEGOTIATE, so the relay challenges and latches challenged.
+    victim.session_setup(initial.getData())
+
+    # Round two restarts: another NEGOTIATE rather than the AUTHENTICATE. The relay
+    # re-challenges instead of failing.
+    second_negotiate = ntlm.getNTLMSSPType1("WORKSTATION", VICTIM_DOMAIN, False)
+    restart = SPNEGO_NegTokenResp()
+    restart["ResponseToken"] = second_negotiate.getData()
+    rechallenged = victim.session_setup(restart.getData())
+    assert rechallenged["Status"] == nt_errors.STATUS_MORE_PROCESSING_REQUIRED
+    challenge = bytes(SPNEGO_NegTokenResp(response_blob(rechallenged))["ResponseToken"])
+
+    # Round three completes against the challenge the restart was answered with.
+    authenticate_message, _ = ntlm.getNTLMSSPType3(
+        second_negotiate, challenge, VICTIM_USER, "secret", VICTIM_DOMAIN
+    )
+    token = SPNEGO_NegTokenResp()
+    token["ResponseToken"] = authenticate_message.getData()
+    victim.session_setup(token.getData())
+
+    identity = join()
+    assert identity == RelayedIdentity(
+        domain=VICTIM_DOMAIN, username=VICTIM_USER, workstation="WORKSTATION"
+    )
+    # The restart was forwarded as a second challenge; only the final AUTHENTICATE completed.
+    assert target.negotiate_messages == [first_negotiate.getData(), second_negotiate.getData()]
+    assert target.authenticate_messages == [authenticate_message.getData()]
+
+
+def test_endless_handshake_restarts_are_capped(relay):
+    """A victim that only ever restarts, never completing, cannot spin one connection
+    forever: the relay gives up after a bounded number of restarts.
     """
     listener, connect = relay()
     target = FakeTarget()
@@ -412,20 +460,24 @@ def test_a_restarted_handshake_in_the_second_round_is_reported(relay):
     initial = SPNEGO_NegTokenInit()
     initial["MechTypes"] = [MECH]
     initial["MechToken"] = ntlm.getNTLMSSPType1("WORKSTATION", VICTIM_DOMAIN, False).getData()
-    # Round one is a genuine NEGOTIATE, so the relay challenges and latches challenged.
     victim.session_setup(initial.getData())
 
-    # Round two carries another NEGOTIATE rather than the AUTHENTICATE the relay expects.
-    restart = SPNEGO_NegTokenResp()
-    restart["ResponseToken"] = ntlm.getNTLMSSPType1(
-        "WORKSTATION", VICTIM_DOMAIN, False
-    ).getData()
-    victim.send(smb2.SMB2_SESSION_SETUP, _session_body(restart.getData()))
+    # Restart once past the cap; each restart is a fresh NEGOTIATE. The restart that
+    # trips the cap is not answered, so reading its response fails as the relay closes.
+    for _ in range(MAX_HANDSHAKE_RESTARTS + 1):
+        restart = SPNEGO_NegTokenResp()
+        restart["ResponseToken"] = ntlm.getNTLMSSPType1(
+            "WORKSTATION", VICTIM_DOMAIN, False
+        ).getData()
+        try:
+            victim.session_setup(restart.getData())
+        except AssertionError:
+            break
 
-    with pytest.raises(TransportError, match="NTLM NEGOTIATE where an NTLM AUTHENTICATE"):
+    with pytest.raises(TransportError, match="kept restarting the NTLM handshake"):
         join()
-    # The target was challenged once but never handed an authentication to forward.
-    assert target.negotiate_messages == [initial["MechToken"]]
+    # Every restart up to the cap was challenged; none authenticated.
+    assert len(target.negotiate_messages) == MAX_HANDSHAKE_RESTARTS + 1
     assert target.authenticate_messages == []
 
 
