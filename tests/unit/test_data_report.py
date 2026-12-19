@@ -1,5 +1,10 @@
 """The collected-data report: a certipy-style text view of one snapshot, without findings."""
 
+import asyncio
+import errno
+import os
+import shlex
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from io import StringIO
@@ -13,6 +18,7 @@ from rich.console import Console
 from test_ca_policy import ace, descriptor
 
 from ce2t.application.data_report import collected_data_report
+from ce2t.application.outputs import create_private_atomic
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.ca_policy import CAServicePolicy
@@ -150,8 +156,8 @@ def test_show_data_export_writes_the_full_report(shell, tmp_path: Path) -> None:
     chosen.mkdir()
 
     instance.dispatch("show data export")
-    instance.dispatch(f"show data export {chosen}")
-    instance.dispatch(f"show data export {tmp_path / 'missing'}")
+    instance.dispatch(f"show data export {shlex.quote(str(chosen))}")
+    instance.dispatch(f"show data export {shlex.quote(str(tmp_path / 'missing'))}")
 
     for directory in (context.workspace.directory, chosen):
         (report,) = directory.glob("*_ce2t_data.txt")
@@ -162,14 +168,94 @@ def test_show_data_export_writes_the_full_report(shell, tmp_path: Path) -> None:
     assert viewed == []
 
 
-def test_viewer_scrolls_searches_and_quits_on_q() -> None:
+@pytest.fixture
+def plain_export(shell, monkeypatch):
+    instance, context, output, _ = shell
+    base = snapshot_factory(complete=False)
+    empty = replace(
+        base,
+        certificate_authorities=(),
+        certificate_templates=(),
+        publications=(),
+        principals=(),
+        current_principal=replace(base.current_principal, token_sids=frozenset()),
+        collection_errors=("Zażółć\ttekst\x00",),
+    )
+    monkeypatch.setattr(context.workspace, "latest_snapshot", lambda: empty)
+    return instance, context.workspace.directory, output
+
+
+def test_export_writes_private_sanitized_utf8(plain_export) -> None:
+    instance, directory, output = plain_export
+    instance.dispatch("show data export")
+    (path,) = directory.glob("*_ce2t_data.txt")
+    expected = Path(__file__).with_name("fixtures") / "empty-report.txt"
+    assert path.read_bytes() == expected.read_text(encoding="utf-8").encode()
+    assert "Collected data written to" in output.getvalue()
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.fixture(params=["disk-full", "interrupted"])
+def failed_export(plain_export, monkeypatch, request):
+    instance, directory, output = plain_export
+    attempted = []
+
+    @contextmanager
+    def failing_file(path, label):
+        with create_private_atomic(path, label) as handle:
+
+            class Writer:
+                def write(self, data):
+                    attempted.append(path)
+                    if request.param == "disk-full":
+                        raise OSError(errno.ENOSPC, "No space left on device")
+                    handle.write(data[:4])
+                    raise InterruptedError("Interrupted write")
+
+            yield Writer()
+
+    monkeypatch.setattr("ce2t.shell.commands.create_private_atomic", failing_file)
+    instance.dispatch("show data export")
+    (path,) = attempted
+    assert path.parent == directory
+    return path, output.getvalue()
+
+
+def test_export_io_error_never_reports_success(failed_export) -> None:
+    _, output = failed_export
+    assert "[E]" in output
+    assert "Collected data written to" not in output
+
+
+def test_failed_export_leaves_no_final_file(failed_export) -> None:
+    path, _ = failed_export
+    assert not path.exists(), f"Failed export left {path.stat().st_size} bytes at the final path"
+
+
+@pytest.mark.parametrize(
+    ("keys_sent", "start", "expected"),
+    [
+        pytest.param("G", 0, 199, id="end"),
+        pytest.param("g", 50, 0, id="top"),
+        pytest.param("/line 150\r", 0, 150, id="search"),
+        pytest.param("", 42, 42, id="quit"),
+    ],
+)
+def test_viewer_navigation(keys_sent: str, start: int, expected: int) -> None:
     text = "\n".join(f"line {number}" for number in range(200))
     with create_pipe_input() as keys:
         application = viewer(text, "title", input=keys, output=DummyOutput())
-        # End, top, a search for "line 150" confirmed with Enter, then quit.
-        keys.send_text("Gg/line 150\rq")
-        application.run()
+        area = application.layout.current_buffer
+        area.cursor_position = area.document.translate_row_col_to_index(start, 0)
+        assert area.document.cursor_position_row == start
+        keys.send_text(keys_sent + "q")
 
-    area = application.layout.current_buffer
-    assert area is not None and area.read_only()
-    assert area.document.current_line == "line 150"
+        async def run_viewer() -> None:
+            await asyncio.wait_for(application.run_async(), timeout=5)
+
+        asyncio.run(run_viewer())
+
+    assert application.layout.current_buffer is area
+    assert area.read_only() and area.text == text
+    assert area.document.current_line == f"line {expected}"

@@ -13,7 +13,7 @@ from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.exploit.ca_rollback import describe_ca_record
 from ce2t.application.exploit.rollback import describe_record
 from ce2t.application.options import boolean_option
-from ce2t.application.outputs import create_private, output_pfx_password
+from ce2t.application.outputs import create_private_atomic, output_pfx_password
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
@@ -515,7 +515,7 @@ class ShowCommand(Command):
             if not directory.is_dir():
                 raise ConfigurationError(f"{directory} is not an existing directory")
             path = directory / f"{datetime.now():%Y%m%d%H%M%S}_ce2t_data.txt"
-            with create_private(path, "Export file") as handle:
+            with create_private_atomic(path, "Export file") as handle:
                 handle.write(terminal_safe(collected_data_report(snapshot)).encode())
             self.renderer.success(f"Collected data written to {path}")
         else:

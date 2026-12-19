@@ -1,6 +1,7 @@
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -28,7 +29,63 @@ from ce2t.workspace.migrations import SCHEMA_V6
 from ce2t.workspace.store import SCHEMA_V1, WorkspaceStore
 
 
-def test_sqlite_round_trip_and_permissions(tmp_path: Path, vulnerable_snapshot) -> None:
+@pytest.mark.skipif(os.name != "posix", reason="POSIX mode bits do not describe Windows ACLs")
+def test_workspace_posix_permissions(tmp_path: Path) -> None:
+    with closing(WorkspaceStore(tmp_path).open("lab")) as database:
+        assert os.stat(database.path).st_mode & 0o777 == 0o600
+        assert os.stat(database.directory).st_mode & 0o777 == 0o700
+
+
+def test_corrupt_database_is_not_replaced(tmp_path: Path) -> None:
+    path = tmp_path / "lab" / "workspace.sqlite3"
+    path.parent.mkdir()
+    original = b"invalid SQLite header" * 20
+    path.write_bytes(original)
+
+    with pytest.raises(WorkspaceError, match="Could not open workspace"):
+        WorkspaceStore(tmp_path).open("lab")
+    assert path.read_bytes() == original
+
+
+def test_failed_migration_preserves_data_and_can_be_retried(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "lab" / "workspace.sqlite3"
+    path.parent.mkdir()
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(SCHEMA_V1)
+        connection.execute("INSERT INTO schema_migrations(version) VALUES (1)")
+        connection.execute("INSERT INTO workspace(singleton, name) VALUES (1, 'original')")
+        connection.commit()
+
+    store = WorkspaceStore(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr("ce2t.workspace.store.SCHEMA_V13", "SELECT * FROM missing_test_table")
+        with pytest.raises(WorkspaceError, match="migration failed") as error:
+            store.open("lab")
+        assert "missing_test_table" in str(error.value.__cause__)
+
+    with closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT max(version) FROM schema_migrations").fetchone() == (12,)
+        assert connection.execute("SELECT name FROM workspace").fetchall() == [("original",)]
+
+    with closing(store.open("lab")), closing(sqlite3.connect(path)) as connection:
+        assert connection.execute("SELECT name FROM workspace").fetchall() == [("original",)]
+        assert connection.execute("SELECT 1 FROM schema_migrations WHERE version=13").fetchone()
+        assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+def test_second_reader_only_sees_committed_changes(tmp_path: Path) -> None:
+    store = WorkspaceStore(tmp_path)
+    with closing(store.open("lab")) as writer, closing(store.open("lab")) as reader:
+        writer._connection.execute("UPDATE workspace SET name = 'changed' WHERE singleton = 1")
+        query = "SELECT name FROM workspace"
+        assert reader._connection.execute(query).fetchone() == ("lab",)
+        writer._connection.commit()
+        assert reader._connection.execute(query).fetchone() == ("changed",)
+
+
+def test_sqlite_round_trip(tmp_path: Path, vulnerable_snapshot) -> None:
     database = WorkspaceStore(tmp_path).open("lab")
     findings = ESC1Check().evaluate(vulnerable_snapshot)
     try:
@@ -36,8 +93,6 @@ def test_sqlite_round_trip_and_permissions(tmp_path: Path, vulnerable_snapshot) 
         loaded = database.active_findings()
         assert loaded == findings
         assert database.latest_snapshot() == vulnerable_snapshot
-        assert os.stat(database.path).st_mode & 0o777 == 0o600
-        assert os.stat(database.directory).st_mode & 0o777 == 0o700
         assert not Path(f"{database.path}-wal").exists()
         assert not Path(f"{database.path}-shm").exists()
     finally:

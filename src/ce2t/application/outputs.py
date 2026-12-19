@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import os
 import re
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
@@ -32,6 +35,38 @@ def create_private(path: Path, label: str = "OUTPUT") -> BinaryIO:
     except (OSError, ValueError) as exc:
         raise ConfigurationError(f"{label} {path} cannot be created ({_reason(exc)})") from exc
     return os.fdopen(descriptor, "wb")
+
+
+@contextmanager
+def create_private_atomic(path: Path, label: str = "OUTPUT") -> Iterator[BinaryIO]:
+    """Create a private file that reaches path only once it was written whole.
+
+    Content goes to a sibling temporary file and is moved onto path on a clean close; a
+    failed write removes both. Existing paths and symlinks are refused by create_private.
+
+    Use label as the option name in errors.
+    """
+    create_private(path, label).close()
+    try:
+        descriptor, name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".part"
+        )
+    except (OSError, ValueError) as exc:
+        path.unlink(missing_ok=True)
+        raise ConfigurationError(f"{label} {path} cannot be created ({_reason(exc)})") from exc
+
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        # Also on an interrupt, so a cancelled export does not claim the path either.
+        temporary.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        raise
 
 
 def require_creatable(path: Path, label: str = "OUTPUT") -> None:
