@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -22,6 +23,7 @@ from ce2t.models.constants import (
     CLIENT_AUTH_OID,
     CT_FLAG_ENROLLEE_SUPPLIES_SUBJECT,
 )
+from ce2t.workspace.store import WorkspaceDatabase
 
 pytest_plugins = ("pkinit_fixtures",)
 
@@ -131,3 +133,19 @@ def vulnerable_snapshot() -> CollectionSnapshot:
 def secure_snapshot(vulnerable_snapshot: CollectionSnapshot) -> CollectionSnapshot:
     template = replace(vulnerable_snapshot.certificate_templates[0], name_flags=0)
     return replace(vulnerable_snapshot, certificate_templates=(template,))
+
+
+_open_workspaces: list[WorkspaceDatabase] = []
+
+
+def track_workspace(workspace: WorkspaceDatabase) -> WorkspaceDatabase:
+    """Close this workspace once the running test ends."""
+    _open_workspaces.append(workspace)
+    return workspace
+
+
+@pytest.fixture(autouse=True)
+def _close_tracked_workspaces() -> Iterator[None]:
+    yield
+    while _open_workspaces:
+        _open_workspaces.pop().close()

@@ -2,7 +2,7 @@
 from dataclasses import replace
 
 import pytest
-from conftest import snapshot_factory
+from conftest import snapshot_factory, track_workspace
 
 from ce2t.application.contract import ModuleRunContext
 from ce2t.application.represented_account import (
@@ -56,7 +56,7 @@ def context(tmp_path, directory, *, name_flags=CT_FLAG_SUBJECT_ALT_REQUIRE_EMAIL
             replace(snapshot.certificate_templates[0], name_flags=name_flags),
         ),
     )
-    workspace = WorkspaceStore(tmp_path / "ws").open("lab")
+    workspace = track_workspace(WorkspaceStore(tmp_path / "ws").open("lab"))
     workspace.save_assessment(snapshot, [], "scan/all")
     return ModuleRunContext(
         directory=directory,

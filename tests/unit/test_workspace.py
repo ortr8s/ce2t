@@ -477,7 +477,7 @@ def test_legacy_acl_flags_are_unknown_and_do_not_erase_stored_findings(
     original = ESCAnalyzer().analyze(vulnerable_snapshot)
     try:
         database.save_assessment(vulnerable_snapshot, original, "scan/all")
-        with sqlite3.connect(database.path) as connection:
+        with closing(sqlite3.connect(database.path)) as connection, connection:
             raw = json.loads(
                 connection.execute(
                     "SELECT security_descriptor_json FROM certificate_templates"
