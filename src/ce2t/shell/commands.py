@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import os
 import shlex
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import BinaryIO
 
 from ce2t.application.ca_target import published_authorities
 from ce2t.application.contract import ModuleResult, ModuleRunContext
@@ -13,7 +17,7 @@ from ce2t.application.dc_resolution import resolve_domain_controller
 from ce2t.application.exploit.ca_rollback import describe_ca_record
 from ce2t.application.exploit.rollback import describe_record
 from ce2t.application.options import boolean_option
-from ce2t.application.outputs import create_private_atomic, output_pfx_password
+from ce2t.application.outputs import create_private, output_pfx_password
 from ce2t.exceptions import ConfigurationError
 from ce2t.models import CertificateAuthority, CollectionSnapshot
 from ce2t.modules.base import BaseModule
@@ -38,6 +42,39 @@ USAGE_SHOW = "Usage: show modules|options|findings|finding <id>|rollbacks|data|l
 USAGE_DATA = "Usage: show data [all|ca|template <name>|export [directory]]"
 USAGE_EXPORT = "Usage: export options"
 USAGE_SET = "Usage: set KEY VALUE, or set KEY=VALUE [KEY=VALUE ...]"
+
+
+@contextmanager
+def _create_private_atomic(path: Path, label: str = "OUTPUT") -> Generator[BinaryIO, None, None]:
+    """Create a private file that reaches path only once it was written whole.
+
+    Content goes to a sibling temporary file and is moved onto path on a clean close; a
+    failed write removes both. Existing paths and symlinks are refused by create_private.
+
+    Use label as the option name in errors.
+    """
+    create_private(path, label).close()
+    try:
+        descriptor, name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".part"
+        )
+    except (OSError, ValueError) as exc:
+        path.unlink(missing_ok=True)
+        reason = (exc.strerror if isinstance(exc, OSError) else None) or "invalid path"
+        raise ConfigurationError(f"{label} {path} cannot be created ({reason})") from exc
+
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "wb") as handle:
+            yield handle
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        # Also on an interrupt, so a cancelled export does not claim the path either.
+        temporary.unlink(missing_ok=True)
+        path.unlink(missing_ok=True)
+        raise
 
 
 class Command(BaseCommand):
@@ -515,7 +552,7 @@ class ShowCommand(Command):
             if not directory.is_dir():
                 raise ConfigurationError(f"{directory} is not an existing directory")
             path = directory / f"{datetime.now():%Y%m%d%H%M%S}_ce2t_data.txt"
-            with create_private_atomic(path, "Export file") as handle:
+            with _create_private_atomic(path, "Export file") as handle:
                 handle.write(terminal_safe(collected_data_report(snapshot)).encode())
             self.renderer.success(f"Collected data written to {path}")
         else:

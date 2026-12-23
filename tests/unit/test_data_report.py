@@ -18,11 +18,11 @@ from rich.console import Console
 from test_ca_policy import ace, descriptor
 
 from ce2t.application.data_report import collected_data_report
-from ce2t.application.outputs import create_private_atomic
 from ce2t.config.settings import Settings
 from ce2t.exceptions import ConfigurationError
 from ce2t.models.ca_policy import CAServicePolicy
 from ce2t.output.console import ConsoleRenderer
+from ce2t.shell.commands import _create_private_atomic
 from ce2t.shell.interactive_shell import InteractiveShell
 from ce2t.shell.pager import viewer
 from ce2t.shell.session_context import RuntimeContext
@@ -203,7 +203,7 @@ def failed_export(plain_export, monkeypatch, request):
 
     @contextmanager
     def failing_file(path, label):
-        with create_private_atomic(path, label) as handle:
+        with _create_private_atomic(path, label) as handle:
 
             class Writer:
                 def write(self, data):
@@ -215,7 +215,7 @@ def failed_export(plain_export, monkeypatch, request):
 
             yield Writer()
 
-    monkeypatch.setattr("ce2t.shell.commands.create_private_atomic", failing_file)
+    monkeypatch.setattr("ce2t.shell.commands._create_private_atomic", failing_file)
     instance.dispatch("show data export")
     (path,) = attempted
     assert path.parent == directory
