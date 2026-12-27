@@ -11,6 +11,7 @@ from impacket.dcerpc.v5.dcomrt import DCOMConnection, IRemUnknown
 from impacket.dcerpc.v5.rpcrt import RPC_C_AUTHN_LEVEL_PKT_PRIVACY, DCERPCException
 
 from ce2t.codecs.ca_policy import parse_policy_acl
+from ce2t.codecs.ca_security import same_security
 from ce2t.codecs.ca_templates import parse_templates, same_templates
 from ce2t.transport.ca.csra_worker import (
     ADMIN_CLASS,
@@ -48,7 +49,7 @@ def security_operation(payload: dict[str, Any]) -> dict[str, Any]:
                 parse_policy_acl(data)
 
         def matches(left: bytes, right: bytes) -> bool:
-            return same_templates(left, right) if templates else left == right
+            return same_templates(left, right) if templates else same_security(left, right)
 
         expected = target = b""
         if operation == "write":
